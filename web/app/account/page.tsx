@@ -1,5 +1,7 @@
 "use client";
 
+import WorkspaceNav from "@/components/WorkspaceNav";
+
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 
@@ -237,10 +239,7 @@ export default function AccountPage() {
 
   return (
     <main className="section pageSection">
-      <nav className="workspaceNav">
-        <a className="brand" href="/">KFI<span>●</span></a>
-        <div><a href="/dashboard">Dashboard</a><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/subscribe">Membership</a></div>
-      </nav>
+      <WorkspaceNav />
       <div className="eyebrow">MEMBER ACCOUNT</div>
       <h2>Your KFI account</h2>
       <p className="sectionLead">{email || "Signed-in member"} · Manage your membership and contact the KFI support team.</p>
