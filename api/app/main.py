@@ -526,7 +526,20 @@ def prediction_backtest(
     completed = [row["payload"] for row in rows]
     required = ("date", "league_id", "fixture_id", "home_id", "away_id",
                 "home_goals", "away_goals")
-    usable = [item for item in completed if all(item.get(key) is not None for key in required)]
+    normalized = []
+    for source in completed:
+        item = dict(source)
+        aliases = {
+            "date": ("fixture_date",),
+            "league_id": ("competition_id", "league"),
+            "home_goals": ("home_score",),
+            "away_goals": ("away_score",),
+        }
+        for target, candidates in aliases.items():
+            if item.get(target) is None:
+                item[target] = next((item.get(key) for key in candidates if item.get(key) is not None), None)
+        normalized.append(item)
+    usable = [item for item in normalized if all(item.get(key) is not None for key in required)]
     if not usable:
         return {
             "available": False, "message": "No completed fixtures with the team and competition identifiers required for walk-forward evaluation.",
