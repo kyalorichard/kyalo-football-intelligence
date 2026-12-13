@@ -1,0 +1,55 @@
+name: KFI automated fixture refresh
+
+on:
+  schedule:
+    # 02:15 UTC = 05:15 East Africa Time
+    - cron: "15 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: kfi-fixture-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+      KFI_DATA_PROVIDERS: ${{ vars.KFI_DATA_PROVIDERS || 'openfootball,football_data' }}
+      DEFAULT_TIMEZONE: Africa/Nairobi
+      SYNC_DAYS_AHEAD: "3"
+      HISTORY_LAST_MATCHES: "8"
+      MAX_TEAMS_PER_RUN: "20"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate database configuration
+        shell: bash
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Add DATABASE_URL as a GitHub Actions repository secret. The scheduled refresh must write to the persistent PostgreSQL database."
+            exit 1
+          fi
+
+      - name: Refresh fixture catalogue and recent results
+        run: python -m kfi.scheduler --run-once
+        env:
+          PYTHONPATH: src
