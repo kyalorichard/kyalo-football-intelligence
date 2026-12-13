@@ -901,7 +901,7 @@ def admin_create_marketing_campaign(
         raise HTTPException(status_code=422, detail="Unsupported marketing objective.")
     if request.channel not in {"email","in_app","push","social","search","affiliate","content","cross_channel"}:
         raise HTTPException(status_code=422, detail="Unsupported marketing channel.")
-    if request.audience_segment not in {"all_opted_in","free_users","active_subscribers","expired_subscribers","inactive_users","new_registrations","referral_participants"}:
+    if request.audience_segment not in {"all_opted_in","free_users","active_subscribers","expired_subscribers","referral_participants"}:
         raise HTTPException(status_code=422, detail="Unsupported audience segment.")
     if request.currency not in {"KES","USD","ETB"}:
         raise HTTPException(status_code=422, detail="Unsupported campaign currency.")
