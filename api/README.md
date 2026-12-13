@@ -33,3 +33,10 @@ Checkout amounts are selected from backend configuration; the browser never supp
 - The subscribe page accepts an optional referral code and sends it with the checkout request. Self-referrals, inactive/expired codes, duplicate referrals and redemption-limit violations are rejected.
 - Referral records remain pending until the Pesapal IPN handler confirms the qualifying payment. Failed checkouts are rejected; payment reversals reverse the qualified count.
 - `GET /v1/admin/referrals` provides the administrator referral register. Rewards default to `none`; discounts, credits or membership days are not automatically granted by this implementation.
+
+
+## Referral reward operations (migration 010)
+
+Apply `database/migrations/010_referral_reward_fulfilment.sql` after migration 009. Operations administrators can configure a referral code's reward type/value, redemption cap, expiry and active/paused/expired status through `PATCH /v1/admin/referrals/{referral_code_id}`. Finance or operations administrators can mark an eligible qualified redemption as rewarded or rejected through `PATCH /v1/admin/referral-redemptions/{redemption_id}`.
+
+Rewarded decisions require a fulfilment reference and are written to the administrator audit log. KFI does **not** automatically apply discounts, credits or membership extensions: staff must complete the approved reward using the appropriate billing/subscription process, then record its reference. Only qualified referrals with a non-`none` reward configuration can be processed. The operation is deliberately guarded against duplicate fulfilment by allowing transitions only from `qualified`.
