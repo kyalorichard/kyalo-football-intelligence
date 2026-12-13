@@ -16,6 +16,7 @@ def test_phase_two_customer_and_admin_routes_are_registered():
     expected = {
         ("/v1/account/cancellation-requests", ("POST",)),
         ("/v1/account/refund-requests", ("POST",)),
+        ("/v1/account/requests", ("GET",)),
         ("/v1/admin/analytics", ("GET",)),
         ("/v1/admin/cancellation-requests", ("GET",)),
         ("/v1/admin/refund-requests", ("GET",)),
