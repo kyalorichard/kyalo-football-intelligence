@@ -228,3 +228,5 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .adminNotice{padding:12px 15px;border:1px solid #2c6549;border-radius:9px;color:var(--green);background:#0b241b;font-size:13px;margin:14px 0}
 @media(max-width:850px){.adminMetricGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.adminServiceGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.adminHeading{align-items:flex-start;flex-direction:column}.adminCampaignForm{grid-template-columns:1fr}.adminMetricGrid,.adminServiceGrid{grid-template-columns:1fr}.adminPanel{padding:15px}.adminIdentity{align-items:flex-start;flex-direction:column;gap:7px}}
+
+.adminTierControl{display:flex;flex-direction:column;gap:6px;margin-top:14px;color:var(--muted);font-size:11px}.adminTierControl select{padding:8px;border:1px solid var(--line);border-radius:7px;background:#07131d;color:var(--text);font:inherit}
