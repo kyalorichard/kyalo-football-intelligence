@@ -1,5 +1,7 @@
 "use client";
 
+import WorkspaceNav from "@/components/WorkspaceNav";
+
 import { useEffect, useState } from "react";
 
 type Summary = {
@@ -49,10 +51,7 @@ export default function CoveragePage() {
   const countries = data?.countries ?? [];
 
   return <main className="section pageSection coveragePage">
-    <nav className="dashboardNav">
-      <a className="brand" href="/">KFI<span>●</span></a>
-      <div><a href="/dashboard">Dashboard</a><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a></div>
-    </nav>
+    <WorkspaceNav />
     <div className="eyebrow">DATA OPERATIONS</div>
     <h2>Global coverage monitor</h2>
     <p className="sectionLead">Inspect the countries, competitions, seasons and data sources currently represented in the KFI fixture catalogue.</p>
