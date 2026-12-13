@@ -7,7 +7,7 @@
 4. Run from the repository root: `PYTHONPATH=api uvicorn app.main:app --reload --port 8000`.
 5. Health check: `http://localhost:8000/health`.
 
-## Payments
-Apply migrations `001_commercial_platform.sql` and `002_flutterwave_payments.sql` in order. Configure Flutterwave test credentials and server-side KES plan prices. See `docs/KFI_PAYMENT_INTEGRATION.md` for onboarding, settlement, security and launch gates.
+## Kenya payments
+Apply migrations `001_commercial_platform.sql` and `002_pesapal_payments.sql` in order. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
 
-The checkout amount is selected from backend configuration; it is never accepted from the browser. Payment completion requires a matching signed webhook and server-side transaction verification. The first release grants a 30-day term; renewals are manual until KES recurring plans are explicitly confirmed and tested with the Kenyan merchant account.
+Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are manual until recurring-card enrollment is explicitly enabled and tested with the merchant account.
