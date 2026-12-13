@@ -503,6 +503,83 @@ def prediction_performance(conn=Depends(db_connection)):
     }
 
 
+
+@app.get("/v1/backtest")
+def prediction_backtest(
+    competition: str | None = Query(default=None, max_length=120),
+    max_test: int = Query(default=100, ge=25, le=500),
+    minimum_train: int = Query(default=30, ge=10, le=200),
+    conn=Depends(db_connection),
+):
+    """Run leakage-aware expanding-window model comparisons on completed catalogue fixtures."""
+    rows = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT', 'AET', 'PEN', 'FINISHED')
+             AND COALESCE(payload->>'home_goals', payload->>'home_score') IS NOT NULL
+             AND COALESCE(payload->>'away_goals', payload->>'away_score') IS NOT NULL
+             AND (%s::text IS NULL OR
+                  COALESCE(payload->>'competition', payload->>'league', '') ILIKE %s)
+           ORDER BY COALESCE(payload->>'date', payload->>'fixture_date', '') ASC""",
+        (competition.strip() if competition and competition.strip() else None,
+         f"%{competition.strip()}%" if competition and competition.strip() else None),
+    ).fetchall()
+    completed = [row["payload"] for row in rows]
+    required = ("date", "league_id", "fixture_id", "home_id", "away_id",
+                "home_goals", "away_goals")
+    usable = [item for item in completed if all(item.get(key) is not None for key in required)]
+    if not usable:
+        return {
+            "available": False, "message": "No completed fixtures with the team and competition identifiers required for walk-forward evaluation.",
+            "completed_catalogue_rows": len(completed), "usable_completed_fixtures": 0,
+            "competition_filter": competition, "max_test": max_test,
+            "minimum_train": minimum_train,
+        }
+
+    try:
+        import pandas as pd
+        from src.kfi.models import paired_model_comparison, walk_forward_model_comparison
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
+
+    frame = pd.DataFrame(usable)
+    summary, forecasts, message = walk_forward_model_comparison(
+        frame, max_test=max_test, minimum_train=minimum_train
+    )
+    if summary.empty or forecasts.empty:
+        return {
+            "available": False, "message": message or "Insufficient prior same-competition history for the selected test window.",
+            "completed_catalogue_rows": len(completed), "usable_completed_fixtures": len(usable),
+            "competition_filter": competition, "max_test": max_test,
+            "minimum_train": minimum_train, "models": [], "paired_comparisons": [],
+            "sample_forecasts": [],
+        }
+
+    paired = paired_model_comparison(forecasts)
+    summary_records = summary.copy()
+    for column in ("period_start", "period_end"):
+        if column in summary_records:
+            summary_records[column] = summary_records[column].astype(str)
+    forecast_records = forecasts.head(20).copy()
+    if "date" in forecast_records:
+        forecast_records["date"] = forecast_records["date"].astype(str)
+    return {
+        "available": True,
+        "message": "Research backtest only. Walk-forward results are historical diagnostics, not a guarantee of future predictive performance.",
+        "method": "Chronological expanding-window evaluation; same-competition training only; each test fixture uses strictly prior history.",
+        "completed_catalogue_rows": len(completed),
+        "usable_completed_fixtures": len(usable),
+        "evaluated_fixtures": int(forecasts["fixture_id"].nunique()),
+        "forecast_rows": int(len(forecasts)),
+        "competition_filter": competition,
+        "max_test": max_test,
+        "minimum_train": minimum_train,
+        "models": summary_records.to_dict(orient="records"),
+        "paired_comparisons": paired.to_dict(orient="records"),
+        "sample_forecasts": forecast_records.to_dict(orient="records"),
+        "comparison_note": "Paired model metrics use only the exact intersection of fixtures evaluated by every compared model. Results are descriptive and are not a significance test.",
+    }
+
+
 @app.get("/v1/account")
 def account(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
     row = conn.execute(
