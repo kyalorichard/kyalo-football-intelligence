@@ -53,7 +53,7 @@ from kfi.team_performance import team_performance_table, team_venue_performance,
 from kfi.team_strength import build_team_strength_table
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
                          save_prediction_records, load_prediction_records, reconcile_prediction_records,
-                         check_database_connection)
+                         check_database_connection, get_last_database_error)
 
 st.set_page_config(
     page_title="Kyalo Football Intelligence",
@@ -1792,6 +1792,11 @@ elif page == "Model performance":
 elif page == "Data quality":
     st.subheader("Data quality and coverage centre")
     st.markdown("### Persistent database connection")
+    startup_db_error = get_last_database_error()
+    if startup_db_error:
+        st.warning("KFI could not connect to PostgreSQL during startup. The dashboard has loaded using any available local CSV backup; database writes remain disabled until the connection is fixed.")
+        st.caption("Connection diagnostic: " + startup_db_error)
+        st.info("For Supabase Session Pooler, use the exact host and port shown by Supabase. The pooler username is commonly postgres.<project-ref>, not simply postgres. Check that the password is URL-encoded if it contains reserved characters.")
     if st.button("Test PostgreSQL connection", key="kfi_test_postgres_connection"):
         with st.spinner("Testing the configured database connection…"):
             db_check = check_database_connection()
