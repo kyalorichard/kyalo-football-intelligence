@@ -10,7 +10,8 @@
 ## Release 0.3 — Data platform
 - Competition and Team Intelligence workspace: results-derived tables, team profiles, last 5/10/20 form, home/away scoring profiles and competition-local Elo ratings.
 - Clearly label reconstructed standings as provisional when source coverage may be incomplete.
-- Curated team aliases and official competition identity mapping remain a follow-on data-governance task.
+- Team identity registry with normalized keys, verified CSV alias mappings, provider provenance and collision review; fuzzy matching remains human-reviewed.
+- Curated official competition identity mapping and persistent multi-user alias administration remain follow-on data-governance tasks.
 - PostgreSQL/Supabase persistence.
 - Raw API payload archive and provenance.
 - Competition/season coverage registry.
