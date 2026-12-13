@@ -245,7 +245,40 @@ def premium_predictions(
 
 @app.get("/v1/matches/{fixture_id}")
 def match_detail(fixture_id: str, conn=Depends(db_connection)):
-    """Return one stored fixture and its latest published forecast, if available."""
+    """Return a fixture and the same limited forecast fields as the public feed."""
+    fixture_row = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY updated_at DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture_row:
+        raise HTTPException(status_code=404, detail="Fixture not found in the current KFI catalogue.")
+    prediction_row = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY payload->>'generated_at_utc' DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    prediction = prediction_row["payload"] if prediction_row else None
+    if prediction is not None:
+        public_fields = (
+            "prediction_id", "fixture_id", "generated_at_utc", "model_version",
+            "home_team", "away_team", "competition", "fixture_date",
+            "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
+            "prediction_1x2",
+        )
+        prediction = {key: prediction[key] for key in public_fields if key in prediction}
+    return {"fixture": fixture_row["payload"], "prediction": prediction}
+
+
+@app.get("/v1/premium/matches/{fixture_id}")
+def premium_match_detail(
+    fixture_id: str,
+    user: UserContext = Depends(require_paid_user),
+    conn=Depends(db_connection),
+):
+    """Return detailed model output only to an authenticated active subscriber."""
     fixture_row = conn.execute(
         """SELECT payload FROM kfi_fixtures
            WHERE payload->>'fixture_id' = %s
@@ -263,6 +296,7 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
     return {
         "fixture": fixture_row["payload"],
         "prediction": prediction_row["payload"] if prediction_row else None,
+        "subscriber_plan": user.plan,
     }
 
 
