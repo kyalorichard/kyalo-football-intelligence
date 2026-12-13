@@ -214,6 +214,17 @@ if not fixtures.empty:
         if col in fixtures:
             fixtures[col] = safe_num(fixtures[col])
 
+if st.session_state.get("kfi_pending_workspace"):
+    pending_workspace = st.session_state.pop("kfi_pending_workspace")
+    st.session_state["kfi_active_workspace"] = pending_workspace
+    pending_labels = {
+        "Daily predictions": "PREDICTION  ·  Daily predictions",
+        "Match intelligence": "INTELLIGENCE  ·  Match intelligence",
+        "Competition & team intelligence": "INTELLIGENCE  ·  Competition & team intelligence",
+        "Model performance": "RESEARCH  ·  Model performance",
+    }
+    st.session_state["kfi_workspace_selector"] = pending_labels[pending_workspace]
+
 with st.sidebar:
     st.markdown('<div class="kfi-brand-mark"><span class="kfi-brand-ball">K</span><div><div class="kfi-brand-name">KYALO</div><div class="kfi-brand-sub">FOOTBALL INTELLIGENCE</div></div></div>', unsafe_allow_html=True)
     st.caption("GLOBAL FOOTBALL · ANALYTICS")
@@ -676,8 +687,7 @@ elif page == "Executive overview":
                     "Competition & team intelligence": "INTELLIGENCE  ·  Competition & team intelligence",
                     "Model performance": "RESEARCH  ·  Model performance",
                 }
-                st.session_state["kfi_active_workspace"] = target
-                st.session_state["kfi_workspace_selector"] = nav_labels[target]
+                st.session_state["kfi_pending_workspace"] = target
                 st.rerun()
 
     st.markdown("### Upcoming fixtures")
