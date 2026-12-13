@@ -312,7 +312,7 @@ def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
     if completed.empty or not required.issubset(completed.columns):
         return pd.DataFrame(), pd.DataFrame(), "Required historical fields are unavailable."
     data = completed.dropna(subset=list(required)).copy()
-    data["date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
     data = data.dropna(subset=["date"]).sort_values("date")
     if len(data) <= minimum_train:
         return pd.DataFrame(), pd.DataFrame(), f"Need more than {minimum_train} completed matches."
