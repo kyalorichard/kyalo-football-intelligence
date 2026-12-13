@@ -96,6 +96,44 @@ def require_paid_user(user: UserContext = Depends(current_user),
     return user
 
 
+def require_service_access(service_key: str):
+    """Resolve service status and minimum membership tier from the admin catalogue."""
+    rank = {"free": 0, "starter": 1, "professional": 2, "vip": 3, "enterprise": 4}
+    def dependency(user: UserContext = Depends(current_user), conn=Depends(db_connection)) -> UserContext:
+        service = conn.execute(
+            "SELECT access_level, status FROM kfi_service_catalog WHERE service_key = %s",
+            (service_key,),
+        ).fetchone()
+        if not service or service["status"] != "active":
+            raise HTTPException(status_code=503, detail="This KFI service is currently unavailable.")
+        access = service["access_level"]
+        if access == "public":
+            return user
+        if access == "admin":
+            admin = conn.execute(
+                "SELECT role FROM kfi_admin_users WHERE user_id = %s AND status = 'active'",
+                (user.id,),
+            ).fetchone()
+            if not admin:
+                raise HTTPException(status_code=403, detail="Administrator access is required for this service.")
+            user.plan = admin["role"]
+            return user
+        subscription = conn.execute(
+            """SELECT plan FROM kfi_subscriptions
+               WHERE user_id = %s AND status = 'active'
+                 AND (current_period_end IS NULL OR current_period_end > NOW())
+               ORDER BY created_at DESC LIMIT 1""",
+            (user.id,),
+        ).fetchone()
+        if not subscription:
+            raise HTTPException(status_code=403, detail="An active KFI membership is required.")
+        user.plan = subscription["plan"]
+        if rank.get(user.plan, -1) < rank.get(access, 99):
+            raise HTTPException(status_code=403, detail=f"The {access} membership tier is required for this service.")
+        return user
+    return dependency
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "kfi-api", "version": settings.app_version,
@@ -308,7 +346,7 @@ def predictions(
 @app.get("/v1/premium/predictions")
 def premium_predictions(
     limit: int = Query(default=100, ge=1, le=500),
-    user: UserContext = Depends(require_paid_user),
+    user: UserContext = Depends(require_service_access("advanced_analysis")),
     conn=Depends(db_connection),
 ):
     rows = conn.execute(
@@ -516,10 +554,10 @@ def prediction_backtest(
     competition: str | None = Query(default=None, max_length=120),
     max_test: int = Query(default=100, ge=25, le=150),
     minimum_train: int = Query(default=30, ge=10, le=200),
-    user: UserContext = Depends(current_user),
+    user: UserContext = Depends(require_service_access("research_backtesting")),
     conn=Depends(db_connection),
 ):
-    """Run bounded, authenticated expanding-window model comparisons."""
+    """Run bounded, membership-gated expanding-window model comparisons."""
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
            WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT', 'AET', 'PEN', 'FINISHED')
