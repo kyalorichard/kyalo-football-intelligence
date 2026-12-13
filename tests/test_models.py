@@ -132,6 +132,11 @@ class ModelTests(unittest.TestCase):
         )
         reliability = reliability_table(forecasts[forecasts.model == forecasts.model.iloc[0]])
         self.assertTrue(set(reliability["outcome"]).issubset({"Home", "Draw", "Away"}))
+        self.assertTrue({"ci_low", "ci_high", "n"}.issubset(reliability.columns))
+        self.assertTrue((reliability["ci_low"] <= reliability["observed_rate"]).all())
+        self.assertTrue((reliability["observed_rate"] <= reliability["ci_high"]).all())
+        self.assertTrue((reliability["ci_low"] >= 0).all())
+        self.assertTrue((reliability["ci_high"] <= 1).all())
 
     def test_platt_and_isotonic_calibrators_return_probabilities(self):
         y = np.array([0, 1] * 30)
