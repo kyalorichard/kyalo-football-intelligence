@@ -5,14 +5,14 @@ export default function HomePage() {
     <main>
       <nav className="nav">
         <a className="brand" href="/">KFI<span>●</span></a>
-        <div className="navLinks"><a href="#intelligence">Intelligence</a><a href="#markets">Markets</a><a href="#pricing">Pricing</a></div>
-        <a className="login" href="/login">Sign in</a>
+        <div className="navLinks"><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="#markets">Markets</a><a href="#pricing">Pricing</a></div>
+        <div className="navActions"><a className="login" href="/login">Sign in</a><a className="login" href="/dashboard">Dashboard</a></div>
       </nav>
       <section className="hero">
         <div className="eyebrow">GLOBAL FOOTBALL INTELLIGENCE</div>
         <h1>Understand the game.<br/><em>Predict with intelligence.</em></h1>
         <p>Football predictions backed by statistical modelling, match data and transparent performance tracking.</p>
-        <div className="actions"><a className="primary" href="/predictions">Explore predictions</a><a className="secondary" href="#intelligence">How KFI works</a></div>
+        <div className="actions"><a className="primary" href="/fixtures">Explore fixtures</a><a className="secondary" href="/predictions">View predictions</a></div>
         <div className="heroNote">No guaranteed outcomes. Independent analysis. Verified historical records.</div>
       </section>
       <section className="metrics" id="intelligence">
