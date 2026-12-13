@@ -1,7 +1,6 @@
 from pathlib import Path
 import json
 import os
-import time
 
 import pandas as pd
 
@@ -61,7 +60,6 @@ def _write_table(frame, path, table, key_columns, *, advisory_lock_key=None):
         return
     try:
         import psycopg
-        from psycopg.extras import execute_values
     except ImportError as exc:
         raise RuntimeError("DATABASE_URL is set but psycopg is not installed.") from exc
 
@@ -79,9 +77,7 @@ def _write_table(frame, path, table, key_columns, *, advisory_lock_key=None):
 
     with psycopg.connect(url, connect_timeout=15) as conn:
         with conn.cursor() as cur:
-            # Wait briefly for another KFI writer; do not sit on the database
-            # indefinitely. The advisory lock is released automatically at
-            # transaction end, including on exceptions.
+            # Advisory lock serializes fixture writers before any table write.
             cur.execute("SET LOCAL statement_timeout = '120s'")
             cur.execute("SET LOCAL lock_timeout = '8s'")
             if advisory_lock_key is not None:
@@ -91,15 +87,12 @@ def _write_table(frame, path, table, key_columns, *, advisory_lock_key=None):
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
             for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
                 batch = values[start:start + DB_WRITE_BATCH_SIZE]
-                execute_values(
-                    cur,
+                cur.executemany(
                     f"""INSERT INTO {table} (record_key, payload, updated_at)
-                    VALUES %s
+                    VALUES (%s, %s::jsonb, NOW())
                     ON CONFLICT (record_key) DO UPDATE
                     SET payload = EXCLUDED.payload, updated_at = NOW()""",
-                    [(key, psycopg.types.json.Jsonb(json.loads(payload)),) for key, payload in batch],
-                    template="(%s, %s, NOW())",
-                    page_size=DB_WRITE_BATCH_SIZE,
+                    batch,
                 )
 
 
