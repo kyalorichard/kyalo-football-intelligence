@@ -18,6 +18,7 @@ type Payment = { id: string; tx_ref: string; plan: string; amount_minor: number;
 type Subscription = { plan: string; status: string; currency?: string | null; amount_minor?: number | null; current_period_start?: string | null; current_period_end?: string | null; created_at: string };
 type Billing = { subscription: Subscription; subscriptions: Subscription[]; payments: Payment[] };
 type Notification = { id: string; notification_type: string; title: string; message: string; href: string; is_read: boolean; created_at: string };
+type MarketingPreferences = { email_marketing_opt_in: boolean; push_marketing_opt_in: boolean; in_app_marketing_opt_in: boolean };
 
 const API = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 
@@ -42,6 +43,7 @@ export default function AccountPage() {
   const [cancellationReason, setCancellationReason] = useState("");
   const [refundPaymentId, setRefundPaymentId] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  const [marketingPreferences, setMarketingPreferences] = useState<MarketingPreferences>({ email_marketing_opt_in: false, push_marketing_opt_in: false, in_app_marketing_opt_in: true });
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     if (!API || !token) throw new Error("Your account service is not configured. Please try again later.");
@@ -74,6 +76,21 @@ export default function AccountPage() {
     const body = await request("/v1/account/requests");
     setRequestHistory({ cancellations: body.cancellations || [], refunds: body.refunds || [] });
   }, [request]);
+
+  const loadMarketingPreferences = useCallback(async () => {
+    const body = await request("/v1/account/marketing-preferences");
+    setMarketingPreferences({ email_marketing_opt_in: Boolean(body.email_marketing_opt_in), push_marketing_opt_in: Boolean(body.push_marketing_opt_in), in_app_marketing_opt_in: Boolean(body.in_app_marketing_opt_in) });
+  }, [request]);
+
+  async function saveMarketingPreferences(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(""); setNotice("");
+    try {
+      const body = await request("/v1/account/marketing-preferences", { method: "PATCH", body: JSON.stringify(marketingPreferences) });
+      setMarketingPreferences({ email_marketing_opt_in: Boolean(body.email_marketing_opt_in), push_marketing_opt_in: Boolean(body.push_marketing_opt_in), in_app_marketing_opt_in: Boolean(body.in_app_marketing_opt_in) });
+      setNotice("Your marketing communication preferences have been saved.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save marketing preferences."); }
+    finally { setBusy(false); }
+  }
 
   async function markNotificationRead(id: string) {
     try {
@@ -168,7 +185,8 @@ export default function AccountPage() {
     loadBilling().catch(e => setError(e instanceof Error ? e.message : "Could not load membership history."));
     loadNotifications().catch(e => setError(e instanceof Error ? e.message : "Could not load notifications."));
     loadRequestHistory().catch(e => setError(e instanceof Error ? e.message : "Could not load request history."));
-  }, [token, loadTickets, loadBilling, loadNotifications, loadRequestHistory]);
+    loadMarketingPreferences().catch(e => setError(e instanceof Error ? e.message : "Could not load marketing preferences."));
+  }, [token, loadTickets, loadBilling, loadNotifications, loadRequestHistory, loadMarketingPreferences]);
 
   async function openTicket(ticket: Ticket) {
     setSelected(ticket);
@@ -231,6 +249,16 @@ export default function AccountPage() {
         </form>
       </section>
 
+      <section className="accountPanel">
+        <div className="eyebrow">COMMUNICATION PREFERENCES</div><h3>Marketing updates</h3>
+        <p className="accountMuted">Choose which optional KFI promotional communications you want to receive. Email marketing is off unless you explicitly opt in. Essential account, payment and support messages are separate.</p>
+        <form className="accountForm" onSubmit={saveMarketingPreferences}>
+          <label><input type="checkbox" checked={marketingPreferences.email_marketing_opt_in} onChange={e => setMarketingPreferences(p => ({ ...p, email_marketing_opt_in: e.target.checked }))} /> Email offers, product updates and football insights</label>
+          <label><input type="checkbox" checked={marketingPreferences.push_marketing_opt_in} onChange={e => setMarketingPreferences(p => ({ ...p, push_marketing_opt_in: e.target.checked }))} /> Promotional push notifications (when enabled)</label>
+          <label><input type="checkbox" checked={marketingPreferences.in_app_marketing_opt_in} onChange={e => setMarketingPreferences(p => ({ ...p, in_app_marketing_opt_in: e.target.checked }))} /> Promotional messages inside KFI</label>
+          <button className="checkoutButton" disabled={busy || !token}>Save communication preferences</button>
+        </form>
+      </section>
       <section className="accountPanel notificationCentre" aria-label="Notifications">
         <div className="accountHistoryHead">
           <div><div className="eyebrow">ACCOUNT UPDATES</div><h3>Notifications {unreadCount > 0 && <span className="notificationCount">{unreadCount} unread</span>}</h3><p className="accountMuted">Payment confirmations and replies from KFI Support appear here.</p></div>
