@@ -7,6 +7,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - Executive overview of the fixtures currently stored.
 - Match intelligence: 1X2, totals, BTTS, double chance and scoreline probabilities.
 - Competition & team intelligence: results-derived competition tables, team profiles, last 5/10/20 match form, home/away scoring profiles and competition-local Elo ratings.
+- Team identity registry: accent/case/punctuation normalization, explicit CSV alias mappings, provider provenance and collision audit. Ambiguous names are never fuzzy-merged automatically.
 - Scientific laboratory: descriptive match-goal distributions.
 - Model validation: chronological expanding-window, competition-specific backtest with multiclass Brier score, log loss and accuracy.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
