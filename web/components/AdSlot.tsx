@@ -26,7 +26,7 @@ export default function AdSlot({ placement }: { placement: Placement }) {
   const [items, setItems] = useState<Campaign[]>([]);
   useEffect(() => {
     let active = true;
-    const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+    const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
     if (!base) return;
     fetch(`${base}/v1/ad-campaigns?placement=${encodeURIComponent(placement)}&limit=2`)
       .then(response => response.ok ? response.json() : null)
@@ -45,7 +45,7 @@ export default function AdSlot({ placement }: { placement: Placement }) {
         <strong>{item.headline}</strong>{item.body && <p>{item.body}</p>}</>;
       return <article className={`kfiAdCard adFormat-${format}`} key={item.id}>
         {href ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={() => {
-          const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+          const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
           if (base) void fetch(`${base}/v1/ad-campaigns/${encodeURIComponent(item.id)}/click`, { method: "POST", keepalive: true }).catch(() => undefined);
         }}>{content}</a> : <div className="kfiAdContent">{content}</div>}
       </article>;
