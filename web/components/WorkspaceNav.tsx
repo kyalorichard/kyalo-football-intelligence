@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 const links = [
   { href: "/fixtures", label: "Fixtures" },
@@ -11,11 +14,15 @@ const links = [
 ];
 
 export default function WorkspaceNav() {
+  const pathname = usePathname();
   return (
     <nav className="kfiNav" aria-label="Main navigation">
       <Link className="brand" href="/">KFI<span>●</span></Link>
       <div className="kfiNavLinks">
-        {links.map((link) => <Link href={link.href} key={link.href}>{link.label}</Link>)}
+        {links.map((link) => {
+          const active = pathname === link.href || (link.href !== "/" && pathname.startsWith(link.href + "/"));
+          return <Link href={link.href} key={link.href} aria-current={active ? "page" : undefined} className={active ? "active" : undefined}>{link.label}</Link>;
+        })}
       </div>
       <div className="kfiNavActions">
         <Link className="kfiNavLogin" href="/login">Sign in</Link>
