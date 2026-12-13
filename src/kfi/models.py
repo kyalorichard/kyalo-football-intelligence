@@ -5,6 +5,11 @@ import numpy as np
 import pandas as pd
 
 
+MODEL_VERSION = "kfi-poisson-elo-dc-v1"
+MODEL_FAMILY = "time-decayed team strengths + Elo + Dixon-Coles + Poisson goals"
+MODEL_CALIBRATION_STATUS = "uncalibrated_research_baseline"
+
+
 def _numeric(series):
     return pd.to_numeric(series, errors="coerce").dropna()
 
@@ -244,11 +249,27 @@ def predict_match(fixture: dict, history: pd.DataFrame,
         "top_scores": ", ".join(f"{i}-{j} ({p:.1%})" for i,j,p in score_candidates),
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
         "score_matrix": matrix.tolist(), "history_n": int(len(history)),
+        "model_version": MODEL_VERSION,
+        "model_family": MODEL_FAMILY if use_elo and dixon_coles_rho else (
+            "time-decayed team strengths + Elo + Poisson goals" if use_elo
+            else "time-decayed team strengths + independent Poisson goals"
+        ),
+        "calibration_status": MODEL_CALIBRATION_STATUS,
+        "training_cutoff": (
+            str(pd.to_datetime(history["date"], format="mixed", errors="coerce", utc=True).max())
+            if "date" in history and pd.to_datetime(history["date"], format="mixed", errors="coerce", utc=True).notna().any()
+            else None
+        ),
         "dixon_coles_rho": float(dixon_coles_rho),
         "model_status": ("Time-decayed team strengths" + (" + Elo" if use_elo else "") + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson") + "; parameters provisional; not calibrated"),
     }
     corners, yellows, reds = (_count_markets(stat_history, name)
                                for name in ("corners", "yellow_cards", "red_cards"))
+    result["market_availability"] = {
+        "1x2": True, "goals": True, "btts": True, "double_chance": True,
+        "correct_score": True, "corners": corners is not None,
+        "yellow_cards": yellows is not None, "red_cards": reds is not None,
+    }
     result.update({
         "expected_corners": corners["mean"] if corners else None,
         "corners_model_family": corners["family"] if corners else "Insufficient data",
