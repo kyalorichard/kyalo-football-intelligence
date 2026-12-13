@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS kfi_payment_orders (
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'paid', 'failed', 'cancelled', 'expired', 'refunded')),
     checkout_url TEXT,
+    provider_order_tracking_id TEXT,
     provider_transaction_id TEXT,
     payment_method TEXT CHECK (payment_method IN ('card', 'mpesa', 'unknown')),
     paid_at TIMESTAMPTZ,
@@ -26,3 +27,7 @@ CREATE INDEX IF NOT EXISTS idx_kfi_payment_orders_status_created
 CREATE UNIQUE INDEX IF NOT EXISTS uq_kfi_payment_orders_provider_transaction
     ON kfi_payment_orders (provider, provider_transaction_id)
     WHERE provider_transaction_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_kfi_payment_orders_provider_tracking
+    ON kfi_payment_orders (provider, provider_order_tracking_id)
+    WHERE provider_order_tracking_id IS NOT NULL;
