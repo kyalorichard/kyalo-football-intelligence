@@ -169,10 +169,11 @@ def _count_markets(stat_history, stat_column, minimum_n=20):
 
 def predict_match(fixture: dict, history: pd.DataFrame,
                   stat_history: pd.DataFrame | None = None,
-                  dixon_coles_rho: float = -0.05):
+                  dixon_coles_rho: float = -0.05,
+                  use_elo: bool = True):
     home_id, away_id = int(fixture["home_id"]), int(fixture["away_id"])
     as_of = fixture.get("date")
-    home_rate, away_rate = team_goal_rates(history, home_id, away_id, as_of=as_of)
+    home_rate, away_rate = team_goal_rates(history, home_id, away_id, as_of=as_of, use_elo=use_elo)
     goals = np.arange(12)
     matrix = np.outer([_poisson_pmf(int(k), home_rate) for k in goals],
                       [_poisson_pmf(int(k), away_rate) for k in goals])
@@ -198,7 +199,7 @@ def predict_match(fixture: dict, history: pd.DataFrame,
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
         "score_matrix": matrix.tolist(), "history_n": int(len(history)),
         "dixon_coles_rho": float(dixon_coles_rho),
-        "model_status": "Time-decayed team strengths + Elo + Dixon-Coles low-score correction; rho provisional; not calibrated",
+        "model_status": ("Time-decayed team strengths" + (" + Elo" if use_elo else "") + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson") + "; parameters provisional; not calibrated"),
     }
     corners, yellows, reds = (_count_markets(stat_history, name)
                                for name in ("corners", "yellow_cards", "red_cards"))
@@ -255,3 +256,186 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
         "method": "Chronological expanding-window; competition-specific training; time-decayed rates, Elo and Dixon-Coles",
     }
     return report, predictions
+
+
+
+def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
+                                  minimum_train: int = 30):
+    """Evaluate baseline, Elo and Dixon-Coles variants on identical chronological fixtures."""
+    required = {"date", "league_id", "fixture_id", "home_id", "away_id", "home_goals", "away_goals"}
+    if completed.empty or not required.issubset(completed.columns):
+        return pd.DataFrame(), pd.DataFrame(), "Required historical fields are unavailable."
+    data = completed.dropna(subset=list(required)).copy()
+    data["date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
+    data = data.dropna(subset=["date"]).sort_values("date")
+    if len(data) <= minimum_train:
+        return pd.DataFrame(), pd.DataFrame(), f"Need more than {minimum_train} completed matches."
+
+    variants = [
+        ("Independent Poisson baseline", False, 0.0),
+        ("Elo + time-decayed strengths", True, 0.0),
+        ("Elo + time decay + Dixon-Coles", True, -0.05),
+    ]
+    records = []
+    for row in data.tail(max_test).itertuples(index=False):
+        train = data[(data.league_id == row.league_id) & (data.date < row.date)
+                     & (data.fixture_id != row.fixture_id)]
+        if len(train) < minimum_train:
+            continue
+        actual = 0 if row.home_goals > row.away_goals else (1 if row.home_goals == row.away_goals else 2)
+        onehot = np.eye(3)[actual]
+        for model_name, use_elo, rho in variants:
+            pred = predict_match(row._asdict(), train, None,
+                                 dixon_coles_rho=rho, use_elo=use_elo)
+            probs = np.clip(np.array([pred["home_win"], pred["draw"], pred["away_win"]]), 1e-12, 1.0)
+            probs /= probs.sum()
+            records.append({
+                "model": model_name, "date": row.date, "fixture_id": row.fixture_id,
+                "league_id": row.league_id,
+                "home_team": getattr(row, "home_team", ""),
+                "away_team": getattr(row, "away_team", ""),
+                "actual": actual, "actual_label": ["Home", "Draw", "Away"][actual],
+                "predicted": int(np.argmax(probs)),
+                "p_home": probs[0], "p_draw": probs[1], "p_away": probs[2],
+                "brier": float(np.mean((probs - onehot) ** 2)),
+                "log_loss": float(-np.log(probs[actual])),
+                "correct": int(np.argmax(probs) == actual),
+            })
+    forecasts = pd.DataFrame(records)
+    if forecasts.empty:
+        return pd.DataFrame(), forecasts, "No test fixtures had sufficient prior same-competition history."
+    summary = forecasts.groupby("model", sort=False).agg(
+        n_test=("fixture_id", "nunique"),
+        brier=("brier", "mean"),
+        log_loss=("log_loss", "mean"),
+        accuracy=("correct", "mean"),
+    ).reset_index()
+    summary["period_start"] = forecasts.groupby("model")["date"].min().values
+    summary["period_end"] = forecasts.groupby("model")["date"].max().values
+    return summary, forecasts, None
+
+
+def reliability_table(predictions: pd.DataFrame, n_bins: int = 10) -> pd.DataFrame:
+    """One-vs-rest reliability bins for home/draw/away outcomes."""
+    if predictions is None or predictions.empty:
+        return pd.DataFrame()
+    records = []
+    labels = [("Home", "p_home", 0), ("Draw", "p_draw", 1), ("Away", "p_away", 2)]
+    for label, probability_col, class_id in labels:
+        if probability_col not in predictions or "actual" not in predictions:
+            continue
+        frame = predictions[[probability_col, "actual"]].copy()
+        frame[probability_col] = pd.to_numeric(frame[probability_col], errors="coerce")
+        frame = frame.dropna()
+        if frame.empty:
+            continue
+        frame["bin"] = pd.cut(frame[probability_col].clip(0, 1),
+                              bins=np.linspace(0, 1, n_bins + 1),
+                              include_lowest=True, duplicates="drop")
+        grouped = frame.groupby("bin", observed=False)
+        for interval, group in grouped:
+            if group.empty:
+                continue
+            records.append({
+                "outcome": label, "bin": str(interval), "n": len(group),
+                "mean_predicted": float(group[probability_col].mean()),
+                "observed_rate": float((group["actual"].astype(int) == class_id).mean()),
+            })
+    return pd.DataFrame(records)
+
+
+def fit_binary_calibrator(y_true, probabilities, method: str = "platt") -> dict:
+    """Fit a binary Platt or isotonic calibrator; use calibration data only."""
+    y = np.asarray(y_true, dtype=float)
+    p = np.clip(np.asarray(probabilities, dtype=float), 1e-6, 1 - 1e-6)
+    valid = np.isfinite(y) & np.isfinite(p)
+    y, p = y[valid], p[valid]
+    if len(y) < 20 or len(np.unique(y)) < 2:
+        raise ValueError("At least 20 calibration observations with both classes are required.")
+    if method == "platt":
+        x = np.log(p / (1 - p))
+        a, b = 1.0, 0.0
+        for _ in range(500):
+            z = np.clip(a * x + b, -30, 30)
+            q = 1 / (1 + np.exp(-z))
+            w = np.maximum(q * (1 - q), 1e-8)
+            grad = np.array([np.sum((q - y) * x), np.sum(q - y)])
+            hess = np.array([[np.sum(w * x * x), np.sum(w * x)],
+                             [np.sum(w * x), np.sum(w)]]) + np.eye(2) * 1e-6
+            step = np.linalg.solve(hess, grad)
+            a -= float(step[0])
+            b -= float(step[1])
+            if np.linalg.norm(step) < 1e-7:
+                break
+        return {"method": "platt", "a": float(a), "b": float(b)}
+    if method == "isotonic":
+        order = np.argsort(p)
+        x, target = p[order], y[order]
+        unique_x, inverse = np.unique(x, return_inverse=True)
+        sums = np.bincount(inverse, weights=target)
+        counts = np.bincount(inverse).astype(float)
+        blocks = [[i, i, sums[i], counts[i]] for i in range(len(unique_x))]
+        i = 0
+        while i < len(blocks) - 1:
+            if blocks[i][2] / blocks[i][3] > blocks[i + 1][2] / blocks[i + 1][3]:
+                blocks[i][1] = blocks[i + 1][1]
+                blocks[i][2] += blocks[i + 1][2]
+                blocks[i][3] += blocks[i + 1][3]
+                del blocks[i + 1]
+                i = max(i - 1, 0)
+            else:
+                i += 1
+        fitted = np.empty(len(unique_x), dtype=float)
+        for start, end, total, count in blocks:
+            fitted[start:end + 1] = total / count
+        return {"method": "isotonic", "x": unique_x.tolist(), "y": fitted.tolist()}
+    raise ValueError("method must be 'platt' or 'isotonic'.")
+
+
+def apply_binary_calibrator(probabilities, calibrator: dict):
+    p = np.clip(np.asarray(probabilities, dtype=float), 1e-6, 1 - 1e-6)
+    if calibrator["method"] == "platt":
+        x = np.log(p / (1 - p))
+        z = np.clip(calibrator["a"] * x + calibrator["b"], -30, 30)
+        return 1 / (1 + np.exp(-z))
+    return np.interp(p, np.asarray(calibrator["x"]), np.asarray(calibrator["y"]),
+                     left=calibrator["y"][0], right=calibrator["y"][-1])
+
+
+def calibrate_multiclass_holdout(predictions: pd.DataFrame, method: str = "platt",
+                                 calibration_fraction: float = 0.7):
+    """Chronologically fit one-vs-rest calibrators on earlier rows and evaluate later rows."""
+    if predictions is None or predictions.empty:
+        raise ValueError("No walk-forward predictions are available.")
+    data = predictions.sort_values("date").reset_index(drop=True).copy()
+    split = int(len(data) * calibration_fraction)
+    if split < 20 or len(data) - split < 10:
+        raise ValueError("Need at least 20 calibration rows and 10 later holdout rows.")
+    calibration, holdout = data.iloc[:split], data.iloc[split:].copy()
+    columns = ["p_home", "p_draw", "p_away"]
+    calibrators = []
+    for class_id, column in enumerate(columns):
+        y = (calibration["actual"].astype(int).to_numpy() == class_id).astype(int)
+        calibrators.append(fit_binary_calibrator(y, calibration[column].to_numpy(), method))
+    raw = holdout[columns].to_numpy(dtype=float)
+    calibrated = np.column_stack([
+        apply_binary_calibrator(raw[:, i], calibrators[i]) for i in range(3)
+    ])
+    calibrated = np.clip(calibrated, 1e-9, None)
+    calibrated /= calibrated.sum(axis=1, keepdims=True)
+    actual = holdout["actual"].astype(int).to_numpy()
+    onehot = np.eye(3)[actual]
+    holdout["raw_brier"] = np.mean((raw - onehot) ** 2, axis=1)
+    holdout["calibrated_brier"] = np.mean((calibrated - onehot) ** 2, axis=1)
+    holdout["raw_log_loss"] = -np.log(np.clip(raw[np.arange(len(actual)), actual], 1e-12, 1))
+    holdout["calibrated_log_loss"] = -np.log(np.clip(calibrated[np.arange(len(actual)), actual], 1e-12, 1))
+    for i, column in enumerate(columns):
+        holdout[f"cal_{column}"] = calibrated[:, i]
+    report = {
+        "method": method, "calibration_n": len(calibration), "holdout_n": len(holdout),
+        "raw_brier": float(holdout["raw_brier"].mean()),
+        "calibrated_brier": float(holdout["calibrated_brier"].mean()),
+        "raw_log_loss": float(holdout["raw_log_loss"].mean()),
+        "calibrated_log_loss": float(holdout["calibrated_log_loss"].mean()),
+    }
+    return report, holdout, calibrators
