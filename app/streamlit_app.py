@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, timezone
 from pathlib import Path
 import sys
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -17,7 +18,8 @@ from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout
 )
-from kfi.storage import load_fixtures, load_stats, save_performance_records, load_performance_records
+from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
+                         save_prediction_records, load_prediction_records, reconcile_prediction_records)
 
 st.set_page_config(
     page_title="Kyalo Football Intelligence",
@@ -141,6 +143,30 @@ def safe_num(series):
     return pd.to_numeric(series, errors="coerce")
 
 
+def build_prediction_record(fixture, forecast, source):
+    return {
+        "prediction_id": str(uuid.uuid4()),
+        "fixture_id": int(fixture["fixture_id"]),
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "model_version": "kfi-poisson-elo-dc-v1",
+        "source": source,
+        "competition": fixture.get("league", ""),
+        "country": fixture.get("country", ""),
+        "kickoff_utc": str(fixture.get("date", "")),
+        "home_team": fixture.get("home_team", ""),
+        "away_team": fixture.get("away_team", ""),
+        "p_home": float(forecast["home_win"]),
+        "p_draw": float(forecast["draw"]),
+        "p_away": float(forecast["away_win"]),
+        "p_over_2_5": float(forecast["over_2_5"]),
+        "p_btts_yes": float(forecast["btts_yes"]),
+        "expected_home_goals": float(forecast["home_xg_model"]),
+        "expected_away_goals": float(forecast["away_xg_model"]),
+        "history_n": int(forecast.get("history_n", 0)),
+        "model_status": str(forecast.get("model_status", "")),
+    }
+
+
 @st.cache_data(ttl=90, show_spinner=False)
 def get_data():
     return load_fixtures(), load_stats()
@@ -159,7 +185,7 @@ with st.sidebar:
     st.caption("Football analytics platform")
     page = st.radio(
         "WORKSPACE",
-        ["Daily predictions", "Prediction centre", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"],
+        ["Daily predictions", "Prediction centre", "Prediction tracking", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"],
         label_visibility="visible",
     )
     st.divider()
@@ -268,6 +294,7 @@ if page == "Daily predictions":
 
     if st.button("Generate daily predictions", type="primary", use_container_width=True):
         records = []
+        tracking_records = []
         stat_context_all = pd.DataFrame()
         if not stat_history.empty and "fixture_id" in stat_history.columns:
             stat_context_all = stat_history.merge(
@@ -293,6 +320,7 @@ if page == "Daily predictions":
                     ].drop(columns=["date", "league_id"], errors="ignore")
                 try:
                     estimate = predict_match(fixture, prior, fixture_stats)
+                    tracking_records.append(build_prediction_record(fixture, estimate, "Daily predictions"))
                     records.append({
                         "fixture_id": int(fixture["fixture_id"]),
                         "Kick-off (UTC)": fixture["date"].strftime("%Y-%m-%d %H:%M"),
@@ -321,6 +349,7 @@ if page == "Daily predictions":
             daily_result.insert(0, "Rank", np.arange(1, len(daily_result) + 1))
             st.session_state["kfi_daily_predictions"] = daily_result
             st.session_state["kfi_daily_market"] = selected_market
+            st.session_state["kfi_daily_tracking_records"] = tracking_records
 
     daily_result = st.session_state.get("kfi_daily_predictions")
     if daily_result is not None and not daily_result.empty and st.session_state.get("kfi_daily_market") == selected_market:
@@ -338,6 +367,10 @@ if page == "Daily predictions":
             }),
             hide_index=True, use_container_width=True
         )
+        saved_daily_records = st.session_state.get("kfi_daily_tracking_records", [])
+        if saved_daily_records and st.button("Save these forecasts to Prediction tracking", type="primary", use_container_width=True):
+            saved_count = save_prediction_records(saved_daily_records)
+            st.success(f"{saved_count:,} forecast snapshots saved to the tracking ledger.")
         st.download_button(
             "Download daily predictions (CSV)",
             daily_result.to_csv(index=False),
@@ -419,11 +452,102 @@ elif page == "Prediction centre":
         c1.metric("Expected total corners", "Not enough data" if forecast["expected_corners"] is None else f"{forecast['expected_corners']:.1f}")
         c2.metric("Expected yellow cards", "Not enough data" if forecast["expected_yellow_cards"] is None else f"{forecast['expected_yellow_cards']:.1f}")
         c3.metric("Expected red cards", "Not enough data" if forecast["expected_red_cards"] is None else f"{forecast['expected_red_cards']:.2f}")
+        if st.button("Save forecast to Prediction tracking", type="primary", use_container_width=True):
+            snapshot = build_prediction_record(selected_match, forecast, "Prediction centre")
+            saved_count = save_prediction_records([snapshot])
+            st.success(f"Forecast snapshot saved to the tracking ledger ({saved_count} record).")
         st.download_button("Download this match prediction", pd.DataFrame([forecast]).drop(columns=["score_matrix"], errors="ignore").to_csv(index=False), file_name=f"kfi_prediction_{selected_fixture_id}.csv", mime="text/csv", use_container_width=True)
         with st.expander("How should I interpret these predictions?"):
             st.write("Each percentage is an estimated probability based on earlier matches in the same competition. A 60% estimate is not a guarantee; it represents the model probability under its assumptions.")
             st.write("The current goal model is a research baseline and is not yet calibrated against a sufficiently large independent test set. Corners and cards appear only when enough historical statistics are available. Missing provider data is not treated as zero.")
             st.write("The highest probability is not a guaranteed selection or proof of bookmaker value. Value assessment requires current odds and a validated probability model.")
+
+elif page == "Prediction tracking":
+    st.subheader("Prediction results and tracking centre")
+    st.caption("Saved forecasts are retained as immutable prediction snapshots. Completed fixture scores are reconciled against the local fixture store.")
+    ledger = load_prediction_records()
+    if ledger.empty:
+        st.info("No forecasts have been saved yet. Generate forecasts in Daily predictions or Prediction centre, then save them to begin tracking.")
+    else:
+        settled_count = int(ledger.get("actual_1x2", pd.Series(index=ledger.index, dtype=object)).notna().sum())
+        pending_count = len(ledger) - settled_count
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Saved forecasts", f"{len(ledger):,}")
+        k2.metric("Settled forecasts", f"{settled_count:,}")
+        k3.metric("Awaiting results", f"{pending_count:,}")
+        k4.metric("Distinct fixtures", f'{ledger["fixture_id"].nunique():,}')
+        if st.button("Reconcile completed fixture results", type="primary", use_container_width=True):
+            updated = reconcile_prediction_records(fixtures)
+            st.success(f"{updated:,} newly settled forecast records reconciled.")
+            st.rerun()
+
+        ledger = load_prediction_records()
+        if not ledger.empty:
+            settled = ledger[ledger["actual_1x2"].notna()].copy()
+            if not settled.empty:
+                st.markdown("### Historical forecast performance")
+                competition_options = ["All competitions"] + sorted(settled["competition"].dropna().astype(str).unique().tolist())
+                selected_tracking_comp = st.selectbox("Competition filter", competition_options, key="tracking_competition")
+                if selected_tracking_comp != "All competitions":
+                    settled = settled[settled["competition"].astype(str) == selected_tracking_comp]
+
+                market_rows = []
+                for _, row in settled.iterrows():
+                    actual = str(row["actual_1x2"])
+                    p = np.clip(np.array([row["p_home"], row["p_draw"], row["p_away"]], dtype=float), 1e-12, 1.0)
+                    p = p / p.sum()
+                    actual_id = {"Home": 0, "Draw": 1, "Away": 2}[actual]
+                    y = np.eye(3)[actual_id]
+                    market_rows.append({
+                        "Market": "1X2", "Prediction ID": row["prediction_id"],
+                        "Model": row["model_version"], "Competition": row["competition"],
+                        "Correct": int(np.argmax(p) == actual_id),
+                        "Brier": float(np.mean((p-y)**2)),
+                        "Log loss": float(-np.log(p[actual_id])),
+                    })
+                    for market, probability_col, actual_col in [
+                        ("Over 2.5 goals", "p_over_2_5", "actual_over_2_5"),
+                        ("BTTS — Yes", "p_btts_yes", "actual_btts_yes"),
+                    ]:
+                        if pd.notna(row.get(actual_col)) and pd.notna(row.get(probability_col)):
+                            prob = float(np.clip(row[probability_col], 1e-12, 1-1e-12))
+                            observed = int(bool(row[actual_col]))
+                            market_rows.append({
+                                "Market": market, "Prediction ID": row["prediction_id"],
+                                "Model": row["model_version"], "Competition": row["competition"],
+                                "Correct": int((prob >= 0.5) == bool(observed)),
+                                "Brier": float((prob-observed)**2),
+                                "Log loss": float(-(observed*np.log(prob)+(1-observed)*np.log(1-prob))),
+                            })
+                metrics_frame = pd.DataFrame(market_rows)
+                if not metrics_frame.empty:
+                    metrics_summary = metrics_frame.groupby(["Market", "Model"], as_index=False).agg(
+                        Forecasts=("Prediction ID", "nunique"),
+                        Accuracy=("Correct", "mean"),
+                        Brier=("Brier", "mean"),
+                        Log_loss=("Log loss", "mean"),
+                    )
+                    st.dataframe(metrics_summary.style.format({
+                        "Accuracy": "{:.1%}", "Brier": "{:.4f}", "Log_loss": "{:.4f}"
+                    }), hide_index=True, use_container_width=True)
+                    st.caption("For 1X2, Brier is the mean multiclass squared error across three outcomes. Binary-market accuracy uses a 50% probability threshold; Brier and log loss evaluate the full probability estimate. Small samples are descriptive only.")
+                    st.markdown("### Performance by market")
+                    market_choice = st.selectbox("Market", metrics_summary["Market"].tolist(), key="tracking_market")
+                    chart_data = metrics_frame[metrics_frame["Market"] == market_choice]
+                    st.dataframe(chart_data.head(100), hide_index=True, use_container_width=True)
+                st.markdown("### Settled forecast audit")
+                display_cols = [col for col in [
+                    "generated_at_utc", "competition", "home_team", "away_team",
+                    "p_home", "p_draw", "p_away", "actual_1x2",
+                    "actual_home_goals", "actual_away_goals", "model_version"
+                ] if col in settled.columns]
+                st.dataframe(settled[display_cols].sort_values("generated_at_utc", ascending=False),
+                             hide_index=True, use_container_width=True)
+            else:
+                st.info("Saved forecasts are waiting for completed fixture results. Reconcile again after results have been synchronised.")
+            st.download_button("Download complete prediction ledger (CSV)", ledger.to_csv(index=False),
+                               file_name="kfi_prediction_ledger.csv", mime="text/csv", use_container_width=True)
+            st.caption("Prototype storage uses a local CSV file. Streamlit Community Cloud storage is ephemeral; a production release must use PostgreSQL or Supabase for durable, multi-user forecast tracking.")
 
 elif page == "Executive overview":
     st.markdown("""
