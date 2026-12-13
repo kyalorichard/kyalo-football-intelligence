@@ -66,7 +66,7 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
                    AND c.status='active'
                    AND (c.starts_at IS NULL OR c.starts_at<=NOW())
                    AND (c.ends_at IS NULL OR c.ends_at>NOW())))
-           ORDER BY o.created_at FOR UPDATE OF o SKIP LOCKED LIMIT %s""",
+           ORDER BY o.created_at LIMIT %s FOR UPDATE OF o SKIP LOCKED""",
         (MAX_ATTEMPTS, limit),
     ).fetchall()
     sent = failed = skipped = 0
