@@ -341,8 +341,15 @@ with st.sidebar:
                 with st.spinner("Collecting recent completed matches and available statistics…"):
                     n_fix, n_stats = sync_team_history(ids, max_teams=8, max_stat_fixtures=15)
                 get_data.clear()
-                st.success(f"{n_fix} historical fixtures; {n_stats} team-stat rows.")
-                st.caption("Historical coverage depends on selected provider datasets and update schedules. Match statistics are collected only where supplied; unavailable values remain missing.")
+                if n_fix == 0 and n_stats == 0:
+                    st.info(
+                        "No team-specific history endpoint is available in the configured providers. "
+                        "The existing stored fixture catalogue remains available for team form and "
+                        "historical analysis; no duplicate catalogue download was performed."
+                    )
+                else:
+                    st.success(f"{n_fix} additional historical fixtures; {n_stats} team-stat rows.")
+                st.caption("Team-specific history and match statistics are fetched only from providers that expose those endpoints. Missing provider data is not treated as zero.")
                 st.rerun()
         except Exception as exc:
             st.error(str(exc))
