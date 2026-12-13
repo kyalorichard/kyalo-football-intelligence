@@ -1,6 +1,7 @@
 "use client";
 
 import WorkspaceNav from "@/components/WorkspaceNav";
+import AdSlot from "@/components/AdSlot";
 
 import { useEffect, useState } from "react";
 
@@ -55,6 +56,7 @@ export default function CoveragePage() {
     <div className="eyebrow">DATA OPERATIONS</div>
     <h2>Global coverage monitor</h2>
     <p className="sectionLead">Inspect the countries, competitions, seasons and data sources currently represented in the KFI fixture catalogue.</p>
+    <AdSlot placement="coverage" />
 
     {error && <div className="error">{error}</div>}
     {loading && <div className="empty"><h3>Loading coverage data…</h3><p>Reading the current fixture catalogue.</p></div>}
