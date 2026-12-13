@@ -54,7 +54,23 @@ class PredictionLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.loc["pred-ft", "actual_1x2"], "Home")
         self.assertTrue(bool(ledger.loc["pred-ft", "actual_over_2_5"]))
         self.assertTrue(bool(ledger.loc["pred-ft", "actual_btts_yes"]))
+        self.assertTrue(bool(ledger.loc["pred-ft", "actual_over_1_5"]))
+        self.assertFalse(bool(ledger.loc["pred-ft", "actual_under_1_5"]))
+        self.assertTrue(bool(ledger.loc["pred-ft", "actual_double_chance_1x"]))
+        self.assertEqual(ledger.loc["pred-ft", "actual_correct_score"], "2-1")
         self.assertTrue(pd.isna(ledger.loc["pred-ns", "actual_1x2"]))
+
+    def test_settles_optional_corner_and_card_totals_only_when_present(self):
+        storage.save_prediction_records([self.record("pred-stats", 103)])
+        fixtures = pd.DataFrame([{
+            "fixture_id": 103, "status": "FT", "home_goals": 1, "away_goals": 0,
+            "home_corners": 4, "away_corners": 7,
+            "home_yellow_cards": 2, "away_yellow_cards": 1,
+        }])
+        self.assertEqual(storage.reconcile_prediction_records(fixtures), 1)
+        ledger = storage.load_prediction_records().set_index("prediction_id")
+        self.assertEqual(ledger.loc["pred-stats", "actual_total_corners"], 11)
+        self.assertEqual(ledger.loc["pred-stats", "actual_total_yellow_cards"], 3)
 
     def test_reconciliation_is_idempotent(self):
         storage.save_prediction_records([self.record("pred-1", 101)])
