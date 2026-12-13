@@ -1,4 +1,6 @@
 "use client";
+
+import WorkspaceNav from "@/components/WorkspaceNav";
 import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 import AdSlot from "@/components/AdSlot";
@@ -20,7 +22,7 @@ export default function DashboardPage() {
   void load();return()=>{active=false}},[]);
   const metrics=[["Upcoming fixtures",overview?.upcoming],["Live matches",overview?.live],["Competitions",overview?.competitions],["Published forecasts",overview?.predictions]] as const;
   return <main className="section pageSection dashboardPage">
-    <nav className="dashboardNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/dashboard">Overview</a><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/premium/predictions">Advanced analysis</a><a href="/coverage">Coverage</a><a href="/performance">Performance</a><a href="/account">Membership</a></div></nav>
+    <WorkspaceNav />
     <div className="eyebrow">YOUR KFI WORKSPACE</div><h2>Good to have you back.</h2>
     <p className="sectionLead">{account?.email?`Signed in as ${account.email}`:"Your football intelligence workspace, all in one place."}</p>
     {error&&<div className="error" role="alert">{error}</div>}
