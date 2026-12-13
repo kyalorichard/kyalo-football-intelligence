@@ -17,7 +17,7 @@ from kfi.ingest import sync_date, sync_team_history
 from kfi.providers import configured_provider_names
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
-    reliability_table, calibrate_multiclass_holdout
+    reliability_table, calibrate_multiclass_holdout, prior_fixture_mask
 )
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
                          save_prediction_records, load_prediction_records, reconcile_prediction_records)
@@ -142,6 +142,19 @@ def metric_card(label: str, value: str, note: str = ""):
 
 def safe_num(series):
     return pd.to_numeric(series, errors="coerce")
+
+
+def format_fixture_kickoff(fixture):
+    precision = fixture.get("kickoff_precision")
+    value = fixture.get("date")
+    if pd.isna(value):
+        return "Kick-off TBC"
+    if precision == "datetime":
+        return value.strftime("%Y-%m-%d %H:%M UTC")
+    local_time = fixture.get("kickoff_time_local")
+    if precision == "local_time_timezone_unknown" and local_time:
+        return f"{value.strftime('%Y-%m-%d')} · {local_time} local time (timezone unverified)"
+    return f"{value.strftime('%Y-%m-%d')} · time unavailable"
 
 
 def build_prediction_record(fixture, forecast, source):
@@ -312,7 +325,7 @@ if page == "Daily predictions":
         stat_context_all = pd.DataFrame()
         if not stat_history.empty and "fixture_id" in stat_history.columns:
             stat_context_all = stat_history.merge(
-                fixtures[["fixture_id", "date", "league_id"]].drop_duplicates("fixture_id"),
+                fixtures[["fixture_id", "date", "league_id", "kickoff_precision"]].drop_duplicates("fixture_id"),
                 on="fixture_id", how="left"
             )
         with st.spinner("Estimating probabilities for the selected fixtures…"):
@@ -320,7 +333,7 @@ if page == "Daily predictions":
                 fixture = fixture_row.to_dict()
                 prior = completed[
                     (completed["league_id"] == fixture.get("league_id"))
-                    & (completed["date"] < fixture["date"])
+                    & prior_fixture_mask(completed, fixture)
                     & (completed["fixture_id"] != fixture["fixture_id"])
                 ].copy()
                 if len(prior) < minimum_history:
@@ -329,7 +342,7 @@ if page == "Daily predictions":
                     fixture_stats = stat_history
                 else:
                     fixture_stats = stat_context_all[
-                        (stat_context_all["date"] < fixture["date"])
+                        prior_fixture_mask(stat_context_all, fixture)
                         & (stat_context_all["league_id"] == fixture.get("league_id"))
                     ].drop(columns=["date", "league_id"], errors="ignore")
                 try:
@@ -337,7 +350,7 @@ if page == "Daily predictions":
                     tracking_records.append(build_prediction_record(fixture, estimate, "Daily predictions"))
                     records.append({
                         "fixture_id": int(fixture["fixture_id"]),
-                        "Kick-off (UTC)": fixture["date"].strftime("%Y-%m-%d %H:%M"),
+                        "Kick-off": format_fixture_kickoff(fixture),
                         "Competition": fixture.get("league", ""),
                         "Country": fixture.get("country", ""),
                         "Home": fixture.get("home_team", ""),
@@ -423,10 +436,10 @@ elif page == "Prediction centre":
         fixture_options = {int(row.fixture_id): f"{row.home_team} vs {row.away_team} · {row.league}" for row in day_matches.itertuples()}
         selected_fixture_id = st.selectbox("3. Select match", list(fixture_options), format_func=lambda value: fixture_options[value], key="prediction_fixture")
         selected_match = day_matches[day_matches["fixture_id"] == selected_fixture_id].iloc[0].to_dict()
-        prior_matches = completed[(completed["league_id"] == selected_match.get("league_id")) & (completed["date"] < selected_match["date"]) & (completed["fixture_id"] != selected_fixture_id)].copy()
+        prior_matches = completed[(completed["league_id"] == selected_match.get("league_id")) & prior_fixture_mask(completed, selected_match) & (completed["fixture_id"] != selected_fixture_id)].copy()
         if not stat_history.empty and "fixture_id" in stat_history.columns:
-            prediction_stats = stat_history.merge(fixtures[["fixture_id", "date", "league_id"]].drop_duplicates("fixture_id"), on="fixture_id", how="left")
-            prediction_stats = prediction_stats[(prediction_stats["date"] < selected_match["date"]) & (prediction_stats["league_id"] == selected_match.get("league_id"))].drop(columns=["date", "league_id"], errors="ignore")
+            prediction_stats = stat_history.merge(fixtures[["fixture_id", "date", "league_id", "kickoff_precision"]].drop_duplicates("fixture_id"), on="fixture_id", how="left")
+            prediction_stats = prediction_stats[prior_fixture_mask(prediction_stats, selected_match) & (prediction_stats["league_id"] == selected_match.get("league_id"))].drop(columns=["date", "league_id"], errors="ignore")
         else:
             prediction_stats = stat_history
         try:
@@ -643,7 +656,7 @@ elif page == "Match intelligence":
     # Strict pre-match information set: same competition and only matches completed before kickoff.
     hist = completed[
         (completed["league_id"] == match.get("league_id"))
-        & (completed["date"] < match["date"])
+        & prior_fixture_mask(completed, match)
         & (completed["fixture_id"] != chosen_id)
     ].copy()
     if len(hist) < 10:
@@ -652,11 +665,11 @@ elif page == "Match intelligence":
     # same-competition information set used by the goal model.
     if not stat_history.empty and "fixture_id" in stat_history.columns:
         stat_context = stat_history.merge(
-            fixtures[["fixture_id", "date", "league_id"]].drop_duplicates("fixture_id"),
+            fixtures[["fixture_id", "date", "league_id", "kickoff_precision"]].drop_duplicates("fixture_id"),
             on="fixture_id", how="left"
         )
         stat_context = stat_context[
-            (stat_context["date"] < match["date"])
+            prior_fixture_mask(stat_context, match)
             & (stat_context["league_id"] == match.get("league_id"))
         ].drop(columns=["date", "league_id"], errors="ignore")
     else:
@@ -690,7 +703,7 @@ elif page == "Match intelligence":
     st.divider()
 
     # Team form uses only completed matches before the selected fixture kick-off.
-    prior_all = completed[completed["date"] < match["date"]].copy()
+    prior_all = completed[prior_fixture_mask(completed, match)].copy()
     def recent_form(team_id, limit=5):
         team_rows = prior_all[
             (prior_all["home_id"] == team_id) | (prior_all["away_id"] == team_id)
