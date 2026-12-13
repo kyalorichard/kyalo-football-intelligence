@@ -55,7 +55,7 @@ class UserContext(BaseModel):
     plan: str = "free"
 
 
-def _create_notification(conn, user_id: str, notification_type: str, title: str, message: str, href: str, event_key: str):
+def _create_notification(conn, user_id: str, notification_type: str, title: str, message: str, href: str, event_key: str, send_email: bool = False):
     """Create one durable in-app notification; event_key makes webhook/retry delivery idempotent."""
     conn.execute(
         """INSERT INTO kfi_notifications
@@ -66,7 +66,7 @@ def _create_notification(conn, user_id: str, notification_type: str, title: str,
     )
 
     # Queue email for transactional events; delivery is handled asynchronously.
-    if notification_type in {"payment_confirmed", "support_reply"}:
+    if send_email or notification_type in {"payment_confirmed", "support_reply", "subscription_expiry"}:
         conn.execute(
             """INSERT INTO kfi_email_outbox
                (user_id, template_key, subject, payload, event_key)
@@ -1193,9 +1193,10 @@ def admin_decide_refund(
         """UPDATE kfi_refund_requests
            SET status=%s,reviewed_by=%s,reviewed_at=NOW(),review_note=%s,
                provider_refund_reference=COALESCE(%s,provider_refund_reference),updated_at=NOW()
-           WHERE id=%s AND status IN ('requested','approved_pending_provider')
+           WHERE id=%s AND status=%s
            RETURNING id,payment_order_id,user_id,status,provider_refund_reference""",
-        (request.status,admin.id,request.review_note,request.provider_refund_reference,request_id),
+        (request.status,admin.id,request.review_note,request.provider_refund_reference,
+         request_id, "approved_pending_provider" if request.status == "completed" else "requested"),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Open refund request not found.")
@@ -1289,6 +1290,32 @@ def admin_commercial_analytics(
     return {"days":days,"revenue":[dict(row) for row in revenue],
             "subscriptions":[dict(row) for row in subscriptions],
             "campaigns":[dict(row) for row in campaigns]}
+
+
+
+@app.post("/v1/admin/announcements", status_code=201)
+def admin_create_announcement(
+    request: AdminAnnouncementCreate,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    title, message = request.title.strip(), request.message.strip()
+    if not title or len(title) > 160 or not message or len(message) > 1000:
+        raise HTTPException(status_code=422, detail="Title (1-160) and message (1-1,000 characters) are required.")
+    recipients = conn.execute(
+        """SELECT DISTINCT user_id FROM kfi_subscriptions
+           WHERE status='active' AND (current_period_end IS NULL OR current_period_end > NOW())"""
+    ).fetchall()
+    announcement_id = uuid.uuid4()
+    for recipient in recipients:
+        _create_notification(
+            conn, str(recipient["user_id"]), "system", title, message, "/account",
+            f"admin-announcement:{announcement_id}:{recipient['user_id']}", send_email=True,
+        )
+    _admin_audit(conn,admin,"announcement.published","announcement",str(announcement_id),
+                 {"title":title,"recipient_count":len(recipients)})
+    conn.commit()
+    return {"id":str(announcement_id),"recipient_count":len(recipients),"published":True}
 
 
 @app.get("/v1/admin/audit-log")
@@ -1707,6 +1734,10 @@ class PaymentReconciliationCreate(BaseModel):
     statement_amount_minor: int
     statement_currency: str
     notes: str | None = None
+
+class AdminAnnouncementCreate(BaseModel):
+    title: str
+    message: str
 
 class SupportTicketCreate(BaseModel):
     subject: str
