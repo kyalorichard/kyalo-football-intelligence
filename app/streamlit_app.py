@@ -24,6 +24,7 @@ from kfi.models import (
 from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
 from kfi.team_identity import apply_team_aliases, build_team_registry, find_name_collisions
 from kfi.team_performance import team_performance_table, team_venue_performance, compare_team_performance
+from kfi.team_strength import build_team_strength_table
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
                          save_prediction_records, load_prediction_records, reconcile_prediction_records)
 
@@ -908,7 +909,7 @@ elif page == "Competition & team intelligence":
 
     latest_date = comp["date"].max()
     st.caption(f"{chosen_competition} · {len(comp):,} completed matches · latest result {latest_date.strftime('%d %b %Y') if pd.notna(latest_date) else 'unknown'}")
-    tab_standings, tab_team, tab_venue, tab_performance = st.tabs(["Competition table", "Team profile", "Home / away analysis", "Advanced performance"])
+    tab_standings, tab_team, tab_venue, tab_performance, tab_strength = st.tabs(["Competition table", "Team profile", "Home / away analysis", "Advanced performance", "Predictive team strength"])
 
     with tab_standings:
         st.markdown("### Results-based competition table")
@@ -1083,7 +1084,97 @@ elif page == "Competition & team intelligence":
             "- **Goal-difference SD:** sample standard deviation of match-level goal difference; higher means more variable results.\n"
             "- **Minimum sample:** teams below the threshold remain visible but are not ranked."
         )
+
         st.caption("These are scoreline-derived descriptive indicators, not causal estimates or calibrated forecasts. Competition coverage may be incomplete, and no xG, shots, possession, line-ups or player data are inferred.")
+
+    with tab_strength:
+        st.markdown("### Predictive team strength modelling")
+        st.caption("Chronological Elo and recency-weighted, league-shrunk goal-rate estimates. Estimates describe the selected competition and season through its latest completed match; they are not calibrated probabilities.")
+        s1, s2 = st.columns(2)
+        with s1:
+            strength_half_life = st.slider("Recency half-life (days)", 60, 1095, 365, 30, key="team_strength_half_life")
+        with s2:
+            strength_prior = st.slider("League-prior strength (matches)", 1.0, 20.0, 5.0, 1.0, key="team_strength_prior")
+        strength_table = build_team_strength_table(
+            comp, half_life_days=float(strength_half_life),
+            prior_matches=float(strength_prior),
+        )
+        if strength_table.empty:
+            st.info("Insufficient completed results to estimate team strength.")
+        else:
+            s1, s2, s3, s4 = st.columns(4)
+            s1.metric("Teams rated", f"{len(strength_table):,}")
+            s2.metric("Established samples", f"{int(strength_table['Sample status'].eq('Established').sum()):,}")
+            s3.metric("Recency half-life", f"{strength_half_life} days")
+            s4.metric("Prior strength", f"{strength_prior:g} matches")
+            st.markdown("#### Team strength ratings")
+            strength_cols = [
+                "Team", "Matches", "Elo rating", "Attack strength", "Attack 95% low",
+                "Attack 95% high", "Defence strength", "Defence 95% low",
+                "Defence 95% high", "Strength index", "Effective weighted matches",
+                "Sample status",
+            ]
+            st.dataframe(
+                strength_table[strength_cols].style.format({
+                    "Elo rating": "{:.0f}", "Attack strength": "{:.1f}",
+                    "Attack 95% low": "{:.1f}", "Attack 95% high": "{:.1f}",
+                    "Defence strength": "{:.1f}", "Defence 95% low": "{:.1f}",
+                    "Defence 95% high": "{:.1f}", "Strength index": "{:.1f}",
+                    "Effective weighted matches": "{:.1f}",
+                }),
+                use_container_width=True, hide_index=True,
+            )
+            st.download_button(
+                "Download team strength ratings", strength_table.to_csv(index=False),
+                file_name="kfi_team_strength_ratings.csv", mime="text/csv",
+            )
+            strength_plot = px.scatter(
+                strength_table, x="Attack strength", y="Defence strength",
+                size="Matches", color="Sample status", hover_name="Team",
+                hover_data=["Elo rating", "Strength index", "Effective weighted matches"],
+                title="Attack and defensive strength (competition average = 100)",
+            )
+            strength_plot.add_hline(y=100, line_dash="dash", line_color="#94A3B8")
+            strength_plot.add_vline(x=100, line_dash="dash", line_color="#94A3B8")
+            strength_plot.update_layout(template="plotly_white", height=480)
+            st.plotly_chart(strength_plot, use_container_width=True)
+
+            chosen_strength_team = st.selectbox(
+                "Inspect team strength uncertainty", strength_table["Team"].tolist(),
+                key="team_strength_uncertainty_team",
+            )
+            selected_strength = strength_table[strength_table["Team"] == chosen_strength_team].iloc[0]
+            u1, u2 = st.columns(2)
+            with u1:
+                st.metric(
+                    "Attacking index",
+                    f"{selected_strength['Attack strength']:.1f}",
+                    help="100 is the competition average. Interval is an approximate 95% posterior interval.",
+                )
+                st.caption(
+                    f"Approximate 95% interval: {selected_strength['Attack 95% low']:.1f}–"
+                    f"{selected_strength['Attack 95% high']:.1f}"
+                )
+            with u2:
+                st.metric(
+                    "Defensive index",
+                    f"{selected_strength['Defence strength']:.1f}",
+                    help="100 is the competition average; higher means fewer goals conceded.",
+                )
+                st.caption(
+                    f"Approximate 95% interval: {selected_strength['Defence 95% low']:.1f}–"
+                    f"{selected_strength['Defence 95% high']:.1f}"
+                )
+            with st.expander("Methodology and interpretation"):
+                st.write(
+                    "- **Elo:** ratings start at 1500 and update chronologically from match outcomes, using K=20 and a 60-point home-advantage term.\n"
+                    "- **Attack strength:** recency-weighted goals scored per match, shrunk toward the competition scoring baseline.\n"
+                    "- **Defence strength:** inverse recency-weighted goals conceded per match, shrunk toward the competition baseline. Higher is better.\n"
+                    "- **Shrinkage:** a Gamma-Poisson-style league prior reduces extreme estimates from small samples.\n"
+                    "- **Intervals:** normal approximations around the shrunk posterior rates, expressed as indices. These are exploratory uncertainty diagnostics, not calibrated prediction intervals.\n"
+                    "- **Strength index:** geometric mean of attack and defence indices. It is a descriptive composite, not a probability."
+                )
+            st.caption("The model uses completed scorelines only. No xG, shots, possession, line-ups, injuries or odds are inferred. Test predictive value with chronological holdouts before using ratings as a production forecast feature.")
 
 
 elif page == "Scientific laboratory":
