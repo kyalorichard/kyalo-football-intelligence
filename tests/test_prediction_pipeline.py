@@ -70,7 +70,8 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
             report = prediction_pipeline.generate_fixture_predictions(
                 data, now="2026-12-20T15:00:00Z", minimum_history=30
             )
-        self.assertEqual(report["generated"], 1)
+        self.assertEqual(report["fixtures_considered"], 1, report)
+        self.assertEqual(report["generated"], 1, report)
 
     def test_same_day_date_only_result_is_not_used_as_prior_history(self):
         data = self.fixtures.copy()
