@@ -52,7 +52,8 @@ from kfi.team_identity import (apply_team_aliases, build_team_registry, find_nam
 from kfi.team_performance import team_performance_table, team_venue_performance, compare_team_performance
 from kfi.team_strength import build_team_strength_table
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
-                         save_prediction_records, load_prediction_records, reconcile_prediction_records)
+                         save_prediction_records, load_prediction_records, reconcile_prediction_records,
+                         check_database_connection)
 
 st.set_page_config(
     page_title="Kyalo Football Intelligence",
@@ -1790,6 +1791,27 @@ elif page == "Model performance":
 
 elif page == "Data quality":
     st.subheader("Data quality and coverage centre")
+    st.markdown("### Persistent database connection")
+    if st.button("Test PostgreSQL connection", key="kfi_test_postgres_connection"):
+        with st.spinner("Testing the configured database connection…"):
+            db_check = check_database_connection()
+        st.session_state["kfi_database_check"] = db_check
+    db_check = st.session_state.get("kfi_database_check")
+    if db_check:
+        if db_check.get("connected"):
+            st.success(db_check.get("message", "PostgreSQL connection successful."))
+            db1, db2 = st.columns(2)
+            db1.metric("Database", db_check.get("database", "Connected"))
+            db2.metric("Existing KFI tables", len(db_check.get("tables_found", [])))
+            st.caption("Existing tables: " + (", ".join(db_check.get("tables_found", [])) or "None yet. Tables are created when KFI writes data."))
+        else:
+            st.error(db_check.get("message", "PostgreSQL connection failed."))
+            if not db_check.get("configured"):
+                st.info("Add DATABASE_URL to Streamlit Cloud → Manage app → Settings → Secrets, then reboot the app.")
+            else:
+                st.info("Check the Supabase host, port, database password, SSL requirements and Streamlit Secrets, then reboot the app.")
+    else:
+        st.caption("Use this check to verify the Supabase connection without displaying or logging the database password.")
     total = len(fixtures)
     missing_score = int(fixtures[["home_goals","away_goals"]].isna().any(axis=1).sum())
     duplicate_ids = int(fixtures["fixture_id"].duplicated().sum())
