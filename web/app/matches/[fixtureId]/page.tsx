@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { supabaseBrowser } from "@/lib/supabase";
 
 type RecordData = Record<string, unknown>;
 type MatchResponse = { fixture: RecordData; prediction: RecordData | null };
@@ -22,6 +23,7 @@ export default function MatchDetailPage() {
   const params = useParams<{ fixtureId: string }>();
   const fixtureId = params.fixtureId;
   const [data, setData] = useState<MatchResponse | null>(null);
+  const [premiumPrediction, setPremiumPrediction] = useState<RecordData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -35,6 +37,21 @@ export default function MatchDetailPage() {
         const body = await response.json();
         if (!response.ok) throw new Error(body.detail ?? "Match details are unavailable.");
         if (active) setData(body);
+        try {
+          const { data: sessionData } = await supabaseBrowser().auth.getSession();
+          const token = sessionData.session?.access_token;
+          if (token) {
+            const premiumResponse = await fetch(`${base}/v1/premium/matches/${encodeURIComponent(fixtureId)}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (premiumResponse.ok) {
+              const premiumBody = await premiumResponse.json();
+              if (active) setPremiumPrediction(premiumBody.prediction ?? null);
+            }
+          }
+        } catch {
+          // Public match information remains available if subscriber authentication is absent.
+        }
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : "Could not load match details.");
       } finally { if (active) setLoading(false); }
@@ -87,6 +104,34 @@ export default function MatchDetailPage() {
               </div>
               <p className="fine">Generated: {text(prediction.generated_at_utc)} · Training history: {text(prediction.history_n)}</p>
             </div>
+            {premiumPrediction && <div className="matchPanel">
+              <div className="eyebrow">SUBSCRIBER ANALYSIS</div><h3>Advanced match markets</h3>
+              <div className="marketProbabilityGrid">
+                {([
+                  ["Over 1.5 goals", premiumPrediction.over_1_5],
+                  ["Over 3.5 goals", premiumPrediction.over_3_5],
+                  ["Under 2.5 goals", premiumPrediction.under_2_5],
+                  ["Under 3.5 goals", premiumPrediction.under_3_5],
+                  ["BTTS — No", premiumPrediction.btts_no],
+                  ["Home or Draw", premiumPrediction.home_or_draw],
+                  ["Away or Draw", premiumPrediction.away_or_draw],
+                  ["Home or Away", premiumPrediction.home_or_away],
+                  ["Corners Over 8.5", premiumPrediction.corners_over_8_5],
+                  ["Corners Over 9.5", premiumPrediction.corners_over_9_5],
+                  ["Corners Over 10.5", premiumPrediction.corners_over_10_5],
+                  ["Yellow cards Over 2.5", premiumPrediction.yellow_over_2_5],
+                  ["Yellow cards Over 3.5", premiumPrediction.yellow_over_3_5],
+                  ["Yellow cards Over 4.5", premiumPrediction.yellow_over_4_5],
+                ] as [string, unknown][]).filter(([, value]) => typeof value === "number").map(([label, value]) =>
+                  <div className="marketProbability" key={label}><span>{label}</span><strong>{pct(value)}</strong></div>)}
+              </div>
+              <div className="premiumExtra">
+                {premiumPrediction.top_scores ? <p><b>Top scorelines:</b> {String(premiumPrediction.top_scores)}</p> : null}
+                {typeof premiumPrediction.expected_corners === "number" ? <span>Expected corners: {premiumPrediction.expected_corners.toFixed(2)}</span> : null}
+                {typeof premiumPrediction.expected_yellow_cards === "number" ? <span>Expected yellow cards: {premiumPrediction.expected_yellow_cards.toFixed(2)}</span> : null}
+                {typeof premiumPrediction.expected_red_cards === "number" ? <span>Expected red cards: {premiumPrediction.expected_red_cards.toFixed(2)}</span> : null}
+              </div>
+            </div>}
             <div className="matchPanel">
               <div className="eyebrow">AVAILABLE MARKETS</div><h3>Market probabilities</h3>
               {marketRows.length ? <div className="marketProbabilityGrid">{marketRows.map(([label, value]) =>
@@ -97,7 +142,7 @@ export default function MatchDetailPage() {
             </div>
           </>
         }
-        <p className="fine">Probabilities are statistical estimates, not guarantees. Some markets may be unavailable where the underlying match statistics are insufficient. Detailed scoreline, double-chance, corners and cards analysis is reserved for authenticated subscribers.</p>
+        <p className="fine">Probabilities are statistical estimates, not guarantees. Some markets may be unavailable where the underlying match statistics are insufficient. Detailed scoreline, double-chance, corners and cards analysis is available to authenticated subscribers with an active membership. Visit the <a className="matchLink" href="/premium/predictions">advanced prediction centre</a> for the full forecast catalogue.</p>
       </>}
   </main>;
 }
