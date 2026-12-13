@@ -563,10 +563,38 @@ def prediction_performance(conn=Depends(db_connection)):
     market_stats["btts_no"] = evaluate_binary_market(
         settled, "actual_btts_no", "p_btts_no"
     )
-    for market in ("double_chance_1x", "double_chance_x2", "double_chance_12"):
+    for market, actual_key, probability_key in (
+        ("double_chance_1x", "actual_double_chance_1x", "p_home_or_draw"),
+        ("double_chance_x2", "actual_double_chance_x2", "p_away_or_draw"),
+        ("double_chance_12", "actual_double_chance_12", "p_home_or_away"),
+    ):
         market_stats[market] = evaluate_binary_market(
-            settled, f"actual_{market}", f"p_{market}"
+            settled, actual_key, probability_key
         )
+
+    for market, actual_key, prediction_key in (
+        ("total_corners", "actual_total_corners", "expected_corners"),
+        ("total_yellow_cards", "actual_total_yellow_cards", "expected_yellow_cards"),
+        ("total_red_cards", "actual_total_red_cards", "expected_red_cards"),
+    ):
+        absolute_errors, squared_errors = [], []
+        for item in settled:
+            try:
+                actual_value = float(item.get(actual_key))
+                predicted_value = float(item.get(prediction_key))
+            except (TypeError, ValueError):
+                continue
+            if not (__import__("math").isfinite(actual_value)
+                    and __import__("math").isfinite(predicted_value)):
+                continue
+            absolute_errors.append(abs(predicted_value - actual_value))
+            squared_errors.append((predicted_value - actual_value) ** 2)
+        market_stats[market] = {
+            "evaluated": len(absolute_errors),
+            "mae": sum(absolute_errors) / len(absolute_errors) if absolute_errors else None,
+            "rmse": (sum(squared_errors) / len(squared_errors)) ** 0.5 if squared_errors else None,
+            "note": "Count forecast evaluated only where the completed fixture includes the corresponding actual statistic.",
+        }
 
     exact_evaluated = exact_correct = 0
     for item in settled:
