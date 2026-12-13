@@ -102,9 +102,9 @@ def completed_fixture(index):
 
 
 def test_backtest_endpoint_returns_walk_forward_and_paired_model_results(monkeypatch):
+    from app.main import prediction_backtest
     import pandas as pd
     import src.kfi.models as models
-    from app.main import prediction_backtest
 
     def fake_walk_forward(frame, max_test, minimum_train):
         assert len(frame) == 2
