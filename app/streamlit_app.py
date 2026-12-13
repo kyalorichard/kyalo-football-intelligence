@@ -47,7 +47,8 @@ from kfi.models import (
     calculate_elo_ratings
 )
 from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
-from kfi.team_identity import (apply_team_aliases, build_team_registry, find_name_collisions,\n                               build_team_logo_registry, resolve_team_logo)
+from kfi.team_identity import (apply_team_aliases, build_team_registry, find_name_collisions,
+                               build_team_logo_registry, resolve_team_logo)
 from kfi.team_performance import team_performance_table, team_venue_performance, compare_team_performance
 from kfi.team_strength import build_team_strength_table
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
