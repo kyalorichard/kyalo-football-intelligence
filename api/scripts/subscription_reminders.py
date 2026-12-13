@@ -7,10 +7,9 @@ This job does not send email/SMS or charge/renew subscriptions.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import os
 import sys
-from pathlib import Path
 
 import psycopg
 from psycopg.rows import dict_row
