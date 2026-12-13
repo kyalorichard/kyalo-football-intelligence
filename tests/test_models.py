@@ -76,5 +76,43 @@ class ModelTests(unittest.TestCase):
         self.assertIn("Dixon-Coles", result["model_status"])
 
 
+    def test_model_comparison_runs_three_variants(self):
+        summary, forecasts, error = walk_forward_model_comparison(
+            self.history, max_test=20, minimum_train=20
+        )
+        self.assertIsNone(error)
+        self.assertEqual(summary["model"].nunique(), 3)
+        self.assertEqual(forecasts["model"].nunique(), 3)
+
+    def test_reliability_table_has_one_vs_rest_rows(self):
+        _, forecasts, _ = walk_forward_model_comparison(
+            self.history, max_test=20, minimum_train=20
+        )
+        reliability = reliability_table(forecasts[forecasts.model == forecasts.model.iloc[0]])
+        self.assertTrue(set(reliability["outcome"]).issubset({"Home", "Draw", "Away"}))
+
+    def test_platt_and_isotonic_calibrators_return_probabilities(self):
+        y = np.array([0, 1] * 30)
+        p = np.linspace(0.1, 0.9, 60)
+        for method in ("platt", "isotonic"):
+            calibrator = fit_binary_calibrator(y, p, method)
+            calibrated = apply_binary_calibrator(p, calibrator)
+            self.assertTrue(np.all((calibrated >= 0) & (calibrated <= 1)))
+
+    def test_multiclass_calibration_uses_later_holdout(self):
+        n = 90
+        actual = np.arange(n) % 3
+        raw = np.full((n, 3), 0.25)
+        raw[np.arange(n), actual] = 0.5
+        frame = pd.DataFrame({
+            "date": pd.date_range("2025-01-01", periods=n, freq="D", tz="UTC"),
+            "actual": actual, "p_home": raw[:, 0], "p_draw": raw[:, 1], "p_away": raw[:, 2]
+        })
+        report, holdout, _ = calibrate_multiclass_holdout(frame, method="platt")
+        self.assertEqual(report["calibration_n"], 63)
+        self.assertEqual(report["holdout_n"], 27)
+        self.assertTrue({"cal_p_home", "cal_p_draw", "cal_p_away"}.issubset(holdout.columns))
+
+
 if __name__ == "__main__":
     unittest.main()
