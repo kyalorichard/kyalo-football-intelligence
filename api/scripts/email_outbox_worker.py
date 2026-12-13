@@ -42,7 +42,7 @@ def _html(subject: str, payload: dict, *, marketing: bool = False) -> str:
         '<p style="color:#667">You received this message because of activity on your KFI account.</p>'
     )
     return (
-        '<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto>'
+        '<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">'
         + '<h2>Kyalo Football Intelligence</h2>'
         + f'<h3>{escape(subject)}</h3><p>{message}</p>'
         + f'<p><a href="{escape(action_url, quote=True)}">Open your KFI account</a></p>'
