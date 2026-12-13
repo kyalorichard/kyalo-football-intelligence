@@ -22,6 +22,7 @@ from kfi.models import (
     calculate_elo_ratings
 )
 from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
+from kfi.team_identity import apply_team_aliases, build_team_registry, find_name_collisions
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
                          save_prediction_records, load_prediction_records, reconcile_prediction_records)
 
@@ -839,7 +840,46 @@ elif page == "Competition & team intelligence":
         st.info("No completed scored matches are available for competition analysis.")
         st.stop()
 
+    st.markdown("### Team identity and provider reconciliation")
+    st.write("KFI normalizes case, accents and punctuation automatically. Cross-provider club names are merged only when you provide an explicit alias mapping; uncertain or fuzzy matches are never merged automatically.")
+    with st.expander("Manage team-name aliases", expanded=False):
+        st.caption("Upload a CSV with exactly these columns: source_name, canonical_name. Example: 'Man United' → 'Manchester United'. Apply only mappings you have verified.")
+        alias_template = pd.DataFrame([
+            {"source_name": "Man United", "canonical_name": "Manchester United"},
+            {"source_name": "Manchester Utd", "canonical_name": "Manchester United"},
+        ])
+        st.download_button("Download alias CSV template", alias_template.to_csv(index=False), file_name="kfi_team_alias_template.csv", mime="text/csv")
+        alias_file = st.file_uploader("Upload verified team aliases (CSV)", type=["csv"], key="team_identity_alias_upload")
+        alias_frame = None
+        if alias_file is not None:
+            try:
+                alias_frame = pd.read_csv(alias_file)
+                st.success(f"Loaded {len(alias_frame):,} alias rows for this session.")
+            except Exception as exc:
+                st.error(f"Could not read alias file: {exc}")
+                alias_frame = None
+
     competition_frame = completed.copy()
+    if alias_frame is not None:
+        try:
+            competition_frame = apply_team_aliases(competition_frame, alias_frame)
+        except Exception as exc:
+            st.error(f"Alias mapping rejected: {exc}")
+            st.stop()
+    identity_registry = build_team_registry(competition_frame)
+    name_collisions = find_name_collisions(identity_registry)
+    id1, id2, id3 = st.columns(3)
+    id1.metric("Observed team labels", f"{identity_registry['Team'].nunique():,}" if not identity_registry.empty else "0")
+    id2.metric("Competition-team entities", f"{len(identity_registry):,}")
+    id3.metric("Name collisions for review", f"{len(name_collisions):,}")
+    with st.expander("View team identity registry", expanded=False):
+        st.dataframe(identity_registry, use_container_width=True, hide_index=True)
+        st.download_button("Export team identity registry", identity_registry.to_csv(index=False), file_name="kfi_team_identity_registry.csv", mime="text/csv")
+        if not name_collisions.empty:
+            st.warning("These labels share the same normalized key. Review them; KFI does not merge them automatically.")
+            st.dataframe(name_collisions, use_container_width=True, hide_index=True)
+        else:
+            st.caption("No exact normalized-name collisions were detected in this selected data population.")
     if "league" not in competition_frame:
         st.warning("Competition names are not available in the stored fixture data.")
         st.stop()
