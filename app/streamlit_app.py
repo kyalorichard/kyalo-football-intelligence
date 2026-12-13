@@ -28,18 +28,84 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-:root { --kfi-bg:#0b1220; --kfi-panel:#121d30; --kfi-line:#26364d; --kfi-accent:#43c6ac; }
-.block-container {padding-top:1.45rem; padding-bottom:3rem; max-width:1500px;}
-[data-testid="stSidebar"] {background:linear-gradient(180deg,#101a2b 0%,#0b1220 100%);}
-.kfi-eyebrow {color:#43c6ac; font-size:.72rem; font-weight:700; letter-spacing:.16em; text-transform:uppercase;}
-.kfi-subtitle {color:#9aabc1; font-size:.92rem; margin-top:-.45rem;}
-.kfi-card {background:linear-gradient(145deg,#15243a,#101a2b); border:1px solid #293a52; border-radius:14px; padding:16px 18px; min-height:104px;}
-.kfi-label {color:#9aabc1; font-size:.75rem; text-transform:uppercase; letter-spacing:.08em;}
-.kfi-value {color:#f4f7fb; font-size:1.65rem; font-weight:700; margin-top:7px;}
-.kfi-note {color:#91a3ba; font-size:.75rem; margin-top:3px;}
-div[data-testid="stMetric"] {background:#121d30; border:1px solid #26364d; padding:14px 16px; border-radius:12px;}
-div[data-testid="stMetricLabel"] {color:#9aabc1;}
-h1,h2,h3 {letter-spacing:-.025em;}
+:root {
+  --kfi-bg: #F3F6FA;
+  --kfi-panel: #FFFFFF;
+  --kfi-sidebar: #E8EEF5;
+  --kfi-line: #DCE4ED;
+  --kfi-ink: #172B4D;
+  --kfi-muted: #64748B;
+  --kfi-accent: #087F8C;
+  --kfi-accent-soft: #E4F3F4;
+  --kfi-gold: #C58B36;
+}
+html, body, [data-testid="stAppViewContainer"] {
+  background: var(--kfi-bg);
+  color: var(--kfi-ink);
+}
+[data-testid="stHeader"] { background: rgba(243,246,250,.92); }
+.block-container { padding-top: 1.8rem; padding-bottom: 3.5rem; max-width: 1540px; }
+[data-testid="stSidebar"] {
+  background: linear-gradient(180deg, #E8EEF5 0%, #F2F5F9 100%);
+  border-right: 1px solid var(--kfi-line);
+}
+[data-testid="stSidebar"] > div:first-child { padding-top: 1.5rem; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+[data-testid="stSidebar"] label { color: #33465F; }
+.kfi-eyebrow {
+  color: var(--kfi-accent); font-size: .70rem; font-weight: 800;
+  letter-spacing: .17em; text-transform: uppercase; margin-bottom: .35rem;
+}
+.kfi-subtitle { color: var(--kfi-muted); font-size: .98rem; margin-top: -.55rem; }
+.kfi-card {
+  background: linear-gradient(145deg, #FFFFFF 0%, #F8FAFC 100%);
+  border: 1px solid var(--kfi-line); border-radius: 15px;
+  padding: 18px 20px; min-height: 112px;
+  box-shadow: 0 3px 12px rgba(23,43,77,.045);
+}
+.kfi-label { color: var(--kfi-muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; }
+.kfi-value { color: var(--kfi-ink); font-size: 1.72rem; font-weight: 800; margin-top: 8px; line-height: 1.15; }
+.kfi-note { color: var(--kfi-muted); font-size: .78rem; margin-top: 5px; }
+h1, h2, h3 { color: var(--kfi-ink); letter-spacing: -.035em; }
+h1 { font-weight: 800; }
+h2, h3 { font-weight: 750; }
+p, li { color: #33465F; }
+[data-testid="stMetric"] {
+  background: #FFFFFF; border: 1px solid var(--kfi-line);
+  border-radius: 14px; padding: 15px 17px;
+  box-shadow: 0 2px 8px rgba(23,43,77,.035);
+}
+[data-testid="stMetricLabel"] { color: var(--kfi-muted); font-weight: 650; }
+[data-testid="stMetricValue"] { color: var(--kfi-ink); font-weight: 800; }
+[data-testid="stMetricDelta"] { font-weight: 650; }
+.stButton > button, .stDownloadButton > button {
+  border-radius: 10px; border: 1px solid #087F8C;
+  background: #087F8C; color: #FFFFFF; font-weight: 700;
+  min-height: 2.65rem; transition: all .15s ease;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+  background: #066874; border-color: #066874; color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(8,127,140,.18);
+}
+[data-testid="stTextInput"] input, [data-testid="stNumberInput"] input,
+[data-testid="stDateInput"] input, [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+  background: #FFFFFF; border-color: #CBD5E1; border-radius: 9px;
+}
+[data-testid="stDataFrame"], [data-testid="stTable"] {
+  border: 1px solid var(--kfi-line); border-radius: 12px; overflow: hidden;
+}
+[data-testid="stExpander"] {
+  background: #FFFFFF; border: 1px solid var(--kfi-line); border-radius: 12px;
+}
+[data-testid="stAlert"] { border-radius: 11px; }
+hr { border-color: var(--kfi-line); }
+[data-testid="stSidebar"] [data-testid="stRadio"] label {
+  border-radius: 8px; padding-top: .25rem; padding-bottom: .25rem;
+}
+@media (max-width: 768px) {
+  .block-container { padding-top: 1rem; padding-left: 1rem; padding-right: 1rem; }
+  .kfi-value { font-size: 1.4rem; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -112,9 +178,9 @@ with st.sidebar:
     st.caption("KFI · Research build 0.2")
 
 
-st.markdown('<div class="kfi-eyebrow">GLOBAL FOOTBALL INTELLIGENCE</div>', unsafe_allow_html=True)
+st.markdown('<div class="kfi-eyebrow">KYALO SPORTS INTELLIGENCE  /  GLOBAL FOOTBALL</div>', unsafe_allow_html=True)
 st.title("Kyalo Football Intelligence")
-st.markdown('<div class="kfi-subtitle">Scientific match analysis · Probabilistic forecasting · Model transparency</div>', unsafe_allow_html=True)
+st.markdown('<div class="kfi-subtitle">A professional workspace for match intelligence, probability forecasting and transparent model evaluation.</div>', unsafe_allow_html=True)
 st.write("")
 
 if fixtures.empty:
@@ -352,7 +418,7 @@ elif page == "Executive overview":
     if not fixtures.empty and "league" in fixtures:
         comp = fixtures.groupby(["league","country"], dropna=False).size().reset_index(name="fixtures").sort_values("fixtures", ascending=False).head(15)
         fig = px.bar(comp, x="fixtures", y="league", color="country", orientation="h", title="Competitions represented in the data store")
-        fig.update_layout(template="plotly_dark", height=440, margin=dict(l=10,r=10,t=55,b=10), legend_title="Country")
+        fig.update_layout(template="plotly_white", height=440, margin=dict(l=10,r=10,t=55,b=10), legend_title="Country")
         st.plotly_chart(fig, use_container_width=True)
     left,right = st.columns(2)
     with left:
@@ -427,7 +493,7 @@ elif page == "Match intelligence":
     outcome = pd.DataFrame({"Outcome":["Home win","Draw","Away win"],"Probability":[pred["home_win"],pred["draw"],pred["away_win"]]})
     fig = px.bar(outcome,x="Outcome",y="Probability",text=outcome["Probability"].map(lambda x:f"{x:.1%}"), range_y=[0,1])
     fig.update_traces(textposition="outside")
-    fig.update_layout(template="plotly_dark",height=300,showlegend=False,margin=dict(l=10,r=10,t=15,b=10),yaxis_tickformat=".0%")
+    fig.update_layout(template="plotly_white",height=300,showlegend=False,margin=dict(l=10,r=10,t=15,b=10),yaxis_tickformat=".0%")
     st.plotly_chart(fig,use_container_width=True)
     l,r = st.columns(2)
     with l:
@@ -457,7 +523,7 @@ elif page == "Match intelligence":
         labels={"x":"Away goals","y":"Home goals","color":"Probability"},
         text_auto=".1%", aspect="auto", color_continuous_scale="Tealgrn"
     )
-    score_fig.update_layout(template="plotly_dark", height=430, margin=dict(l=10,r=10,t=20,b=10))
+    score_fig.update_layout(template="plotly_white", height=430, margin=dict(l=10,r=10,t=20,b=10))
     st.plotly_chart(score_fig, use_container_width=True)
     st.info(f"Model specification: {pred['model_status']}. Training sample: {pred['history_n']} prior same-competition matches. This is an uncalibrated research baseline, not a certainty.")
     st.download_button("Download match analysis (CSV)",pd.DataFrame([pred]).to_csv(index=False),file_name=f"kfi_match_{chosen_id}.csv",mime="text/csv")
@@ -482,12 +548,12 @@ elif page == "Scientific laboratory":
     l,r = st.columns(2)
     with l:
         fig = px.histogram(sample,x="total_goals",nbins=10,title="Empirical total-goals distribution")
-        fig.update_layout(template="plotly_dark",height=360)
+        fig.update_layout(template="plotly_white",height=360)
         st.plotly_chart(fig,use_container_width=True)
     with r:
         result_counts = pd.Series(np.select([sample.home_goals>sample.away_goals,sample.home_goals==sample.away_goals],[ "Home win","Draw"],default="Away win")).value_counts().rename_axis("Outcome").reset_index(name="Matches")
         fig = px.pie(result_counts,names="Outcome",values="Matches",hole=.55,title="Observed match outcomes")
-        fig.update_layout(template="plotly_dark",height=360)
+        fig.update_layout(template="plotly_white",height=360)
         st.plotly_chart(fig,use_container_width=True)
     st.markdown("### Descriptive statistics")
     st.dataframe(sample[["home_goals","away_goals","total_goals","goal_difference"]].describe().T,use_container_width=True)
@@ -552,7 +618,7 @@ elif page == "Model performance":
         st.dataframe(summary.style.format({"brier": "{:.4f}", "log_loss": "{:.4f}", "accuracy": "{:.1%}"}), hide_index=True, use_container_width=True)
         metric_choice = st.selectbox("Compare models by metric", ["brier", "log_loss", "accuracy"], key="perf_metric")
         fig = px.bar(summary, x="model", y=metric_choice, color="model", title=f"Model comparison — {metric_choice}")
-        fig.update_layout(template="plotly_dark", height=360, showlegend=False, xaxis_title="", yaxis_title=metric_choice)
+        fig.update_layout(template="plotly_white", height=360, showlegend=False, xaxis_title="", yaxis_title=metric_choice)
         st.plotly_chart(fig, use_container_width=True)
         st.caption("Brier score and log loss: lower is better. Accuracy: higher is better. The three variants are tested on the same fixture set; these results are historical diagnostics, not a guarantee of future performance.")
 
@@ -567,7 +633,7 @@ elif page == "Model performance":
                 fig = go.Figure()
                 fig.add_trace(go.Scatter(x=curve["mean_predicted"], y=curve["observed_rate"], mode="lines+markers", name="Observed reliability"))
                 fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dash"), name="Perfect calibration"))
-                fig.update_layout(template="plotly_dark", height=380, xaxis_title="Mean predicted probability", yaxis_title="Observed event frequency", xaxis=dict(range=[0, 1], tickformat=".0%"), yaxis=dict(range=[0, 1], tickformat=".0%"))
+                fig.update_layout(template="plotly_white", height=380, xaxis_title="Mean predicted probability", yaxis_title="Observed event frequency", xaxis=dict(range=[0, 1], tickformat=".0%"), yaxis=dict(range=[0, 1], tickformat=".0%"))
                 st.plotly_chart(fig, use_container_width=True)
                 st.dataframe(curve.style.format({"mean_predicted": "{:.1%}", "observed_rate": "{:.1%}"}), hide_index=True, use_container_width=True)
             st.caption("Each curve is one-vs-rest: for example, home win versus all other outcomes. Sparse bins can be noisy; always inspect the observation count.")
@@ -622,7 +688,7 @@ elif page == "Data quality":
     completeness = fixtures.notna().mean().mul(100).sort_values().reset_index()
     completeness.columns=["Field","Completeness (%)"]
     fig=px.bar(completeness,x="Completeness (%)",y="Field",orientation="h",range_x=[0,100])
-    fig.update_layout(template="plotly_dark",height=420,margin=dict(l=10,r=10,t=15,b=10))
+    fig.update_layout(template="plotly_white",height=420,margin=dict(l=10,r=10,t=15,b=10))
     st.plotly_chart(fig,use_container_width=True)
     st.markdown("### Competition coverage in stored data")
     coverage=fixtures.groupby(["country","league"],dropna=False).agg(fixtures=("fixture_id","count"),first_seen=("date","min"),last_seen=("date","max")).reset_index().sort_values("fixtures",ascending=False)
