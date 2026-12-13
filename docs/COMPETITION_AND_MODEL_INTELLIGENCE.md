@@ -32,3 +32,12 @@ KFI does not currently label forecasts as high/medium/low confidence. Current pr
 - Competition-specific reliability and calibration once samples support it.
 - Confidence-tier decision rules validated out of sample.
 - Drift monitoring by season and competition.
+
+
+## Matched-fixture model comparison
+The backtesting module includes a paired comparison helper for model variants. It uses only the intersection of fixture IDs forecast by every compared model, then reports per-pair mean differences in Brier score, log loss and accuracy, plus fixture-level Brier wins/ties. Positive loss deltas for model A mean model A has worse loss than model B; positive accuracy deltas mean model A is more accurate.
+
+This reduces bias from variants being evaluated on different fixture samples. It remains descriptive: it does not establish statistical significance, causality or future superiority. Only the common fixture intersection is used, and duplicate forecasts for the same model/fixture are rejected.
+
+## Walk-forward backtesting boundary
+Historical forecasts are reconstructed one fixture at a time using only completed matches from the same competition that pass the kickoff-precision-aware prior-fixture cutoff. Date-only and timezone-unknown same-day records are excluded from the training set for a target fixture. This is an expanding-window replay over the currently stored completed fixture catalogue, not a complete historical archive or evidence of performance outside that stored sample. Model variants are compared on the same eligible test fixtures.
