@@ -273,10 +273,11 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .kfiNavLinks a{color:#a9bbc1;text-decoration:none;font-size:12px;font-weight:650;white-space:nowrap}
 .kfiNavLinks a:hover,.kfiNavLinks a:focus-visible{color:var(--green)}
 .kfiNavActions{display:flex;align-items:center;gap:9px;flex:0 0 auto}
-.kfiNavActions a{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:0 13px;border:1px solid var(--line);border-radius:9px;color:var(--text);text-decoration:none;font-size:12px;font-weight:700;white-space:nowrap}
+.kfiNavActions a,.kfiNavActions button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:0 13px;border:1px solid var(--line);border-radius:9px;color:var(--text);text-decoration:none;font-size:12px;font-weight:700;white-space:nowrap;font-family:inherit;background:transparent;cursor:pointer}
 .kfiNavActions .kfiNavCta{border-color:var(--green);background:var(--green);color:#07131d}
 .kfiNavActions .kfiNavCta:hover{background:var(--lime);border-color:var(--lime)}
 .kfiNavActions .kfiNavLogin:hover{border-color:var(--green);color:var(--green)}
+.kfiNavActions button:disabled{opacity:.65;cursor:wait}
 .pageSection{padding-top:34px}
 .pageSection>h2{font:800 clamp(30px,4vw,43px)/1.15 Manrope,sans-serif;letter-spacing:-1.8px;margin:12px 0}
 .pageSection>.sectionLead{max-width:760px;line-height:1.75}
@@ -291,7 +292,7 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
  .kfiNav{min-height:66px;padding:10px 14px;gap:8px}
  .kfiNav>.brand{font-size:23px}
  .kfiNavActions{gap:6px}
- .kfiNavActions a{min-height:34px;padding-inline:9px;font-size:11px}
+ .kfiNavActions a,.kfiNavActions button{min-height:34px;padding-inline:9px;font-size:11px}
  .kfiNavLinks{gap:17px}
  .pageSection{padding:25px 16px 60px}
 }
