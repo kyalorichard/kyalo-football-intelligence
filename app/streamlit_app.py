@@ -202,13 +202,13 @@ if not fixtures.empty:
     raw_dates = fixtures["date"].astype(str)
     if "kickoff_precision" not in fixtures.columns:
         fixtures["kickoff_precision"] = np.where(
-            raw_dates.str.contains(r"T.*(?:Z|[+-]\\d{2}:\\d{2})$", regex=True),
+            raw_dates.str.contains(r"T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$", regex=True),
             "datetime", "date"
         )
     else:
         missing_precision = fixtures["kickoff_precision"].isna()
         fixtures.loc[missing_precision, "kickoff_precision"] = np.where(
-            raw_dates[missing_precision].str.contains(r"T.*(?:Z|[+-]\\d{2}:\\d{2})$", regex=True),
+            raw_dates[missing_precision].str.contains(r"T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$", regex=True),
             "datetime", "date"
         )
     if "kickoff_time_local" not in fixtures.columns:
