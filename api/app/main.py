@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -93,11 +93,14 @@ def fixtures(
     limit: int = Query(default=100, ge=1, le=500),
     conn=Depends(db_connection),
 ):
+    today = datetime.now(timezone.utc).date()
+    upper = today + timedelta(days=days)
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
-           WHERE COALESCE(payload->>'date', '') <> ''
+           WHERE COALESCE(payload->>'date', '') >= %s
+             AND COALESCE(payload->>'date', '') < %s
            ORDER BY payload->>'date' ASC LIMIT %s""",
-        (limit,),
+        (today.isoformat(), upper.isoformat(), limit),
     ).fetchall()
     return {"items": [row["payload"] for row in rows], "count": len(rows), "window_days": days}
 
