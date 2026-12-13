@@ -178,9 +178,14 @@ def generate_fixture_predictions(
     max_fixtures: int = 500,
 ) -> dict:
     """Generate one immutable forecast per eligible future fixture and model version."""
+    if minimum_history < 1:
+        raise ValueError("minimum_history must be at least one completed fixture.")
+    if max_fixtures < 1:
+        raise ValueError("max_fixtures must be at least one.")
     if fixtures is None or fixtures.empty:
         return {"generated": 0, "skipped_existing": 0, "skipped_history": 0,
-                "skipped_invalid": 0, "message": "Fixture catalogue is empty."}
+                "skipped_invalid": 0, "fixtures_considered": 0,
+                "message": "Fixture catalogue is empty."}
 
     required = {"fixture_id", "date", "status", "league_id", "home_id", "away_id",
                 "home_goals", "away_goals"}
