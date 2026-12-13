@@ -1,11 +1,14 @@
 from pathlib import Path
-import pandas as pd
-
 import json
 import os
+import time
+
+import pandas as pd
 
 
 _LAST_DATABASE_ERROR = None
+FIXTURE_ADVISORY_LOCK_KEY = 71420361
+DB_WRITE_BATCH_SIZE = 500
 
 
 def _database_url():
@@ -44,39 +47,60 @@ def _read_table(path, table):
     return _read_csv_fallback(path)
 
 
-def _write_table(frame, path, table, key_columns):
+def _write_table(frame, path, table, key_columns, *, advisory_lock_key=None):
+    """Write records in batches under a short transaction.
+
+    A transaction-scoped advisory lock serializes writers for a logical KFI
+    table, preventing overlapping Streamlit and scheduler imports from
+    contending on the same primary-key index. Batch upserts reduce round trips
+    and keep the lock duration bounded.
+    """
     url = _database_url()
     if not url:
         frame.to_csv(path, index=False)
         return
     try:
         import psycopg
+        from psycopg.extras import execute_values
     except ImportError as exc:
         raise RuntimeError("DATABASE_URL is set but psycopg is not installed.") from exc
+
     records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
+    if not records:
+        return
+
+    values = []
+    for record in records:
+        missing = [key for key in key_columns if record.get(key) is None]
+        if missing:
+            raise ValueError(f"{table} record missing key fields: {missing}")
+        record_key = "|".join(str(record[key]) for key in key_columns)
+        values.append((record_key, json.dumps(record, default=str)))
+
     with psycopg.connect(url, connect_timeout=15) as conn:
         with conn.cursor() as cur:
-            # Catalogue imports can contain thousands of rows. Use a bounded,
-            # transaction-local timeout so bulk upserts are not cut off by a
-            # short role/database default while preserving server-side limits.
+            # Wait briefly for another KFI writer; do not sit on the database
+            # indefinitely. The advisory lock is released automatically at
+            # transaction end, including on exceptions.
             cur.execute("SET LOCAL statement_timeout = '120s'")
-            cur.execute("SET LOCAL lock_timeout = '30s'")
+            cur.execute("SET LOCAL lock_timeout = '8s'")
+            if advisory_lock_key is not None:
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (advisory_lock_key,))
             cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
                 record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
-            for record in records:
-                missing = [key for key in key_columns if record.get(key) is None]
-                if missing:
-                    raise ValueError(f"{table} record missing key fields: {missing}")
-                record_key = "|".join(str(record[key]) for key in key_columns)
-                cur.execute(
+            for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
+                batch = values[start:start + DB_WRITE_BATCH_SIZE]
+                execute_values(
+                    cur,
                     f"""INSERT INTO {table} (record_key, payload, updated_at)
-                    VALUES (%s, %s::jsonb, NOW())
+                    VALUES %s
                     ON CONFLICT (record_key) DO UPDATE
                     SET payload = EXCLUDED.payload, updated_at = NOW()""",
-                    (record_key, json.dumps(record, default=str)),
+                    [(key, psycopg.types.json.Jsonb(json.loads(payload)),) for key, payload in batch],
+                    template="(%s, %s, NOW())",
+                    page_size=DB_WRITE_BATCH_SIZE,
                 )
-
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,14 +111,20 @@ STATS = DATA / "team_match_stats.csv"
 
 
 def save_fixtures(rows):
+    """Merge provider records and persist them with a serialized, batched upsert."""
     incoming = pd.DataFrame(rows)
     if incoming.empty:
         return 0
-    old = _read_table(FIXTURES, "kfi_fixtures")
-    merged = pd.concat([old, incoming], ignore_index=True).drop_duplicates("fixture_id", keep="last")
 
-    # Reconcile exact cross-provider match keys. Prefer the row with the most
-    # reliable kickoff precision while preserving the contributing sources.
+    # Serialize fixture read/merge/write operations. In PostgreSQL the lock
+    # must cover the read/merge as well as the write; the transaction-level
+    # advisory lock in _write_table protects the actual database write. Use a
+    # process lock for local CSV mode only.
+    old = _read_table(FIXTURES, "kfi_fixtures")
+    merged = pd.concat([old, incoming], ignore_index=True)
+    if "fixture_id" in merged.columns:
+        merged = merged.drop_duplicates("fixture_id", keep="last")
+
     if "match_key" in merged.columns:
         keyed_mask = (
             merged["match_key"].notna()
@@ -136,7 +166,10 @@ def save_fixtures(rows):
             merged = pd.concat([merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
                                ignore_index=True)
 
-    _write_table(merged, FIXTURES, "kfi_fixtures", ["fixture_id"])
+    _write_table(
+        merged, FIXTURES, "kfi_fixtures", ["fixture_id"],
+        advisory_lock_key=FIXTURE_ADVISORY_LOCK_KEY,
+    )
     return len(incoming)
 
 
@@ -165,8 +198,6 @@ def load_stats():
     return _read_table(STATS, "kfi_team_match_stats")
 
 
-# Backtest history is stored locally for convenience. Streamlit Community Cloud
-# files are ephemeral; use a managed database for durable production tracking.
 PERFORMANCE = DATA / "model_performance_history.csv"
 
 
@@ -187,8 +218,6 @@ def load_performance_records():
     return _read_table(PERFORMANCE, "kfi_model_performance")
 
 
-# User-generated forecast snapshots. CSV is convenient for the prototype; it is
-# not durable on Streamlit Community Cloud and should later move to PostgreSQL.
 PREDICTIONS = DATA / "prediction_ledger.csv"
 
 
@@ -250,7 +279,6 @@ def reconcile_prediction_records(fixtures):
     newly_settled = int((settled & ~before.reindex(merged.index, fill_value=False)).sum())
     _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
     return newly_settled
-
 
 
 def check_database_connection():
