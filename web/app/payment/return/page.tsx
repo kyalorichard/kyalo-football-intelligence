@@ -10,7 +10,7 @@ export default function PaymentReturnPage(){
   const [state,setState]=useState<"checking"|"paid"|"pending"|"failed">("checking");
   const [detail,setDetail]=useState("Confirming your payment with the payment provider…");
 
-  useEffect(()=>{const params=new URLSearchParams(window.location.search);setTxRef(params.get("tx_ref")??params.get("OrderMerchantReference")??"");},[]);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);const ref=params.get("tx_ref")??params.get("OrderMerchantReference")??"";if(!ref){setState("failed");setDetail("Payment reference is missing. If you completed a payment, contact support with your receipt.");}setTxRef(ref);},[]);
 
   useEffect(()=>{
     if(!txRef)return;
