@@ -22,7 +22,8 @@ const tabs: { id: Tab; label: string }[] = [
 export default function AdminPage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [token, setToken] = useState("");
-  const [summary, setSummary] = useState<Summary | null>(null);\n  const [operations, setOperations] = useState<any>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [operations, setOperations] = useState<any>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
