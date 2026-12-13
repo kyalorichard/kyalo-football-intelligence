@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
+import AdSlot from "@/components/AdSlot";
 type Fixture = { fixture_id?: string | number; date?: string; kickoff_time_local?: string; league?: string; country?: string; home_team?: string; away_team?: string };
 type Overview = { fixtures: number; upcoming: number; live: number; competitions: number; predictions: number };
 type Account = { email?: string; subscription?: { plan?: string; status?: string; current_period_end?: string } };
@@ -24,6 +25,7 @@ export default function DashboardPage() {
     <p className="sectionLead">{account?.email?`Signed in as ${account.email}`:"Your football intelligence workspace, all in one place."}</p>
     {error&&<div className="error" role="alert">{error}</div>}
     <div className="dashboardMetrics">{metrics.map(([label,value])=><article className="dashboardMetric" key={label}><small>{label}</small><strong>{typeof value==="number"?value.toLocaleString():"—"}</strong></article>)}</div>
+    <AdSlot placement="dashboard" />
     <section className="dashboardSection"><div className="dashboardSectionHead"><div><div className="eyebrow">COMING UP</div><h3>Fixtures to explore</h3></div><a href="/fixtures">View all fixtures →</a></div>
       {fixtures.length===0?<div className="empty"><p>Upcoming fixtures will appear here when they are available in the KFI catalogue.</p><a className="matchLink" href="/coverage">Check data coverage →</a></div>:<div className="fixtureList">{fixtures.map((f,i)=><article className="fixtureCard" key={f.fixture_id??i}><div className="fixtureMeta"><span>{f.country??"Football"} · {f.league??"Competition"}</span><b>{f.date??"Date pending"}</b></div><div className="fixtureTeams"><strong>{f.home_team??"Home"}</strong><span>VS</span><strong>{f.away_team??"Away"}</strong></div>{f.kickoff_time_local&&<div className="fixtureDate">{f.kickoff_time_local}</div>}</article>)}</div>}
     </section>
