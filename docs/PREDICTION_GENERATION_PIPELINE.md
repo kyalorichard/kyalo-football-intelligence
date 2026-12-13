@@ -15,7 +15,7 @@ The daily fixture refresh now invokes `kfi.prediction_pipeline.run_prediction_cy
 
 ## Current model and available markets
 
-Model version: `kfi-goals-v1-provisional`.
+Model version: `kfi-markets-v2-provisional`.
 
 The goal model uses the existing time-decayed team goal rates, Elo ratings and Dixon-Coles low-score adjustment. The prediction ledger stores probabilities for:
 
