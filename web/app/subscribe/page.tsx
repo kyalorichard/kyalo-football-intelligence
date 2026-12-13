@@ -14,7 +14,10 @@ export default function SubscribePage(){
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [prices,setPrices]=useState<Record<string,number>>({});
+  const [referralCode,setReferralCode]=useState("");
   useEffect(()=>{
+    const initialReferral = new URLSearchParams(window.location.search).get("ref") ?? "";
+    if (initialReferral) setReferralCode(initialReferral.toUpperCase());
     const api=process.env.NEXT_PUBLIC_KFI_API_URL;
     if(!api)return;
     fetch(`${api.replace(/\/$/,"")}/v1/plans`).then(r=>r.ok?r.json():null)
@@ -33,7 +36,7 @@ export default function SubscribePage(){
       const response=await fetch(`${api.replace(/\/$/,"")}/v1/payments/checkout`,{
         method:"POST",
         headers:{"Content-Type":"application/json","Authorization":`Bearer ${token}`},
-        body:JSON.stringify({plan})
+        body:JSON.stringify({plan,referral_code:referralCode.trim()||null})
       });
       const result=await response.json();
       if(!response.ok)throw new Error(result.detail??"Unable to start checkout.");
@@ -47,6 +50,7 @@ export default function SubscribePage(){
       <span>{p.name}</span><small>{p.detail}</small><strong>{prices[p.id]!==undefined?`KES ${prices[p.id].toLocaleString()}/month`:"Price configured at checkout"}</strong><b>{plan===p.id?"Selected":"Select plan"}</b>
     </button>)}</div>
     <div className="paymentMethods"><strong>Available payment methods</strong><span>M-Pesa · Visa · Mastercard · Eligible international cards</span></div>
+    <label className="referralInput">Referral code (optional)<input value={referralCode} onChange={e=>setReferralCode(e.target.value.toUpperCase())} maxLength={32} placeholder="Enter a KFI referral code" /></label>
     {error&&<div className="error">{error}</div>}
     <button className="checkoutButton" onClick={checkout} disabled={busy}>{busy?"Connecting to secure checkout…":"Continue to secure payment"}</button>
     <p className="fine">The amount is calculated by KFI on the server. Your membership is activated only after the payment provider confirms the transaction. M-Pesa renewals are manual unless an eligible recurring payment arrangement is separately enabled.</p>
