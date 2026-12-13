@@ -7,7 +7,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kfi.team_identity import (
     normalize_team_name, build_alias_lookup, apply_team_aliases,
-    build_team_registry, find_name_collisions,
+    build_team_registry, find_name_collisions, build_team_logo_registry, resolve_team_logo,
 )
 
 
@@ -46,6 +46,21 @@ class TeamIdentityTests(unittest.TestCase):
         united = registry[registry["Team"] == "Man United"].iloc[0]
         self.assertEqual(united["Fixture appearances"], 1)
         self.assertEqual(united["Providers"], "openfootball")
+
+    def test_logo_registry_uses_exact_normalized_names_and_provider_urls(self):
+        fixtures = pd.DataFrame([
+            {"home_team": "Manchester United", "away_team": "Arsenal",
+             "home_logo": "https://img.example/manutd.png", "away_logo": None,
+             "data_source": "openfootball"},
+            {"home_team": "Manchester-United", "away_team": "Chelsea",
+             "home_logo": "https://img.example/manutd.png", "away_logo": "javascript:bad",
+             "data_source": "football-data.org"},
+        ])
+        registry = build_team_logo_registry(fixtures)
+        self.assertEqual(resolve_team_logo("MANCHESTER UNITED", registry),
+                         "https://img.example/manutd.png")
+        self.assertIsNone(resolve_team_logo("Manchester City", registry))
+        self.assertEqual(len(registry), 1)
 
     def test_collisions_are_flagged_but_not_merged(self):
         fixtures = pd.DataFrame([
