@@ -355,42 +355,93 @@ def load_prediction_records():
 
 
 def reconcile_prediction_records(fixtures):
-    """Attach completed scores to saved forecasts; never infer results for unfinished fixtures."""
+    """Settle completed match outcomes and supported goal markets in the forecast ledger."""
     ledger = load_prediction_records()
     if ledger.empty or fixtures is None or fixtures.empty:
         return 0
     required = {"fixture_id", "status", "home_goals", "away_goals"}
     if not required.issubset(fixtures.columns):
         return 0
-    results = fixtures[list(required)].copy()
+
+    # Keep optional match-stat columns so additional markets can be settled only
+    # when the provider actually supplied the corresponding observations.
+    optional_stats = [
+        column for column in (
+            "home_corners", "away_corners", "home_yellow_cards",
+            "away_yellow_cards", "home_red_cards", "away_red_cards",
+        ) if column in fixtures.columns
+    ]
+    result_columns = ["fixture_id", "status", "home_goals", "away_goals", *optional_stats]
+    results = fixtures[result_columns].copy()
     results["fixture_id"] = pd.to_numeric(results["fixture_id"], errors="coerce")
-    results["home_goals"] = pd.to_numeric(results["home_goals"], errors="coerce")
-    results["away_goals"] = pd.to_numeric(results["away_goals"], errors="coerce")
+    for column in ("home_goals", "away_goals", *optional_stats):
+        results[column] = pd.to_numeric(results[column], errors="coerce")
     results["status"] = results["status"].astype(str).str.upper()
     results = results[
         results["status"].isin(["FT", "AET", "PEN"])
+        & results["fixture_id"].notna()
         & results["home_goals"].notna()
         & results["away_goals"].notna()
     ].drop_duplicates("fixture_id", keep="last")
     if results.empty:
         return 0
+
     ledger["fixture_id"] = pd.to_numeric(ledger["fixture_id"], errors="coerce")
-    before = ledger.get("actual_home_goals", pd.Series(index=ledger.index, dtype=float)).notna()
-    merged = ledger.drop(columns=["actual_home_goals", "actual_away_goals", "actual_1x2",
-                                  "actual_over_2_5", "actual_btts_yes"], errors="ignore")
-    merged = merged.merge(results[["fixture_id", "home_goals", "away_goals"]],
-                          on="fixture_id", how="left")
+    before = ledger.get(
+        "actual_home_goals", pd.Series(index=ledger.index, dtype=float)
+    ).notna()
+    actual_columns = [
+        column for column in ledger.columns
+        if column.startswith("actual_")
+    ]
+    merged = ledger.drop(columns=actual_columns, errors="ignore").merge(
+        results.drop(columns=["status"]), on="fixture_id", how="left"
+    )
     settled = merged["home_goals"].notna() & merged["away_goals"].notna()
-    merged["actual_home_goals"] = merged["home_goals"].where(settled)
-    merged["actual_away_goals"] = merged["away_goals"].where(settled)
+    home, away = merged["home_goals"], merged["away_goals"]
+    total = home + away
+
+    merged["actual_home_goals"] = home.where(settled)
+    merged["actual_away_goals"] = away.where(settled)
+    merged["actual_total_goals"] = total.where(settled)
     merged["actual_1x2"] = pd.Series(pd.NA, index=merged.index, dtype="object")
-    merged.loc[settled & (merged["home_goals"] > merged["away_goals"]), "actual_1x2"] = "Home"
-    merged.loc[settled & (merged["home_goals"] == merged["away_goals"]), "actual_1x2"] = "Draw"
-    merged.loc[settled & (merged["home_goals"] < merged["away_goals"]), "actual_1x2"] = "Away"
-    merged["actual_over_2_5"] = ((merged["home_goals"] + merged["away_goals"]) > 2.5).where(settled)
-    merged["actual_btts_yes"] = ((merged["home_goals"] > 0) & (merged["away_goals"] > 0)).where(settled)
-    merged = merged.drop(columns=["home_goals", "away_goals"], errors="ignore")
-    newly_settled = int((settled & ~before.reindex(merged.index, fill_value=False)).sum())
+    merged.loc[settled & (home > away), "actual_1x2"] = "Home"
+    merged.loc[settled & (home == away), "actual_1x2"] = "Draw"
+    merged.loc[settled & (home < away), "actual_1x2"] = "Away"
+    merged["actual_double_chance_1x"] = merged["actual_1x2"].isin(["Home", "Draw"]).where(settled)
+    merged["actual_double_chance_x2"] = merged["actual_1x2"].isin(["Draw", "Away"]).where(settled)
+    merged["actual_double_chance_12"] = merged["actual_1x2"].isin(["Home", "Away"]).where(settled)
+    merged["actual_btts_yes"] = ((home > 0) & (away > 0)).where(settled)
+    merged["actual_btts_no"] = ((home == 0) | (away == 0)).where(settled)
+    merged["actual_correct_score"] = (
+        home.astype("Int64").astype("string") + "-" +
+        away.astype("Int64").astype("string")
+    ).where(settled)
+
+    for threshold in (0.5, 1.5, 2.5, 3.5, 4.5, 5.5):
+        suffix = str(threshold).replace(".", "_")
+        merged[f"actual_over_{suffix}"] = (total > threshold).where(settled)
+        merged[f"actual_under_{suffix}"] = (total < threshold).where(settled)
+
+    if {"home_corners", "away_corners"}.issubset(merged.columns):
+        corners = merged["home_corners"] + merged["away_corners"]
+        corners_settled = settled & merged["home_corners"].notna() & merged["away_corners"].notna()
+        merged["actual_total_corners"] = corners.where(corners_settled)
+    if {"home_yellow_cards", "away_yellow_cards"}.issubset(merged.columns):
+        yellows = merged["home_yellow_cards"] + merged["away_yellow_cards"]
+        cards_settled = settled & merged["home_yellow_cards"].notna() & merged["away_yellow_cards"].notna()
+        merged["actual_total_yellow_cards"] = yellows.where(cards_settled)
+    if {"home_red_cards", "away_red_cards"}.issubset(merged.columns):
+        reds = merged["home_red_cards"] + merged["away_red_cards"]
+        red_settled = settled & merged["home_red_cards"].notna() & merged["away_red_cards"].notna()
+        merged["actual_total_red_cards"] = reds.where(red_settled)
+
+    merged = merged.drop(
+        columns=["home_goals", "away_goals", *optional_stats], errors="ignore"
+    )
+    newly_settled = int(
+        (settled & ~before.reindex(merged.index, fill_value=False)).sum()
+    )
     _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
     return newly_settled
 
