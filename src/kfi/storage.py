@@ -225,5 +225,5 @@ def reconcile_prediction_records(fixtures):
     merged["actual_btts_yes"] = ((merged["home_goals"] > 0) & (merged["away_goals"] > 0)).where(settled)
     merged = merged.drop(columns=["home_goals", "away_goals"], errors="ignore")
     newly_settled = int((settled & ~before.reindex(merged.index, fill_value=False)).sum())
-    merged.to_csv(PREDICTIONS, index=False)
+    _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
     return newly_settled
