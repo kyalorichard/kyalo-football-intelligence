@@ -467,20 +467,67 @@ def apply_binary_calibrator(probabilities, calibrator: dict):
 
 def calibrate_multiclass_holdout(predictions: pd.DataFrame, method: str = "platt",
                                  calibration_fraction: float = 0.7):
-    """Chronologically fit one-vs-rest calibrators on earlier rows and evaluate later rows."""
+    """Fit on earlier kickoff timestamps and evaluate on strictly later timestamps.
+
+    Rows sharing a timestamp are kept together so simultaneous fixtures cannot
+    leak across the calibration/holdout boundary.
+    """
     if predictions is None or predictions.empty:
         raise ValueError("No walk-forward predictions are available.")
-    data = predictions.sort_values("date").reset_index(drop=True).copy()
-    split = int(round(len(data) * calibration_fraction))
-    if split < 20 or len(data) - split < 10:
-        raise ValueError("Need at least 20 calibration rows and 10 later holdout rows.")
+    if not 0 < calibration_fraction < 1:
+        raise ValueError("calibration_fraction must be between 0 and 1.")
+
+    required = {"date", "actual", "p_home", "p_draw", "p_away"}
+    missing = required.difference(predictions.columns)
+    if missing:
+        raise ValueError(f"Missing calibration fields: {', '.join(sorted(missing))}.")
+
+    data = predictions.copy()
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
+    for column in ("actual", "p_home", "p_draw", "p_away"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data = data.dropna(subset=list(required)).copy()
+    data = data[data["actual"].isin([0, 1, 2])]
+    probability_columns = ["p_home", "p_draw", "p_away"]
+    probability_values = data[probability_columns].to_numpy(dtype=float)
+    valid_probabilities = (
+        np.isfinite(probability_values).all(axis=1)
+        & (probability_values >= 0).all(axis=1)
+        & (probability_values <= 1).all(axis=1)
+        & (probability_values.sum(axis=1) > 0)
+    )
+    data = data.loc[valid_probabilities].copy()
+    if data.empty:
+        raise ValueError("No rows contain valid dates, outcomes and probabilities.")
+
+    data = data.sort_values("date", kind="stable").reset_index(drop=True)
+    # Split only between distinct timestamps. This prevents simultaneous
+    # fixtures (including date-only source records) entering both partitions.
+    group_sizes = data.groupby("date", sort=True).size()
+    cumulative = group_sizes.cumsum().to_numpy()
+    target_split = int(round(len(data) * calibration_fraction))
+    candidates = cumulative[(cumulative >= 20) & ((len(data) - cumulative) >= 10)]
+    if len(candidates) == 0:
+        raise ValueError(
+            "Need at least 20 calibration rows and 10 later holdout rows, "
+            "with a timestamp boundary between the two periods."
+        )
+    split = int(candidates[np.argmin(np.abs(candidates - target_split))])
     calibration, holdout = data.iloc[:split], data.iloc[split:].copy()
-    columns = ["p_home", "p_draw", "p_away"]
+    if not calibration["date"].max() < holdout["date"].min():
+        raise ValueError("Calibration and holdout timestamps must not overlap.")
+
+    raw_calibration = calibration[probability_columns].to_numpy(dtype=float)
+    raw_calibration = np.clip(raw_calibration, 0.0, None)
+    raw_calibration /= raw_calibration.sum(axis=1, keepdims=True)
     calibrators = []
-    for class_id, column in enumerate(columns):
+    for class_id in range(3):
         y = (calibration["actual"].astype(int).to_numpy() == class_id).astype(int)
-        calibrators.append(fit_binary_calibrator(y, calibration[column].to_numpy(), method))
-    raw = holdout[columns].to_numpy(dtype=float)
+        calibrators.append(fit_binary_calibrator(y, raw_calibration[:, class_id], method))
+
+    raw = holdout[probability_columns].to_numpy(dtype=float)
+    raw = np.clip(raw, 0.0, None)
+    raw /= raw.sum(axis=1, keepdims=True)
     calibrated = np.column_stack([
         apply_binary_calibrator(raw[:, i], calibrators[i]) for i in range(3)
     ])
@@ -492,10 +539,12 @@ def calibrate_multiclass_holdout(predictions: pd.DataFrame, method: str = "platt
     holdout["calibrated_brier"] = np.mean((calibrated - onehot) ** 2, axis=1)
     holdout["raw_log_loss"] = -np.log(np.clip(raw[np.arange(len(actual)), actual], 1e-12, 1))
     holdout["calibrated_log_loss"] = -np.log(np.clip(calibrated[np.arange(len(actual)), actual], 1e-12, 1))
-    for i, column in enumerate(columns):
+    for i, column in enumerate(probability_columns):
         holdout[f"cal_{column}"] = calibrated[:, i]
     report = {
         "method": method, "calibration_n": len(calibration), "holdout_n": len(holdout),
+        "calibration_end": str(calibration["date"].max()),
+        "holdout_start": str(holdout["date"].min()),
         "raw_brier": float(holdout["raw_brier"].mean()),
         "calibrated_brier": float(holdout["calibrated_brier"].mean()),
         "raw_log_loss": float(holdout["raw_log_loss"].mean()),
