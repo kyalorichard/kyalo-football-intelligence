@@ -243,6 +243,101 @@ def premium_predictions(
             "subscriber_plan": user.plan}
 
 
+@app.get("/v1/matches/{fixture_id}")
+def match_detail(fixture_id: str, conn=Depends(db_connection)):
+    """Return one stored fixture and its latest published forecast, if available."""
+    fixture_row = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY updated_at DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture_row:
+        raise HTTPException(status_code=404, detail="Fixture not found in the current KFI catalogue.")
+    prediction_row = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY payload->>'generated_at_utc' DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    return {
+        "fixture": fixture_row["payload"],
+        "prediction": prediction_row["payload"] if prediction_row else None,
+    }
+
+
+@app.get("/v1/performance")
+def prediction_performance(conn=Depends(db_connection)):
+    """Summarise only forecasts reconciled against completed match results."""
+    rows = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           WHERE payload ? 'actual_1x2'
+             AND payload->>'actual_1x2' IN ('Home', 'Draw', 'Away')"""
+    ).fetchall()
+    settled = [row["payload"] for row in rows]
+    if not settled:
+        return {
+            "available": False, "settled_predictions": 0,
+            "accuracy_1x2": None, "brier_score_1x2": None,
+            "markets": {}, "message": "No reconciled prediction outcomes are available yet.",
+        }
+
+    correct = 0
+    brier_values = []
+    market_counts = {"over_2_5": 0, "btts_yes": 0}
+    market_correct = {"over_2_5": 0, "btts_yes": 0}
+    for item in settled:
+        actual = item.get("actual_1x2")
+        probs = [item.get("p_home"), item.get("p_draw"), item.get("p_away")]
+        try:
+            probs = [float(value) for value in probs]
+        except (TypeError, ValueError):
+            probs = []
+        if len(probs) == 3 and all(0 <= value <= 1 for value in probs):
+            total = sum(probs)
+            if total > 0:
+                probs = [value / total for value in probs]
+                predicted = ("Home", "Draw", "Away")[probs.index(max(probs))]
+                correct += int(predicted == actual)
+                target = [1.0 if actual == label else 0.0 for label in ("Home", "Draw", "Away")]
+                brier_values.append(sum((p - y) ** 2 for p, y in zip(probs, target)) / 3)
+
+        actual_markets = {
+            "over_2_5": item.get("actual_over_2_5"),
+            "btts_yes": item.get("actual_btts_yes"),
+        }
+        predicted_markets = {
+            "over_2_5": item.get("p_over_2_5"),
+            "btts_yes": item.get("p_btts_yes"),
+        }
+        for market, actual_value in actual_markets.items():
+            probability_value = predicted_markets[market]
+            if actual_value is None or probability_value is None:
+                continue
+            try:
+                probability_value = float(probability_value)
+                actual_bool = actual_value if isinstance(actual_value, bool) else str(actual_value).lower() in ("true", "1", "yes")
+            except (TypeError, ValueError):
+                continue
+            market_counts[market] += 1
+            market_correct[market] += int((probability_value >= 0.5) == actual_bool)
+
+    valid_1x2 = len(brier_values)
+    return {
+        "available": valid_1x2 > 0,
+        "settled_predictions": len(settled),
+        "evaluated_1x2": valid_1x2,
+        "accuracy_1x2": correct / valid_1x2 if valid_1x2 else None,
+        "brier_score_1x2": sum(brier_values) / valid_1x2 if valid_1x2 else None,
+        "markets": {
+            key: {"evaluated": market_counts[key],
+                  "accuracy": market_correct[key] / market_counts[key] if market_counts[key] else None}
+            for key in market_counts
+        },
+        "message": "Computed from reconciled KFI forecasts and completed fixture scores.",
+    }
+
+
 @app.get("/v1/account")
 def account(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
     row = conn.execute(
