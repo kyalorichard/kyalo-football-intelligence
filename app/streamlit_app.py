@@ -1119,6 +1119,90 @@ elif page == "Executive overview":
                 with away_logo_col:
                     render_team_crest(away, match.get("away_logo"), width=42)
                 st.markdown('</div>', unsafe_allow_html=True)
+                if st.button(
+                    "View match statistics",
+                    key=f"overview_match_stats_{match.get('fixture_id')}",
+                    use_container_width=True,
+                ):
+                    st.session_state["kfi_overview_selected_fixture"] = match.get("fixture_id")
+
+        selected_overview_id = st.session_state.get("kfi_overview_selected_fixture")
+        selected_overview = day_fixtures[
+            day_fixtures["fixture_id"].astype(str) == str(selected_overview_id)
+        ] if selected_overview_id is not None else pd.DataFrame()
+
+        if not selected_overview.empty:
+            selected_stats_match = selected_overview.iloc[0].to_dict()
+            home_name = str(selected_stats_match.get("home_team", ""))
+            away_name = str(selected_stats_match.get("away_team", ""))
+            st.markdown(f"### Match statistics · {home_name} vs {away_name}")
+            st.caption(
+                f"{selected_stats_match.get('league', 'Competition')} · "
+                f"{format_fixture_kickoff(selected_stats_match)}"
+            )
+            same_comp = completed[
+                completed["league_id"].astype(str) == str(selected_stats_match.get("league_id"))
+            ].copy()
+            same_comp = same_comp[
+                prior_fixture_mask(same_comp, selected_stats_match)
+            ].sort_values("date", ascending=False)
+            home_history = same_comp[
+                (same_comp["home_team"].astype(str) == home_name)
+                | (same_comp["away_team"].astype(str) == home_name)
+            ].head(10)
+            away_history = same_comp[
+                (same_comp["home_team"].astype(str) == away_name)
+                | (same_comp["away_team"].astype(str) == away_name)
+            ].head(10)
+            h2h = same_comp[
+                ((same_comp["home_team"].astype(str) == home_name) & (same_comp["away_team"].astype(str) == away_name))
+                | ((same_comp["home_team"].astype(str) == away_name) & (same_comp["away_team"].astype(str) == home_name))
+            ].head(10)
+
+            def overview_form_summary(history, team):
+                if history.empty:
+                    return {"Played": 0, "W": 0, "D": 0, "L": 0, "GF": 0, "GA": 0, "Form": "No data"}
+                played = wins = draws = losses = goals_for = goals_against = 0
+                form = []
+                for _, result in history.iterrows():
+                    is_home = str(result.get("home_team")) == team
+                    gf = result.get("home_goals") if is_home else result.get("away_goals")
+                    ga = result.get("away_goals") if is_home else result.get("home_goals")
+                    if pd.isna(gf) or pd.isna(ga):
+                        continue
+                    gf, ga = int(gf), int(ga)
+                    played += 1
+                    goals_for += gf
+                    goals_against += ga
+                    outcome = "W" if gf > ga else "D" if gf == ga else "L"
+                    wins += outcome == "W"
+                    draws += outcome == "D"
+                    losses += outcome == "L"
+                    form.append(outcome)
+                return {"Played": played, "W": wins, "D": draws, "L": losses,
+                        "GF": goals_for, "GA": goals_against, "Form": " ".join(form[:5]) or "No data"}
+
+            home_form = overview_form_summary(home_history, home_name)
+            away_form = overview_form_summary(away_history, away_name)
+            form_cols = st.columns(2)
+            with form_cols[0]:
+                st.markdown(f"**{home_name} · Last 10**")
+                st.dataframe(pd.DataFrame([home_form]), hide_index=True, use_container_width=True)
+            with form_cols[1]:
+                st.markdown(f"**{away_name} · Last 10**")
+                st.dataframe(pd.DataFrame([away_form]), hide_index=True, use_container_width=True)
+
+            st.markdown("#### Head-to-head")
+            if h2h.empty:
+                st.info("No previous head-to-head results are available in the stored competition history.")
+            else:
+                h2h_view = h2h[["date", "home_team", "home_goals", "away_goals", "away_team"]].copy()
+                st.dataframe(h2h_view, hide_index=True, use_container_width=True)
+            if min(home_form["Played"], away_form["Played"]) < 3:
+                st.warning("Limited historical sample for one or both teams. Treat comparisons as exploratory.")
+            if st.button("Close match statistics", key="overview_close_match_stats"):
+                st.session_state.pop("kfi_overview_selected_fixture", None)
+                st.rerun()
 
         with st.expander("Generate and inspect predictions", expanded=False):
             st.markdown("#### Possible match predictions")
