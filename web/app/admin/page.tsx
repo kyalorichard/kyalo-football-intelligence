@@ -175,6 +175,21 @@ export default function AdminPage() {
     (item.id === "audit" && ["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? ""))
   );
 
+  async function publishAnnouncement() {
+    const title = window.prompt("Announcement title (max 160 characters):")?.trim();
+    if (!title) return;
+    const message = window.prompt("Announcement message (max 1,000 characters):")?.trim();
+    if (!message) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await request("/v1/admin/announcements", {
+        method: "POST", body: JSON.stringify({ title, message }),
+      });
+      setNotice(`Announcement queued for ${result.recipient_count} active members.`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Announcement could not be published."); }
+    finally { setSaving(false); }
+  }
+
   async function decideCancellation(item: any, status: string) {
     setSaving(true); setError(""); setNotice("");
     try {
@@ -231,6 +246,7 @@ export default function AdminPage() {
       <div className="adminIdentity"><span>Signed in with administrator permissions</span><strong>{summary?.role?.replaceAll("_", " ")}</strong></div>
       <div className="adminTabs" role="tablist">{visibleTabs.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)} role="tab" aria-selected={tab===item.id}>{item.label}</button>)}</div>
       {tab==="overview" && <section className="adminMetricGrid">
+        {summary?.role && ["super_admin","operations_admin"].includes(summary.role) && <div className="adminInfo"><strong>Member announcements</strong><p>Publish an in-app and email announcement to currently active members.</p><button disabled={saving} onClick={()=>void publishAnnouncement()}>Create announcement</button></div>}
         {[
           ["Active subscriptions",summary?.metrics.active_subscriptions],["Paid orders",summary?.metrics.paid_orders],
           ["Revenue this month",money(summary?.metrics.paid_revenue_month_minor)],["Pending payments",summary?.metrics.pending_payments],
