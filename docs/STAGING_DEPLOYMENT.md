@@ -16,10 +16,20 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 
 - `database/migrations/001_commercial_platform.sql`
 - `database/migrations/002_pesapal_payments.sql`
+- `database/migrations/003_admin_control_centre.sql`
 
 Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
+
+After applying migration 003, create the first administrator only by inserting the UUID of a trusted staging Supabase Auth user into `kfi_admin_users`. Example SQL (replace the placeholder with the authenticated user's UUID):
+
+```sql
+INSERT INTO kfi_admin_users (user_id, role, status)
+VALUES ('<AUTH-USER-UUID>', 'super_admin', 'active');
+```
+
+Do not expose administrator role assignment through public registration. Sign in with that account and open `/admin`. The console manages subscription records, transaction visibility, advert campaign records and service-catalogue settings. Advert delivery/impression tracking and live provider payments are separate integrations; the admin console does not imply those are active.
 
 The staging project may initially have no fixture or prediction records. An empty state is expected until a staging ingestion process has populated it.
 
