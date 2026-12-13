@@ -61,6 +61,10 @@ def normalize_fixture(raw: dict) -> dict:
     fixture = raw["fixture"]
     return {
         "fixture_id": fixture["id"],
+        "source_fixture_id": fixture["id"],
+        "data_source": "api-football",
+        "source_url": "https://www.api-football.com/",
+        "kickoff_precision": "datetime",
         "date": fixture["date"],
         "status": fixture["status"].get("short"),
         "league_id": league["id"],
