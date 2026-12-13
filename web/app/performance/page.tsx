@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { supabaseBrowser } from "@/lib/supabase";
 
 type Backtest = {
   available: boolean;
@@ -71,7 +72,13 @@ export default function PerformancePage() {
     const params = new URLSearchParams({ max_test: backtestWindow, minimum_train: "30" });
     if (backtestCompetition) params.set("competition", backtestCompetition);
     try {
-      const response = await fetch(`${base}/v1/backtest?${params.toString()}`);
+      const { data: sessionData, error: sessionError } = await supabaseBrowser().auth.getSession();
+      if (sessionError) throw sessionError;
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Sign in to run the research backtest.");
+      const response = await fetch(`${base}/v1/backtest?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const body = await response.json();
       if (!response.ok) throw new Error(body.detail ?? "Walk-forward evaluation could not be completed.");
       setBacktest(body);
@@ -131,7 +138,7 @@ export default function PerformancePage() {
             </label>
             <label>Recent test fixtures
               <select value={backtestWindow} onChange={(e) => setBacktestWindow(e.target.value)}>
-                <option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option>
+                <option value="50">50</option><option value="100">100</option><option value="150">150</option>
               </select>
             </label>
             <button className="checkoutButton" type="button" onClick={runBacktest} disabled={backtestLoading}>
