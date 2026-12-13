@@ -104,7 +104,7 @@ def generate_fixture_predictions(
 
     data = fixtures.copy()
     data["status"] = data["status"].astype(str).str.upper()
-    data["_date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
+    data["_date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
     data["_fixture_key"] = data["fixture_id"].astype(str)
     cutoff = pd.Timestamp(now or datetime.now(timezone.utc))
     cutoff = cutoff.tz_localize("UTC") if cutoff.tzinfo is None else cutoff.tz_convert("UTC")
