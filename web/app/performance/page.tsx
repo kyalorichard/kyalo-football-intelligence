@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
+import AdSlot from "@/components/AdSlot";
 
 type Backtest = {
   available: boolean;
@@ -97,6 +98,7 @@ export default function PerformancePage() {
     <div className="eyebrow">MODEL TRANSPARENCY</div>
     <h2>Prediction performance</h2>
     <p className="sectionLead">Evaluation is calculated from stored forecasts matched to completed fixture results. Unsettled matches are excluded.</p>
+    <AdSlot placement="performance" />
     {loading ? <div className="empty"><h3>Loading evaluation…</h3></div> :
       error ? <div className="empty"><h3>Performance data unavailable</h3><p>{error}</p></div> :
       !data?.available ? <div className="empty"><h3>Not enough settled forecasts yet</h3><p>{data?.message ?? "No completed forecasts have been reconciled."}</p><p>Once completed match scores are reconciled with their original predictions, KFI will calculate historical metrics here. No accuracy figure is displayed until there are evaluated records.</p></div> :
