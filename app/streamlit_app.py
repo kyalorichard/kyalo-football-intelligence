@@ -528,8 +528,77 @@ elif page == "Match intelligence":
     except Exception as exc:
         st.error(f"Could not estimate this fixture: {exc}")
         st.stop()
-    st.markdown(f"## {match['home_team']}  **vs**  {match['away_team']}")
-    st.caption(f"{match.get('league','')} · {match.get('country','')} · {match['date']}")
+    st.markdown('<div class="kfi-eyebrow">MATCH CENTRE  /  FIXTURE ANALYSIS</div>', unsafe_allow_html=True)
+    head_home, head_mid, head_away = st.columns([2, 1, 2], vertical_alignment="center")
+    with head_home:
+        if match.get("home_logo"):
+            st.image(match["home_logo"], width=76)
+        st.markdown(f"### {match['home_team']}")
+        st.caption("HOME")
+    with head_mid:
+        st.markdown("<div style='text-align:center;font-size:1.1rem;font-weight:800;color:#64748B'>VS</div>", unsafe_allow_html=True)
+        st.caption(str(match.get("date", "")))
+    with head_away:
+        if match.get("away_logo"):
+            st.image(match["away_logo"], width=76)
+        st.markdown(f"### {match['away_team']}")
+        st.caption("AWAY")
+    meta_bits = [str(match.get("league", "")), str(match.get("country", ""))]
+    if match.get("venue"):
+        meta_bits.append(str(match["venue"]))
+    if match.get("league_logo"):
+        st.image(match["league_logo"], width=42)
+    st.caption("  ·  ".join(bit for bit in meta_bits if bit))
+    st.divider()
+
+    # Team form uses only completed matches before the selected fixture kick-off.
+    prior_all = completed[completed["date"] < match["date"]].copy()
+    def recent_form(team_id, limit=5):
+        team_rows = prior_all[
+            (prior_all["home_id"] == team_id) | (prior_all["away_id"] == team_id)
+        ].sort_values("date", ascending=False).head(limit).copy()
+        form = []
+        for _, row in team_rows.iterrows():
+            is_home = row["home_id"] == team_id
+            scored = row["home_goals"] if is_home else row["away_goals"]
+            conceded = row["away_goals"] if is_home else row["home_goals"]
+            opponent = row["away_team"] if is_home else row["home_team"]
+            result = "W" if scored > conceded else ("D" if scored == conceded else "L")
+            form.append({"Date": row["date"].strftime("%d %b %Y"), "Opponent": opponent,
+                         "Score": f"{int(scored)}–{int(conceded)}", "Result": result})
+        return team_rows, form
+
+    home_rows, home_form = recent_form(match.get("home_id"))
+    away_rows, away_form = recent_form(match.get("away_id"))
+    st.markdown("### Recent team form")
+    form_left, form_right = st.columns(2)
+    with form_left:
+        st.markdown(f"**{match['home_team']}**")
+        if home_form:
+            st.dataframe(pd.DataFrame(home_form), hide_index=True, use_container_width=True)
+            st.caption(f"{sum(item['Result'] == 'W' for item in home_form)} wins · {sum(item['Result'] == 'D' for item in home_form)} draws · {sum(item['Result'] == 'L' for item in home_form)} losses · {len(home_form)} matches")
+        else:
+            st.caption("No earlier completed matches available.")
+    with form_right:
+        st.markdown(f"**{match['away_team']}**")
+        if away_form:
+            st.dataframe(pd.DataFrame(away_form), hide_index=True, use_container_width=True)
+            st.caption(f"{sum(item['Result'] == 'W' for item in away_form)} wins · {sum(item['Result'] == 'D' for item in away_form)} draws · {sum(item['Result'] == 'L' for item in away_form)} losses · {len(away_form)} matches")
+        else:
+            st.caption("No earlier completed matches available.")
+
+    h2h = hist[
+        ((hist["home_id"] == match.get("home_id")) & (hist["away_id"] == match.get("away_id")))
+        | ((hist["home_id"] == match.get("away_id")) & (hist["away_id"] == match.get("home_id")))
+    ].sort_values("date", ascending=False).head(5)
+    with st.expander("Head-to-head history · same competition", expanded=False):
+        if h2h.empty:
+            st.caption("No prior head-to-head fixtures found in the selected competition.")
+        else:
+            h2h_display = h2h[["date", "home_team", "home_goals", "away_goals", "away_team"]].copy()
+            h2h_display["date"] = h2h_display["date"].dt.strftime("%d %b %Y")
+            st.dataframe(h2h_display, hide_index=True, use_container_width=True)
+
     a,b,c = st.columns(3)
     a.metric("Home win", f"{pred['home_win']:.1%}")
     b.metric("Draw", f"{pred['draw']:.1%}")
