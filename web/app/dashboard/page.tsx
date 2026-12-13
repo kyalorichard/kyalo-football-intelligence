@@ -45,7 +45,7 @@ export default function DashboardPage() {
   }, []);
 
   return <main className="section pageSection dashboardPage">
-    <nav className="dashboardNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/account">Membership</a></div></nav>
+    <nav className="dashboardNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/premium/predictions">Advanced analysis</a><a href="/performance">Performance</a><a href="/account">Membership</a></div></nav>
     <div className="eyebrow">YOUR KFI WORKSPACE</div>
     <h2>Football intelligence dashboard</h2>
     <p className="sectionLead">{account?.email ? `Welcome back, ${account.email}.` : "Your match intelligence at a glance."}</p>
@@ -70,6 +70,8 @@ export default function DashboardPage() {
     <section className="dashboardQuickLinks">
       <a href="/predictions"><strong>Prediction centre</strong><span>Compare 1X2, goals and BTTS probabilities.</span></a>
       <a href="/fixtures"><strong>Global fixture explorer</strong><span>Find matches by competition, country, date and team.</span></a>
+      <a href="/premium/predictions"><strong>Advanced prediction centre</strong><span>Subscriber markets: double chance, scorelines, corners and cards.</span></a>
+      <a href="/performance"><strong>Model performance</strong><span>Review evaluated historical prediction results.</span></a>
       <a href="/account"><strong>Your membership</strong><span>Review your current plan and account status.</span></a>
     </section>
     <p className="fine">Forecasts are probabilistic estimates, not guaranteed outcomes. Fixture coverage reflects the available data sources.</p>
