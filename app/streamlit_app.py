@@ -191,8 +191,21 @@ elif page == "Match intelligence":
     ].copy()
     if len(hist) < 10:
         st.warning(f"Limited competition-specific history ({len(hist)} completed matches). Treat the forecast as exploratory.")
+    # Join statistic rows to fixture metadata and enforce the same pre-kickoff,
+    # same-competition information set used by the goal model.
+    if not stat_history.empty and "fixture_id" in stat_history.columns:
+        stat_context = stat_history.merge(
+            fixtures[["fixture_id", "date", "league_id"]].drop_duplicates("fixture_id"),
+            on="fixture_id", how="left"
+        )
+        stat_context = stat_context[
+            (stat_context["date"] < match["date"])
+            & (stat_context["league_id"] == match.get("league_id"))
+        ].drop(columns=["date", "league_id"], errors="ignore")
+    else:
+        stat_context = stat_history
     try:
-        pred = predict_match(match, hist, stat_history)
+        pred = predict_match(match, hist, stat_context)
     except Exception as exc:
         st.error(f"Could not estimate this fixture: {exc}")
         st.stop()
@@ -229,6 +242,15 @@ elif page == "Match intelligence":
         st.caption(f"Corner count model: {pred['corners_model_family']}; Over 8.5: {pred['corners_over_8_5']:.1%} · Over 9.5: {pred['corners_over_9_5']:.1%} · Over 10.5: {pred['corners_over_10_5']:.1%}")
     if pred["expected_yellow_cards"] is not None:
         st.caption(f"Yellow-card count model: {pred['cards_model_family']}; Over 2.5: {pred['yellow_over_2_5']:.1%} · Over 3.5: {pred['yellow_over_3_5']:.1%} · Over 4.5: {pred['yellow_over_4_5']:.1%}")
+    st.markdown("### Scoreline probability matrix")
+    score_fig = px.imshow(
+        np.asarray(pred["score_matrix"]),
+        x=list(range(12)), y=list(range(12)),
+        labels={"x":"Away goals","y":"Home goals","color":"Probability"},
+        text_auto=".1%", aspect="auto", color_continuous_scale="Tealgrn"
+    )
+    score_fig.update_layout(template="plotly_dark", height=430, margin=dict(l=10,r=10,t=20,b=10))
+    st.plotly_chart(score_fig, use_container_width=True)
     st.info(f"Model specification: {pred['model_status']}. Training sample: {pred['history_n']} prior same-competition matches. This is an uncalibrated research baseline, not a certainty.")
     st.download_button("Download match analysis (CSV)",pd.DataFrame([pred]).to_csv(index=False),file_name=f"kfi_match_{chosen_id}.csv",mime="text/csv")
 
