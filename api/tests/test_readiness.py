@@ -1,16 +1,36 @@
+from fastapi import HTTPException
+import pytest
+
 from app.main import app, readiness, settings
 
 
+REQUIRED_TABLES = {
+    "kfi_fixtures", "kfi_prediction_ledger",
+    "kfi_subscriptions", "kfi_payment_orders", "kfi_admin_users",
+    "kfi_service_catalog", "kfi_notifications", "kfi_email_outbox",
+    "kfi_ad_campaigns", "kfi_ad_events", "kfi_marketing_campaigns",
+    "kfi_marketing_events", "kfi_marketing_preferences",
+    "kfi_referral_codes", "kfi_referral_redemptions",
+}
+
+
 class ReadyConnection:
-    def execute(self, query):
-        assert query == "SELECT 1"
+    def __init__(self, tables=None):
+        self.tables = REQUIRED_TABLES if tables is None else set(tables)
+        self.queries = []
+
+    def execute(self, query, params=None):
+        self.queries.append((query, params))
         return self
 
     def fetchone(self):
         return (1,)
 
+    def fetchall(self):
+        return [{"table_name": name} for name in self.tables]
 
-def test_readiness_probe_checks_database_and_reports_optional_integrations(monkeypatch):
+
+def test_readiness_probe_checks_database_schema_and_optional_integrations(monkeypatch):
     monkeypatch.setattr(settings, "supabase_url", "https://example.supabase.co")
     monkeypatch.setattr(settings, "supabase_anon_key", "public-anon-key")
     monkeypatch.setattr(settings, "payments_enabled", False)
@@ -21,11 +41,20 @@ def test_readiness_probe_checks_database_and_reports_optional_integrations(monke
     result = readiness(ReadyConnection())
 
     assert result["status"] == "ready"
+    assert result["required_tables"] == len(REQUIRED_TABLES)
     assert result["checks"] == {
         "database": "ok",
+        "database_schema": "ok",
         "authentication": "configured",
         "payments": "disabled",
     }
+
+
+def test_readiness_fails_when_required_tables_are_missing():
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection({"kfi_fixtures"}))
+    assert exc.value.status_code == 503
+    assert "kfi_prediction_ledger" in exc.value.detail["missing_tables"]
 
 
 def test_readiness_route_is_registered():
