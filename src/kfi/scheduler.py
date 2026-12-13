@@ -27,7 +27,7 @@ def daily_pipeline():
     date_sync_succeeded = False
     try:
         count = sync_fixture_catalog()
-        catalogue_succeeded = True
+        catalogue_succeeded = count > 0
         report = get_last_catalog_report()
         LOG.info(
             "Catalogue refresh completed: %s fixtures retrieved; providers=%s",
@@ -42,7 +42,7 @@ def daily_pipeline():
         target = (date.today() + timedelta(days=offset)).isoformat()
         try:
             count = sync_date(target, timezone)
-            date_sync_succeeded = True
+            date_sync_succeeded = count > 0 or date_sync_succeeded
             total += count
             LOG.info("Synced %s fixtures for %s", count, target)
             time.sleep(1)
@@ -57,9 +57,10 @@ def daily_pipeline():
 
     df = load_fixtures()
     if df.empty or not {"status", "home_id", "away_id"}.issubset(df.columns):
-        LOG.warning("No usable fixture rows available for team-history refresh")
-        LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
-        return
+        raise RuntimeError(
+            "Fixture refresh did not produce a usable persisted fixture catalogue. "
+            "Check provider responses and PostgreSQL write diagnostics."
+        )
 
     upcoming = df[df.status.isin(["NS", "TBD"])].sort_values("date").head(
         int(os.getenv("MAX_TEAMS_PER_RUN", "20"))
