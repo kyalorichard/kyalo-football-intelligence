@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from .provider import normalize_fixture, extract_team_match_stats
 from .providers import get_configured_providers, OpenFootballClient, FootballDataClient, APIFootballClient
@@ -59,7 +59,7 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi"):
         try:
             raw = client.fixtures(day, timezone)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
-            retrieved_at = datetime.now(timezone.utc).isoformat()
+            retrieved_at = datetime.now(dt_timezone.utc).isoformat()
             for row in rows:
                 row.setdefault("retrieved_at_utc", retrieved_at)
                 _add_fixture(combined, row)
