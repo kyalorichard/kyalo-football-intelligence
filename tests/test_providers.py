@@ -74,6 +74,17 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(row["data_source"], "football-data.org")
         self.assertEqual(row["home_logo"], "home.png")
 
+    def test_football_data_normalizes_season_to_competition_year_range(self):
+        row = FootballDataClient._normalise({
+            "id": 9002, "utcDate": "2026-12-13T15:00:00Z", "status": "FINISHED",
+            "competition": {"id": 2021, "code": "PL", "name": "Premier League"},
+            "season": {"startDate": "2026-08-01", "endDate": "2027-05-31"},
+            "homeTeam": {"id": 10, "name": "Arsenal"},
+            "awayTeam": {"id": 20, "name": "Chelsea"},
+            "score": {"fullTime": {"home": 2, "away": 1}},
+        })
+        self.assertEqual(row["season"], "2026-27")
+
     def test_provider_match_key_is_stable_for_same_teams_and_date(self):
         client = OpenFootballClient()
         payload = {"matches": [{
