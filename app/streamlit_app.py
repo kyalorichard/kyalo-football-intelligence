@@ -77,7 +77,7 @@ def fetch_team_crest_registry(competition_seasons):
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout, prior_fixture_mask,
-    calculate_elo_ratings
+    calculate_elo_ratings, MODEL_VERSION
 )
 from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
 from kfi.team_identity import (apply_team_aliases, build_team_registry, find_name_collisions,
@@ -240,7 +240,7 @@ def build_prediction_record(fixture, forecast, source):
         "prediction_id": str(uuid.uuid4()),
         "fixture_id": int(fixture["fixture_id"]),
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "model_version": "kfi-poisson-elo-dc-v1",
+        "model_version": str(forecast.get("model_version", MODEL_VERSION)),
         "source": source,
         "data_source": fixture.get("data_source", "legacy-or-unknown"),
         "source_url": fixture.get("source_url", ""),
@@ -261,6 +261,10 @@ def build_prediction_record(fixture, forecast, source):
         "expected_away_goals": float(forecast["away_xg_model"]),
         "history_n": int(forecast.get("history_n", 0)),
         "model_status": str(forecast.get("model_status", "")),
+        "model_family": str(forecast.get("model_family", "")),
+        "calibration_status": str(forecast.get("calibration_status", "unknown")),
+        "training_cutoff": forecast.get("training_cutoff"),
+        "market_availability": forecast.get("market_availability", {}),
     }
 
 
