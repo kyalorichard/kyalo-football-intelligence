@@ -7,11 +7,45 @@ from .providers import get_configured_providers, OpenFootballClient, FootballDat
 from .storage import save_fixtures, save_stats
 
 
+def _precision_rank(row):
+    return {
+        "datetime": 3,
+        "local_time_timezone_unknown": 2,
+        "date": 1,
+    }.get(row.get("kickoff_precision"), 0)
+
+
+def _merge_fixture(existing, incoming):
+    """Prefer the most precise kickoff while retaining provenance from both sources."""
+    preferred, secondary = (
+        (incoming, existing) if _precision_rank(incoming) > _precision_rank(existing)
+        else (existing, incoming)
+    )
+    merged = dict(preferred)
+    for field in ("home_logo", "away_logo", "league_logo", "country_flag", "venue"):
+        if not merged.get(field) and secondary.get(field):
+            merged[field] = secondary[field]
+    sources = set()
+    urls = set()
+    for row in (existing, incoming):
+        sources.update(x for x in str(row.get("data_sources") or row.get("data_source") or "").split(";") if x and x != "nan")
+        urls.update(x for x in str(row.get("source_urls") or row.get("source_url") or "").split(";") if x and x != "nan")
+    merged["data_sources"] = ";".join(sorted(sources))
+    merged["source_urls"] = ";".join(sorted(urls))
+    return merged
+
+
+def _add_fixture(target, row):
+    key = row.get("match_key") or f"fixture:{row['fixture_id']}"
+    target[key] = _merge_fixture(target[key], row) if key in target else row
+
+
 def sync_date(day: str, timezone: str = "Africa/Nairobi"):
     """Synchronise one date from every configured provider.
 
     Provider failures are isolated: a healthy source can still update KFI if
-    another provider is temporarily unavailable.
+    another provider is temporarily unavailable. Exact team/date matches from
+    multiple providers are collapsed, preferring a verified UTC kickoff.
     """
     clients = get_configured_providers()
     if not clients:
@@ -26,7 +60,7 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi"):
             raw = client.fixtures(day, timezone)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
             for row in rows:
-                combined[row["fixture_id"]] = row
+                _add_fixture(combined, row)
             successful_sources.append(client.source_name)
         except Exception as exc:
             errors.append(f"{client.source_name}: {exc}")
@@ -59,7 +93,8 @@ def sync_team_history(
                         row = normalize_fixture(raw)
                         if row["status"] in {"FT", "AET", "PEN"} and row["home_goals"] is not None and row["away_goals"] is not None:
                             provider_rows[row["fixture_id"]] = row
-                combined.update(provider_rows)
+                for row in provider_rows.values():
+                    _add_fixture(combined, row)
                 if include_stats:
                     recent_ids = [
                         row["fixture_id"] for row in sorted(
@@ -73,12 +108,13 @@ def sync_team_history(
                             # Missing match statistics remain missing, never zero-filled.
                             continue
             elif isinstance(client, OpenFootballClient):
-                combined.update({row["fixture_id"]: row for row in client.historical_fixtures()})
+                for row in client.historical_fixtures():
+                    _add_fixture(combined, row)
             elif isinstance(client, FootballDataClient):
                 end = date.today()
                 start = end - timedelta(days=365)
-                rows = client.historical_fixtures(start.isoformat(), end.isoformat())
-                combined.update({row["fixture_id"]: row for row in rows})
+                for row in client.historical_fixtures(start.isoformat(), end.isoformat()):
+                    _add_fixture(combined, row)
         except Exception as exc:
             errors.append(f"{client.source_name}: {exc}")
 
