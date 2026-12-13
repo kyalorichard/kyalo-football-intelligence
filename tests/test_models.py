@@ -82,6 +82,16 @@ class ModelTests(unittest.TestCase):
         shuffled_ratings = calculate_elo_ratings(self.history.iloc[::-1])
         self.assertEqual(ratings, shuffled_ratings)
 
+    def test_stronger_team_strength_prior_is_supported(self):
+        weak_prior = team_goal_rates(
+            self.history, 10, 20, as_of=self.fixture["date"], strength_prior=1.0
+        )
+        strong_prior = team_goal_rates(
+            self.history, 10, 20, as_of=self.fixture["date"], strength_prior=20.0
+        )
+        self.assertTrue(all(value > 0 for value in weak_prior + strong_prior))
+        self.assertNotEqual(weak_prior, strong_prior)
+
     def test_time_decay_changes_rates_when_recent_form_changes(self):
         changed = self.history.copy()
         changed.loc[changed.index[-5:], "home_goals"] = 5
@@ -112,8 +122,9 @@ class ModelTests(unittest.TestCase):
             self.history, max_test=20, minimum_train=20
         )
         self.assertIsNone(error)
-        self.assertEqual(summary["model"].nunique(), 3)
-        self.assertEqual(forecasts["model"].nunique(), 3)
+        self.assertEqual(summary["model"].nunique(), 4)
+        self.assertEqual(forecasts["model"].nunique(), 4)
+        self.assertIn("Elo + stronger team-strength shrinkage", set(summary["model"]))
 
     def test_reliability_table_has_one_vs_rest_rows(self):
         _, forecasts, _ = walk_forward_model_comparison(
