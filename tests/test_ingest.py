@@ -6,6 +6,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kfi.ingest import sync_date, sync_fixture_catalog, get_last_catalog_report, _merge_fixture
 from kfi.provider import APIFootballClient
+from kfi.providers import OpenFootballClient
 
 
 class FakeProvider:
@@ -48,7 +49,7 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertIn("football-data.org", merged["data_sources"])
 
     def test_catalogue_reports_api_football_as_skipped_not_successful(self):
-        class FakeCatalogueProvider:
+        class FakeCatalogueProvider(OpenFootballClient):
             source_name = "openfootball"
             last_report = {}
 
