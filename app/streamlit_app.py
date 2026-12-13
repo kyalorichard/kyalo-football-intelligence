@@ -971,8 +971,38 @@ elif page == "Data quality":
     fig=px.bar(completeness,x="Completeness (%)",y="Field",orientation="h",range_x=[0,100])
     fig.update_layout(template="plotly_white",height=420,margin=dict(l=10,r=10,t=15,b=10))
     st.plotly_chart(fig,use_container_width=True)
+    st.markdown("### Provider coverage and provenance")
+    source_field = "data_sources" if "data_sources" in fixtures.columns else "data_source"
+    if source_field in fixtures.columns:
+        source_view = fixtures[["fixture_id", source_field]].copy()
+        source_view["Provider"] = source_view[source_field].fillna("unknown").astype(str).str.split(";")
+        source_view = source_view.explode("Provider")
+        provider_coverage = source_view.groupby("Provider").agg(
+            represented_fixtures=("fixture_id", "nunique")
+        ).reset_index().sort_values("represented_fixtures", ascending=False)
+        st.dataframe(provider_coverage, use_container_width=True, hide_index=True)
+    else:
+        st.info("Provider attribution is not available in the current local dataset.")
+
+    precision_counts = (
+        fixtures.get("kickoff_precision", pd.Series("unknown", index=fixtures.index))
+        .fillna("unknown").value_counts().rename_axis("Kick-off precision")
+        .reset_index(name="Fixtures")
+    )
+    st.markdown("### Kick-off time precision")
+    st.dataframe(precision_counts, use_container_width=True, hide_index=True)
+
+    if "retrieved_at_utc" in fixtures.columns:
+        retrieved = pd.to_datetime(fixtures["retrieved_at_utc"], errors="coerce", utc=True).max()
+        if pd.notna(retrieved):
+            st.caption(f"Latest recorded source retrieval: {retrieved.strftime('%Y-%m-%d %H:%M UTC')}")
+        else:
+            st.caption("Source retrieval timestamps will appear after the next successful synchronisation.")
+    else:
+        st.caption("Source retrieval timestamps will appear after the next successful synchronisation.")
+
     st.markdown("### Competition coverage in stored data")
     coverage=fixtures.groupby(["country","league"],dropna=False).agg(fixtures=("fixture_id","count"),first_seen=("date","min"),last_seen=("date","max")).reset_index().sort_values("fixtures",ascending=False)
     st.dataframe(coverage,use_container_width=True,hide_index=True)
-    st.caption("This is local-store coverage, not any provider's full catalogue. Provider-specific coverage and licensing must be checked before expanding into statistics, lineups, odds or injury data.")
+    st.caption("Coverage is limited to records actually ingested. It is not the provider's complete catalogue or a claim of worldwide coverage. Confirm provider terms and commercial redistribution rights before launch.")
 
