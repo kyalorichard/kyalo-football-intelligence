@@ -11,7 +11,7 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         session = _build_http_session(retries=2)
         retry = session.get_adapter("https://").max_retries
         self.assertEqual(retry.total, 2)
-        self.assertEqual(retry.status_forcelist, frozenset({429, 500, 502, 503, 504}))
+        self.assertEqual(set(retry.status_forcelist), {429, 500, 502, 503, 504})
         self.assertIn("GET", retry.allowed_methods)
         self.assertTrue(retry.respect_retry_after_header)
         session.close()
