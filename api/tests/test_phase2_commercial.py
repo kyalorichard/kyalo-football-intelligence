@@ -26,6 +26,8 @@ def test_phase_two_customer_and_admin_routes_are_registered():
         ("/v1/account/marketing-preferences", ("GET",)),
         ("/v1/account/marketing-preferences", ("PATCH",)),
         ("/v1/marketing/unsubscribe", ("POST",)),
+        ("/v1/referrals/me", ("GET",)),
+        ("/v1/admin/referrals", ("GET",)),
         ("/v1/admin/marketing/campaigns/{campaign_id}/publish", ("POST",)),
     }
     assert expected.issubset(routes)
