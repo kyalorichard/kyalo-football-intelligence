@@ -50,9 +50,16 @@ class OpenFootballClient:
 
     def __init__(self, session=None):
         self.session = session or requests.Session()
+        self.last_report = {"requested_datasets": 0, "loaded_datasets": 0,
+                            "missing_datasets": 0, "fixture_rows": 0, "errors": []}
 
     @staticmethod
     def dataset_urls():
+        """Return the five most recent season catalogues and known competition files.
+
+        The per-season catalogue mirrors the files currently published upstream.
+        A 404 is tolerated because competition availability changes over time.
+        """
         configured = _setting("OPENFOOTBALL_DATASETS")
         if configured:
             try:
@@ -62,12 +69,34 @@ class OpenFootballClient:
             if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
                 raise ValueError("OPENFOOTBALL_DATASETS must contain only URL strings.")
             return urls
+
         today = date.today()
-        start = today.year if today.month >= 7 else today.year - 1
-        seasons = [f"{start}-{str(start + 1)[-2:]}", f"{start - 1}-{str(start)[-2:]}"]
-        leagues = ("en.1", "en.2", "de.1", "es.1", "fr.1", "it.1", "nl.1", "pt.1")
-        return [f"{OpenFootballClient.base_url}/{season}/{league}.json"
-                for season in seasons for league in leagues]
+        current_start = today.year if today.month >= 7 else today.year - 1
+        seasons = [
+            f"{year}-{str(year + 1)[-2:]}"
+            for year in range(current_start - 4, current_start + 1)
+        ]
+        catalogues = {
+            # Files verified in the upstream football.json season directories.
+            "2022-23": ("at.1", "de.1", "de.2", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
+            "2023-24": ("at.1", "de.1", "de.2", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
+            "2024-25": ("at.1", "at.2", "au.1", "be.1", "de.1", "de.2", "dz.1", "eg.1",
+                        "en.1", "en.2", "en.3", "en.4", "es.1", "es.2", "fr.1", "fr.2",
+                        "gr.1", "it.1", "it.2", "ma.1", "mx.1", "nl.1", "pt.1",
+                        "sco.1", "tr.1", "uefa.cl"),
+            "2025-26": ("at.1", "at.2", "be.1", "de.1", "de.2", "en.1", "en.2", "en.3",
+                        "en.4", "es.1", "es.2", "fr.1", "fr.2", "gr.1", "it.1", "it.2",
+                        "nl.1", "pt.1", "sco.1", "tr.1"),
+            "2026-27": ("de.1", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
+        }
+        urls = []
+        for season in seasons:
+            codes = catalogues.get(season, catalogues.get("2026-27", ()))
+            urls.extend(
+                f"{OpenFootballClient.base_url}/{season}/{code}.json"
+                for code in codes
+            )
+        return urls
 
     @lru_cache(maxsize=32)
     def _load(self, url):
@@ -120,15 +149,31 @@ class OpenFootballClient:
 
     def all_fixtures(self):
         rows, errors = [], []
-        for url in self.dataset_urls():
+        urls = self.dataset_urls()
+        loaded, missing = 0, 0
+        for url in urls:
             try:
                 payload = self._load(url)
                 if payload:
+                    loaded += 1
                     rows.extend(self._rows(payload, url))
-            except requests.RequestException as exc:
-                errors.append(f"{url}: {exc}")
-        if not rows and errors:
-            raise RuntimeError("OpenFootball datasets could not be retrieved: " + "; ".join(errors))
+                else:
+                    missing += 1
+            except Exception as exc:
+                errors.append(f"{url}: {type(exc).__name__}: {exc}")
+        self.last_report = {
+            "requested_datasets": len(urls),
+            "loaded_datasets": loaded,
+            "missing_datasets": missing,
+            "fixture_rows": len(rows),
+            "errors": errors,
+        }
+        if not rows:
+            detail = "; ".join(errors[:5]) if errors else "All requested dataset URLs returned 404 or empty matches."
+            raise RuntimeError(
+                "OpenFootball returned no fixture rows "
+                f"({loaded} datasets loaded, {missing} missing of {len(urls)} requested). {detail}"
+            )
         return rows
 
     def fixtures(self, match_date: str, timezone: str = "UTC"):
