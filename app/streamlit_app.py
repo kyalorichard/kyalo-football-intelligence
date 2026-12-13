@@ -239,11 +239,7 @@ with st.sidebar:
                 count = sync_fixture_catalog()
             get_data.clear()
             st.success(f"Fixture catalogue refreshed: {count:,} records retrieved across the configured five-season target.")
-            report = get_last_catalog_report()
-            if report.get("providers"):
-                st.dataframe(pd.DataFrame(report["providers"]), use_container_width=True, hide_index=True)
-            if report.get("provider_errors"):
-                st.warning("One or more providers failed: " + " | ".join(report["provider_errors"]))
+            st.session_state["kfi_catalog_import_report"] = get_last_catalog_report()
             st.rerun()
         except Exception as exc:
             st.error(f"Fixture import failed: {exc}")
@@ -274,6 +270,13 @@ with st.sidebar:
                 st.rerun()
         except Exception as exc:
             st.error(str(exc))
+    import_report = st.session_state.get("kfi_catalog_import_report")
+    if import_report:
+        with st.expander("Last catalogue import diagnostics", expanded=True):
+            if import_report.get("providers"):
+                st.dataframe(pd.DataFrame(import_report["providers"]), use_container_width=True, hide_index=True)
+            if import_report.get("provider_errors"):
+                st.warning("One or more providers failed: " + " | ".join(import_report["provider_errors"]))
     st.divider()
     st.caption("DATA STATUS")
     active_sources = configured_provider_names()
