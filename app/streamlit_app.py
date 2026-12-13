@@ -410,14 +410,24 @@ if page == "Daily predictions":
     available_dates = sorted(future["date"].dt.date.unique().tolist())
     default_date = next((d for d in available_dates if d >= date.today()), available_dates[0])
     with st.container(border=True):
-        date_col, comp_col = st.columns([1, 2])
+        date_col, country_col, comp_col = st.columns([1, 1.2, 1.6])
         with date_col:
             selected_day = st.date_input("Fixture date", value=default_date, key="daily_prediction_date")
         daily_fixtures = future[future["date"].dt.date == selected_day].copy()
+        with country_col:
+            country_options = ["All countries"] + sorted(daily_fixtures["country"].dropna().astype(str).unique().tolist())
+            selected_country = st.selectbox("Country", country_options, key="daily_country")
         with comp_col:
-            competition_options = ["All competitions"] + sorted(daily_fixtures["league"].dropna().unique().tolist())
+            competition_options = ["All competitions"] + sorted(daily_fixtures["league"].dropna().astype(str).unique().tolist())
             selected_competition = st.selectbox("Competition", competition_options, key="daily_competition")
-        market_col, history_col, limit_col = st.columns([1.5, 1.4, 1])
+        time_col, market_col, history_col, limit_col = st.columns([1.2, 1.5, 1.4, 1])
+        with time_col:
+            kickoff_window = st.selectbox(
+                "Recorded kick-off",
+                ["All times", "Before 12:00", "12:00–17:59", "18:00 onwards", "Time unavailable"],
+                key="daily_kickoff_window",
+                help="Uses the kick-off time recorded by the data provider. Midnight-only timestamps are treated as time unavailable.",
+            )
         market_labels = {
             "Home win (1)": "home_win", "Draw (X)": "draw", "Away win (2)": "away_win",
             "Over 1.5 goals": "over_1_5", "Over 2.5 goals": "over_2_5", "Over 3.5 goals": "over_3_5",
@@ -431,8 +441,21 @@ if page == "Daily predictions":
             minimum_history = st.select_slider("Minimum prior competition matches", options=[0, 5, 10, 20, 30, 50, 75, 100], value=0)
         with limit_col:
             max_fixtures = st.slider("Maximum fixtures", min_value=5, max_value=100, value=min(40, max(5, len(daily_fixtures))), step=5)
+    if selected_country != "All countries":
+        daily_fixtures = daily_fixtures[daily_fixtures["country"].astype(str) == selected_country]
     if selected_competition != "All competitions":
         daily_fixtures = daily_fixtures[daily_fixtures["league"] == selected_competition]
+    if kickoff_window != "All times":
+        recorded_hour = daily_fixtures["date"].dt.hour
+        has_recorded_time = (recorded_hour != 0) | (daily_fixtures["date"].dt.minute != 0)
+        if kickoff_window == "Time unavailable":
+            daily_fixtures = daily_fixtures[~has_recorded_time]
+        elif kickoff_window == "Before 12:00":
+            daily_fixtures = daily_fixtures[has_recorded_time & (recorded_hour < 12)]
+        elif kickoff_window == "12:00–17:59":
+            daily_fixtures = daily_fixtures[has_recorded_time & recorded_hour.between(12, 17)]
+        elif kickoff_window == "18:00 onwards":
+            daily_fixtures = daily_fixtures[has_recorded_time & (recorded_hour >= 18)]
     if daily_fixtures.empty:
         st.info("No stored fixtures for this date and competition. Synchronise this date from the sidebar.")
         st.stop()
