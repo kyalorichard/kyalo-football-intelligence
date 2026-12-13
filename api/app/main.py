@@ -1201,10 +1201,13 @@ def admin_decide_refund(
     if not row:
         raise HTTPException(status_code=404, detail="Open refund request not found.")
     if request.status == "completed":
-        conn.execute(
-            "UPDATE kfi_payment_orders SET status='refunded',updated_at=NOW() WHERE id=%s AND status='paid'",
+        payment_update = conn.execute(
+            """UPDATE kfi_payment_orders SET status='refunded',updated_at=NOW()
+               WHERE id=%s AND status='paid' RETURNING id""",
             (row["payment_order_id"],),
-        )
+        ).fetchone()
+        if not payment_update:
+            raise HTTPException(status_code=409, detail="The payment is no longer in a refundable paid state.")
     _admin_audit(conn,admin,"payment.refund_"+request.status,
                  "refund_request",str(request_id),
                  {"provider_refund_reference":request.provider_refund_reference,"review_note":request.review_note})
