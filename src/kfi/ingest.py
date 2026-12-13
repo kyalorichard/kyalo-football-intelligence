@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from .provider import normalize_fixture, extract_team_match_stats
 from .providers import get_configured_providers, OpenFootballClient, FootballDataClient, APIFootballClient
@@ -59,7 +59,9 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi"):
         try:
             raw = client.fixtures(day, timezone)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
+            retrieved_at = datetime.now(timezone.utc).isoformat()
             for row in rows:
+                row.setdefault("retrieved_at_utc", retrieved_at)
                 _add_fixture(combined, row)
             successful_sources.append(client.source_name)
         except Exception as exc:
@@ -93,7 +95,9 @@ def sync_team_history(
                         row = normalize_fixture(raw)
                         if row["status"] in {"FT", "AET", "PEN"} and row["home_goals"] is not None and row["away_goals"] is not None:
                             provider_rows[row["fixture_id"]] = row
+                retrieved_at = datetime.now(timezone.utc).isoformat()
                 for row in provider_rows.values():
+                    row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
                 if include_stats:
                     recent_ids = [
@@ -108,12 +112,16 @@ def sync_team_history(
                             # Missing match statistics remain missing, never zero-filled.
                             continue
             elif isinstance(client, OpenFootballClient):
+                retrieved_at = datetime.now(timezone.utc).isoformat()
                 for row in client.historical_fixtures():
+                    row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
             elif isinstance(client, FootballDataClient):
                 end = date.today()
                 start = end - timedelta(days=365)
+                retrieved_at = datetime.now(timezone.utc).isoformat()
                 for row in client.historical_fixtures(start.isoformat(), end.isoformat()):
+                    row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
         except Exception as exc:
             errors.append(f"{client.source_name}: {exc}")
