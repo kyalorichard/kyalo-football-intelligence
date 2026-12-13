@@ -1223,8 +1223,8 @@ elif page == "Model performance":
         st.caption(f"Common chronological evaluation set · {int(summary['n_test'].min()):,} matched fixtures per model · {pd.to_datetime(forecasts['date']).min():%d %b %Y} to {pd.to_datetime(forecasts['date']).max():%d %b %Y}")
         st.dataframe(summary.style.format({"brier": "{:.4f}", "log_loss": "{:.4f}", "accuracy": "{:.1%}"}), hide_index=True, use_container_width=True)
         metric_choice = st.selectbox("Compare models by metric", ["brier", "log_loss", "accuracy"], key="perf_metric")
-        fig = px.bar(summary, x="model", y=metric_choice, color="model", title=f"Model comparison — {metric_choice}")
-        fig.update_layout(template="plotly_white", height=360, showlegend=False, xaxis_title="", yaxis_title=metric_choice)
+        fig = px.bar(summary, x="model", y=metric_choice, color="model", title=f"Model comparison — {metric_choice}", color_discrete_sequence=["#0B3045", "#3478D1", "#16803C", "#72B8DC"])
+        fig.update_layout(template="plotly_white", height=390, showlegend=False, xaxis_title="", yaxis_title=metric_choice, font=dict(family="DM Sans, sans-serif", color="#142236"), title_font=dict(family="Manrope, sans-serif", color="#0B3045"), margin=dict(l=18,r=18,t=55,b=90), xaxis_tickangle=-12, paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF")
         st.plotly_chart(fig, use_container_width=True)
         st.caption("Brier score and log loss: lower is better. Accuracy: higher is better. The four variants are tested on the same fixture set; these results are historical diagnostics, not a guarantee of future performance.")
 
