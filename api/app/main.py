@@ -65,6 +65,18 @@ def _create_notification(conn, user_id: str, notification_type: str, title: str,
         (user_id, notification_type, title, message, href, event_key),
     )
 
+    # Queue email for transactional events; delivery is handled asynchronously.
+    if notification_type in {"payment_confirmed", "support_reply"}:
+        conn.execute(
+            """INSERT INTO kfi_email_outbox
+               (user_id, template_key, subject, payload, event_key)
+               VALUES (%s, %s, %s, %s::jsonb, %s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (user_id, notification_type, title,
+             json.dumps({"message": message, "action_url": settings.web_base_url.rstrip("/") + href}),
+             f"email:{event_key}"),
+        )
+
 
 def db_connection():
     if not settings.database_url:
@@ -761,6 +773,12 @@ def public_ad_campaigns(
                      destination_url, headline, body, placement""",
         (placement, limit),
     ).fetchall()
+    for row in rows:
+        conn.execute(
+            """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
+               VALUES (%s,'impression',%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+            (row["id"], f"impression:{uuid.uuid4()}", placement),
+        )
     conn.commit()
     return {"items": [dict(row) for row in rows]}
 
@@ -775,6 +793,12 @@ def record_ad_click(campaign_id: uuid.UUID, conn=Depends(db_connection)):
            RETURNING id""",
         (campaign_id,),
     ).fetchone()
+    if row:
+        conn.execute(
+            """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
+               VALUES (%s,'click',%s,'unknown') ON CONFLICT(event_key) DO NOTHING""",
+            (campaign_id, f"click:{uuid.uuid4()}"),
+        )
     conn.commit()
     return {"recorded": bool(row)}
 
@@ -1023,6 +1047,248 @@ def admin_update_service(
     _admin_audit(conn, admin, "service.updated", "service", str(service_id), changes)
     conn.commit()
     return dict(row)
+
+
+
+@app.post("/v1/account/cancellation-requests", status_code=201)
+def request_subscription_cancellation(
+    request: CancellationRequestCreate,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 2000:
+        raise HTTPException(status_code=422, detail="Please provide a reason of 1 to 2,000 characters.")
+    subscription = conn.execute(
+        """SELECT id, plan, current_period_end FROM kfi_subscriptions
+           WHERE user_id=%s AND status='active'
+             AND (current_period_end IS NULL OR current_period_end > NOW())
+           ORDER BY created_at DESC LIMIT 1""", (user.id,),
+    ).fetchone()
+    if not subscription:
+        raise HTTPException(status_code=404, detail="No active membership is available to cancel.")
+    pending = conn.execute(
+        """SELECT id FROM kfi_subscription_cancellation_requests
+           WHERE subscription_id=%s AND status IN ('requested','approved')""",
+        (subscription["id"],),
+    ).fetchone()
+    if pending:
+        raise HTTPException(status_code=409, detail="A cancellation request is already being reviewed.")
+    row = conn.execute(
+        """INSERT INTO kfi_subscription_cancellation_requests
+           (user_id, subscription_id, reason) VALUES (%s,%s,%s)
+           RETURNING id, status, created_at""",
+        (user.id, subscription["id"], reason),
+    ).fetchone()
+    _create_notification(conn, user.id, "system", "Cancellation request received",
+                         "KFI has received your membership cancellation request. Access remains active while it is reviewed.",
+                         "/account", f"cancel-request:{row['id']}")
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/account/refund-requests", status_code=201)
+def request_payment_refund(
+    request: RefundRequestCreate,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 2000:
+        raise HTTPException(status_code=422, detail="Please provide a reason of 1 to 2,000 characters.")
+    payment = conn.execute(
+        """SELECT id, status FROM kfi_payment_orders
+           WHERE id=%s AND user_id=%s""", (request.payment_order_id, user.id),
+    ).fetchone()
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment order not found.")
+    if payment["status"] != "paid":
+        raise HTTPException(status_code=409, detail="Only confirmed paid transactions can be submitted for refund review.")
+    existing = conn.execute(
+        "SELECT id FROM kfi_refund_requests WHERE payment_order_id=%s",
+        (request.payment_order_id,),
+    ).fetchone()
+    if existing:
+        raise HTTPException(status_code=409, detail="A refund request already exists for this payment.")
+    row = conn.execute(
+        """INSERT INTO kfi_refund_requests(user_id,payment_order_id,reason)
+           VALUES (%s,%s,%s) RETURNING id,status,created_at""",
+        (user.id, request.payment_order_id, reason),
+    ).fetchone()
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/cancellation-requests")
+def admin_cancellation_requests(
+    status: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin","support_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT r.id,r.user_id,r.subscription_id,r.reason,r.status,r.created_at,
+                  r.reviewed_at,r.review_note,s.plan,s.current_period_end
+           FROM kfi_subscription_cancellation_requests r
+           JOIN kfi_subscriptions s ON s.id=r.subscription_id
+           WHERE (%s::text IS NULL OR r.status=%s)
+           ORDER BY r.created_at DESC LIMIT 300""", (status,status),
+    ).fetchall()
+    return {"items":[dict(row) for row in rows]}
+
+
+@app.patch("/v1/admin/cancellation-requests/{request_id}")
+def admin_decide_cancellation(
+    request_id: uuid.UUID, request: CancellationDecision,
+    admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    if request.status not in {"approved","rejected","completed"}:
+        raise HTTPException(status_code=422, detail="Status must be approved, rejected or completed.")
+    row = conn.execute(
+        """UPDATE kfi_subscription_cancellation_requests
+           SET status=%s,reviewed_by=%s,reviewed_at=NOW(),review_note=%s,updated_at=NOW()
+           WHERE id=%s AND status IN ('requested','approved')
+           RETURNING id,subscription_id,user_id,status""",
+        (request.status,admin.id,request.review_note,request_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Open cancellation request not found.")
+    if request.status == "completed":
+        conn.execute(
+            "UPDATE kfi_subscriptions SET status='cancelled',updated_at=NOW() WHERE id=%s",
+            (row["subscription_id"],),
+        )
+    _admin_audit(conn,admin,"subscription.cancellation_"+request.status,
+                 "cancellation_request",str(request_id),{"review_note":request.review_note})
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/refund-requests")
+def admin_refund_requests(
+    status: str | None = Query(default=None, max_length=30),
+    admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT r.id,r.user_id,r.payment_order_id,r.reason,r.status,r.reviewed_at,
+                  r.review_note,r.provider_refund_reference,r.created_at,
+                  p.tx_ref,p.amount_minor,p.currency,p.provider,p.status AS payment_status
+           FROM kfi_refund_requests r JOIN kfi_payment_orders p ON p.id=r.payment_order_id
+           WHERE (%s::text IS NULL OR r.status=%s)
+           ORDER BY r.created_at DESC LIMIT 300""", (status,status),
+    ).fetchall()
+    return {"items":[dict(row) for row in rows]}
+
+
+@app.patch("/v1/admin/refund-requests/{request_id}")
+def admin_decide_refund(
+    request_id: uuid.UUID, request: RefundDecision,
+    admin: UserContext = Depends(require_admin_roles("finance_admin")),
+    conn=Depends(db_connection),
+):
+    if request.status not in {"approved_pending_provider","rejected","completed"}:
+        raise HTTPException(status_code=422, detail="Unsupported refund decision.")
+    if request.status == "completed" and not (request.provider_refund_reference or "").strip():
+        raise HTTPException(status_code=422, detail="A provider refund reference is required to complete a refund.")
+    row = conn.execute(
+        """UPDATE kfi_refund_requests
+           SET status=%s,reviewed_by=%s,reviewed_at=NOW(),review_note=%s,
+               provider_refund_reference=COALESCE(%s,provider_refund_reference),updated_at=NOW()
+           WHERE id=%s AND status IN ('requested','approved_pending_provider')
+           RETURNING id,payment_order_id,user_id,status,provider_refund_reference""",
+        (request.status,admin.id,request.review_note,request.provider_refund_reference,request_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Open refund request not found.")
+    if request.status == "completed":
+        conn.execute(
+            "UPDATE kfi_payment_orders SET status='refunded',updated_at=NOW() WHERE id=%s AND status='paid'",
+            (row["payment_order_id"],),
+        )
+    _admin_audit(conn,admin,"payment.refund_"+request.status,
+                 "refund_request",str(request_id),
+                 {"provider_refund_reference":request.provider_refund_reference,"review_note":request.review_note})
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/reconciliation")
+def admin_reconciliation(
+    limit: int = Query(default=100, ge=1, le=500),
+    admin: UserContext = Depends(require_admin_roles("finance_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT r.*,p.tx_ref,p.provider,p.status AS payment_status,p.amount_minor,p.currency
+           FROM kfi_payment_reconciliations r
+           JOIN kfi_payment_orders p ON p.id=r.payment_order_id
+           ORDER BY r.created_at DESC LIMIT %s""", (limit,),
+    ).fetchall()
+    pending = conn.execute(
+        """SELECT COUNT(*) AS total FROM kfi_payment_orders
+           WHERE status IN ('paid','pending') AND NOT EXISTS
+             (SELECT 1 FROM kfi_payment_reconciliations r
+              WHERE r.payment_order_id=kfi_payment_orders.id AND r.result='matched')"""
+    ).fetchone()
+    return {"items":[dict(row) for row in rows],"unmatched_orders":int(pending["total"] or 0)}
+
+
+@app.post("/v1/admin/reconciliation", status_code=201)
+def record_payment_reconciliation(
+    request: PaymentReconciliationCreate,
+    admin: UserContext = Depends(require_admin_roles("finance_admin")),
+    conn=Depends(db_connection),
+):
+    if request.statement_amount_minor < 0 or len(request.statement_currency.strip()) != 3:
+        raise HTTPException(status_code=422, detail="Provide a non-negative amount and a three-letter currency.")
+    order = conn.execute(
+        "SELECT id,status,amount_minor,currency FROM kfi_payment_orders WHERE id=%s",
+        (request.payment_order_id,),
+    ).fetchone()
+    if not order:
+        raise HTTPException(status_code=404, detail="Payment order not found.")
+    currency = request.statement_currency.strip().upper()
+    result = ("order_not_paid" if order["status"] != "paid" else
+              "currency_mismatch" if currency != order["currency"] else
+              "amount_mismatch" if request.statement_amount_minor != order["amount_minor"] else "matched")
+    row = conn.execute(
+        """INSERT INTO kfi_payment_reconciliations
+           (payment_order_id,provider_statement_reference,statement_amount_minor,
+            statement_currency,result,notes,reconciled_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+        (request.payment_order_id,request.provider_statement_reference,
+         request.statement_amount_minor,currency,result,request.notes,admin.id),
+    ).fetchone()
+    _admin_audit(conn,admin,"payment.reconciled","payment_order",str(request.payment_order_id),
+                 {"result":result,"statement_reference":request.provider_statement_reference})
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/analytics")
+def admin_commercial_analytics(
+    days: int = Query(default=30, ge=7, le=365),
+    admin: UserContext = Depends(require_admin_roles("super_admin","finance_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    revenue = conn.execute(
+        """SELECT date_trunc('day',paid_at)::date AS day,currency,
+                  COUNT(*) AS paid_orders,SUM(amount_minor) AS revenue_minor
+           FROM kfi_payment_orders WHERE status='paid' AND paid_at >= NOW()-(%s * INTERVAL '1 day')
+           GROUP BY 1,2 ORDER BY 1,2""", (days,),
+    ).fetchall()
+    subscriptions = conn.execute(
+        """SELECT plan,status,COUNT(*) AS total FROM kfi_subscriptions
+           GROUP BY plan,status ORDER BY plan,status"""
+    ).fetchall()
+    campaigns = conn.execute(
+        """SELECT id,name,advertiser,status,placement,impressions,clicks,
+                  CASE WHEN impressions>0 THEN ROUND(clicks::numeric/impressions*100,2) ELSE 0 END AS ctr_percent,
+                  budget_minor,currency
+           FROM kfi_ad_campaigns ORDER BY impressions DESC LIMIT 100"""
+    ).fetchall()
+    return {"days":days,"revenue":[dict(row) for row in revenue],
+            "subscriptions":[dict(row) for row in subscriptions],
+            "campaigns":[dict(row) for row in campaigns]}
 
 
 @app.get("/v1/admin/audit-log")
@@ -1417,6 +1683,29 @@ class AdvertInvoiceCreate(BaseModel):
 class AdvertInvoiceUpdate(BaseModel):
     status: str
     payment_reference: str | None = None
+    notes: str | None = None
+
+class CancellationRequestCreate(BaseModel):
+    reason: str
+
+class RefundRequestCreate(BaseModel):
+    payment_order_id: uuid.UUID
+    reason: str
+
+class CancellationDecision(BaseModel):
+    status: str
+    review_note: str | None = None
+
+class RefundDecision(BaseModel):
+    status: str
+    review_note: str | None = None
+    provider_refund_reference: str | None = None
+
+class PaymentReconciliationCreate(BaseModel):
+    payment_order_id: uuid.UUID
+    provider_statement_reference: str | None = None
+    statement_amount_minor: int
+    statement_currency: str
     notes: str | None = None
 
 class SupportTicketCreate(BaseModel):
