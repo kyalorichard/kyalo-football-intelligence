@@ -1,5 +1,7 @@
 "use client";
 
+import WorkspaceNav from "@/components/WorkspaceNav";
+
 import { FormEvent, useEffect, useState } from "react";
 import AdSlot from "@/components/AdSlot";
 
@@ -90,7 +92,7 @@ export default function FixturesPage() {
   const uniqueCompetitions = Array.from(new Set(competitions)).sort();
 
   return <main className="section pageSection">
-    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="/coverage">Coverage</a><a href="/premium/predictions">Advanced</a><a href="/dashboard">Dashboard</a></div></nav>
+    <WorkspaceNav />
     <div className="eyebrow">GLOBAL FOOTBALL CATALOGUE</div>
     <h2>Discover fixtures</h2>
     <p className="sectionLead">Search the competitions and matches currently represented in KFI's connected data sources.</p>
