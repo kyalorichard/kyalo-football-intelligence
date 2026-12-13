@@ -36,7 +36,7 @@ export default function AdSlot({ placement }: { placement: Placement }) {
   }, [placement]);
 
   useEffect(() => {
-    const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+    const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
     if (!base || items.length === 0 || typeof IntersectionObserver === "undefined") return;
     const sent = new Set<string>();
     const observer = new IntersectionObserver(entries => {
