@@ -6,11 +6,13 @@ Decouple fixture/result ingestion from the forecasting engine so KFI can change 
 
 ## Current implementation
 
+The default OpenFootball catalogue targets five seasons (the current season and four preceding seasons), using season-specific competition files verified against the upstream repository. The available competition set varies by season; a missing file is recorded as a coverage gap rather than treated as a successful dataset. This is a five-season target for the competitions actually published upstream, not a guarantee of five complete seasons for every competition.
+
 The integration boundary is `src/kfi/providers.py`; ingestion orchestration is in `src/kfi/ingest.py`.
 
 | Adapter | Configuration | Data currently ingested | Important limitation |
 |---|---|---|---|
-| OpenFootball | Enabled by default; no token | Fixtures and full-time scores in configured JSON datasets | Selected competition coverage; fixtures may provide a local kickoff time without a guaranteed timezone; no guaranteed live feed or match statistics |
+| OpenFootball | Enabled by default; no token | Fixtures and full-time scores in configured JSON datasets | Season/competition coverage varies; fixtures may provide a local kickoff time without a guaranteed timezone; no guaranteed live feed or match statistics |
 | football-data.org v4 | `FOOTBALL_DATA_TOKEN` | Fixtures, results, competition and team metadata | Free tier has a restricted competition catalogue and request allowance; verify current plan terms |
 | API-Football v3 | Explicit opt-in through `KFI_DATA_PROVIDERS` and `API_FOOTBALL_KEY` | Existing fixtures and available match statistics | Retained for compatibility; not called by default |
 
@@ -47,7 +49,7 @@ Provider-specific team and competition IDs are not interchangeable. Do not join 
 - `sync_date` calls every configured provider and isolates individual source failures.
 - If one source fails but another succeeds, successful records are still stored.
 - If all configured sources fail, an actionable error is raised.
-- `sync_team_history` imports available OpenFootball season data and a rolling one-year football-data.org result window. API-Football history/statistics remain available only when explicitly enabled.
+- `sync_team_history` imports the configured five-season OpenFootball catalogue and a short recent football-data.org result window. API-Football history/statistics remain available only when explicitly enabled.
 - Missing corners, cards, lineups, player statistics and scores remain null. They are never converted to zero.
 - Storage deduplicates provider-scoped `fixture_id` values and exact `match_key` matches. When sources disagree on kickoff precision, the most precise timestamp is preferred and contributing source names/URLs are retained. Team-name alias resolution remains a data-governance task.
 
@@ -68,7 +70,7 @@ Unit tests cover OpenFootball and football-data.org normalisation, null score ha
 
 ## Next implementation milestones
 
-1. Add curated competition and season catalogues with coverage metadata.
+1. Extend the season catalogue only from upstream-verified files and expose requested, loaded, missing and fixture-row counts by season and competition.
 2. Build a team/competition alias registry and cross-provider duplicate reconciliation.
 3. Add source refresh timestamps and a provider health panel.
 4. Add persistent PostgreSQL storage and scheduled ingestion outside Streamlit Community Cloud.
