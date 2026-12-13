@@ -1,10 +1,11 @@
 import unittest
 import sys
 from pathlib import Path
+import numpy as np
 import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kfi.models import (predict_match, team_goal_rates, walk_forward_backtest,
-                        calculate_elo_ratings)
+                        calculate_elo_ratings, apply_dixon_coles)
 
 
 class ModelTests(unittest.TestCase):
@@ -45,10 +46,10 @@ class ModelTests(unittest.TestCase):
         self.assertIn(20, ratings)
         self.assertTrue(all(1000 < value < 2000 for value in ratings.values()))
 
-    def test_elo_ratings_use_chronological_results(self):
+    def test_elo_ratings_are_independent_of_input_row_order(self):
         ratings = calculate_elo_ratings(self.history)
-        reversed_ratings = calculate_elo_ratings(self.history.iloc[::-1])
-        self.assertNotEqual(ratings, reversed_ratings)
+        shuffled_ratings = calculate_elo_ratings(self.history.iloc[::-1])
+        self.assertEqual(ratings, shuffled_ratings)
 
     def test_time_decay_changes_rates_when_recent_form_changes(self):
         changed = self.history.copy()
@@ -56,6 +57,23 @@ class ModelTests(unittest.TestCase):
         recent = team_goal_rates(changed, 10, 20, as_of=self.fixture["date"], half_life_days=60)
         long_term = team_goal_rates(changed, 10, 20, as_of=self.fixture["date"], half_life_days=5000)
         self.assertNotEqual(recent, long_term)
+
+    def test_dixon_coles_adjustment_normalises_matrix(self):
+        base = np.outer([0.4, 0.3, 0.2], [0.5, 0.25, 0.15])
+        adjusted = apply_dixon_coles(base, 1.4, 1.1, rho=-0.05)
+        self.assertAlmostEqual(float(adjusted.sum()), 1.0, places=12)
+        self.assertTrue(np.all(adjusted >= 0))
+
+    def test_dixon_coles_changes_low_score_cells(self):
+        base = np.outer([0.4, 0.3, 0.2], [0.5, 0.25, 0.15])
+        adjusted = apply_dixon_coles(base, 1.4, 1.1, rho=-0.05)
+        self.assertNotAlmostEqual(float(adjusted[0, 0]), float(base[0, 0]))
+        self.assertNotAlmostEqual(float(adjusted[1, 1]), float(base[1, 1]))
+
+    def test_prediction_records_dixon_coles_parameter(self):
+        result = predict_match(self.fixture, self.history)
+        self.assertAlmostEqual(result["dixon_coles_rho"], -0.05)
+        self.assertIn("Dixon-Coles", result["model_status"])
 
 
 if __name__ == "__main__":
