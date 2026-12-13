@@ -996,9 +996,18 @@ def admin_marketing_analytics(
              COUNT(*) FILTER (WHERE p.in_app_marketing_opt_in) AS in_app_opted_in
            FROM kfi_marketing_preferences p"""
     ).fetchone()
+    delivery = conn.execute(
+        """SELECT status, COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE attempts >= 3) AS repeated_failures,
+                  MIN(created_at) FILTER (WHERE status IN ('queued','failed')) AS oldest_pending
+           FROM kfi_email_outbox
+           WHERE template_key='marketing_campaign'
+           GROUP BY status ORDER BY status"""
+    ).fetchall()
     return {"events": [dict(row) for row in events], "campaigns": dict(campaigns),
-            "consented_audiences": dict(audience), "window_days": 90,
-            "note": "Only recorded marketing events and explicit channel preferences are counted. No campaign messages are sent by these endpoints."}
+            "consented_audiences": dict(audience), "delivery": [dict(row) for row in delivery],
+            "window_days": 90,
+            "note": "Only recorded marketing events and explicit channel preferences are counted. Delivery counts reflect the marketing email outbox; consent is rechecked before send."}
 
 
 @app.post("/v1/admin/marketing/campaigns", status_code=201)
@@ -1214,6 +1223,85 @@ def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_c
              (SELECT COUNT(*) FROM kfi_fixtures) AS catalogue_fixtures"""
     ).fetchone()
     return {"role": admin.plan, "metrics": dict(counts), "currency": "KES"}
+
+
+@app.get("/v1/admin/football-integrity")
+def admin_football_integrity(
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Expose fixture/prediction ledger integrity checks without changing forecast records."""
+    row = conn.execute(
+        """WITH fixture_rows AS (
+             SELECT payload->>'fixture_id' AS fixture_id,
+                    UPPER(COALESCE(payload->>'status','')) AS status,
+                    COALESCE(payload->>'date', payload->>'fixture_date', '') AS fixture_date
+             FROM kfi_fixtures
+           ), prediction_rows AS (
+             SELECT payload->>'fixture_id' AS fixture_id,
+                    payload->>'actual_1x2' AS actual_1x2,
+                    payload->>'generated_at_utc' AS generated_at
+             FROM kfi_prediction_ledger
+           )
+           SELECT
+             (SELECT COUNT(*) FROM fixture_rows
+                WHERE status IN ('NS','TBD','SCHEDULED','TIMED')
+                  AND fixture_date >= CURRENT_DATE::text) AS upcoming_fixtures,
+             (SELECT COUNT(*) FROM fixture_rows f
+                WHERE f.status IN ('NS','TBD','SCHEDULED','TIMED')
+                  AND f.fixture_date >= CURRENT_DATE::text
+                  AND NOT EXISTS (SELECT 1 FROM prediction_rows p
+                                  WHERE p.fixture_id=f.fixture_id)) AS upcoming_without_prediction,
+             (SELECT COUNT(*) FROM fixture_rows f
+                WHERE f.status IN ('FT','AET','PEN')
+                  AND EXISTS (SELECT 1 FROM prediction_rows p
+                              WHERE p.fixture_id=f.fixture_id
+                                AND NULLIF(p.actual_1x2,'') IS NULL)) AS completed_not_settled,
+             (SELECT COUNT(*) FROM prediction_rows p
+                WHERE NOT EXISTS (SELECT 1 FROM fixture_rows f
+                                  WHERE f.fixture_id=p.fixture_id)) AS orphan_predictions,
+             (SELECT COUNT(*) FROM (
+                SELECT fixture_id FROM prediction_rows
+                GROUP BY fixture_id HAVING COUNT(*) > 1
+              ) duplicates) AS duplicate_prediction_fixtures,
+             (SELECT MAX(NULLIF(generated_at,'')::timestamptz) FROM prediction_rows) AS latest_prediction_at"""
+    ).fetchone()
+    checks = {
+        "upcoming_fixtures": int(row["upcoming_fixtures"] or 0),
+        "upcoming_without_prediction": int(row["upcoming_without_prediction"] or 0),
+        "completed_not_settled": int(row["completed_not_settled"] or 0),
+        "orphan_predictions": int(row["orphan_predictions"] or 0),
+        "duplicate_prediction_fixtures": int(row["duplicate_prediction_fixtures"] or 0),
+        "latest_prediction_at": row["latest_prediction_at"].isoformat()
+            if row["latest_prediction_at"] else None,
+    }
+    checks["status"] = "attention_required" if any(
+        checks[key] for key in (
+            "upcoming_without_prediction", "completed_not_settled",
+            "orphan_predictions", "duplicate_prediction_fixtures"
+        )
+    ) else "ok"
+    checks["note"] = (
+        "Counts are ledger diagnostics. Missing predictions may be expected where "
+        "history or provider data is insufficient; review before treating them as failures."
+    )
+    return checks
+
+
+@app.get("/v1/admin/capabilities")
+def admin_capabilities(admin: UserContext = Depends(require_admin)):
+    """Return the signed-in administrator's effective section permissions."""
+    role_permissions = {
+        "super_admin": ["operations", "customers", "subscriptions", "payments", "advertising",
+                        "marketing", "services", "referrals", "reconciliation", "audit"],
+        "operations_admin": ["operations", "customers", "subscriptions", "advertising",
+                             "marketing", "services", "referrals", "audit"],
+        "finance_admin": ["subscriptions", "payments", "marketing_analytics", "referrals",
+                          "reconciliation", "audit", "commercial_analytics"],
+        "content_admin": ["advertising", "marketing", "services", "referrals"],
+        "support_admin": ["customers", "subscriptions", "payments", "support"],
+    }
+    return {"role": admin.plan, "capabilities": role_permissions.get(admin.plan, [])}
 
 
 @app.get("/v1/admin/operations")
