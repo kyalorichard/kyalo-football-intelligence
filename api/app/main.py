@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import hashlib
 import json
@@ -2345,6 +2346,16 @@ def get_payment_status(
     return dict(row)
 
 
+def _payment_amount_matches(received_amount, expected_minor_units: int) -> bool:
+    """Require the provider's settled amount to equal the server-created order."""
+    try:
+        received = Decimal(str(received_amount))
+        expected = Decimal(int(expected_minor_units)) / Decimal(100)
+        return received.is_finite() and received == expected
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return False
+
+
 @app.get("/v1/webhooks/pesapal")
 async def pesapal_ipn(
     order_tracking_id: str = Query(alias="OrderTrackingId"),
@@ -2399,12 +2410,11 @@ async def pesapal_ipn(
                 "orderTrackingId": order_tracking_id,
                 "orderMerchantReference": merchant_reference, "status": 500}
 
-    expected_amount = int(order["amount_minor"]) / 100
     valid = (
         status_code == "1"
         and str(verified.get("merchant_reference")) == merchant_reference
         and str(verified.get("currency", "")).upper() == order["currency"]
-        and float(verified.get("amount", 0)) >= expected_amount
+        and _payment_amount_matches(verified.get("amount"), order["amount_minor"])
     )
     if valid and order["status"] != "paid":
         now = datetime.now(timezone.utc)
