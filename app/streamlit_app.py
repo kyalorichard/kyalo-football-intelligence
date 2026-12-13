@@ -780,6 +780,55 @@ elif page == "Prediction tracking":
                         "Accuracy": "{:.1%}", "Brier": "{:.4f}", "Log_loss": "{:.4f}"
                     }), hide_index=True, use_container_width=True)
                     st.caption("For 1X2, Brier is the mean multiclass squared error across three outcomes. Binary-market accuracy uses a 50% probability threshold; Brier and log loss evaluate the full probability estimate. Small samples are descriptive only.")
+
+                    st.markdown("### 1X2 probability calibration")
+                    calibration_rows = []
+                    for _, row in settled.iterrows():
+                        probs = np.clip(np.array([row["p_home"], row["p_draw"], row["p_away"]], dtype=float), 0.0, 1.0)
+                        if not np.isfinite(probs).all() or probs.sum() <= 0:
+                            continue
+                        probs = probs / probs.sum()
+                        actual_id = {"Home": 0, "Draw": 1, "Away": 2}.get(str(row["actual_1x2"]))
+                        if actual_id is None:
+                            continue
+                        calibration_rows.append({
+                            "Confidence": float(probs.max()),
+                            "Correct": int(int(np.argmax(probs)) == actual_id),
+                        })
+                    calibration = pd.DataFrame(calibration_rows)
+                    if len(calibration) >= 5:
+                        calibration["Confidence band"] = pd.cut(
+                            calibration["Confidence"],
+                            bins=[0, .2, .4, .6, .8, 1.000001],
+                            labels=["0–20%", "20–40%", "40–60%", "60–80%", "80–100%"],
+                            include_lowest=True,
+                        )
+                        reliability = calibration.groupby("Confidence band", observed=False).agg(
+                            Forecasts=("Correct", "size"),
+                            Mean_confidence=("Confidence", "mean"),
+                            Observed_accuracy=("Correct", "mean"),
+                        ).dropna().reset_index()
+                        if not reliability.empty:
+                            reliability["Mean confidence"] = reliability["Mean_confidence"]
+                            reliability["Observed accuracy"] = reliability["Observed_accuracy"]
+                            fig_cal = px.scatter(
+                                reliability, x="Mean confidence", y="Observed accuracy",
+                                size="Forecasts", hover_data=["Confidence band", "Forecasts"],
+                                title="Top-outcome confidence vs observed accuracy",
+                                range_x=[0, 1], range_y=[0, 1],
+                            )
+                            fig_cal.add_trace(go.Scatter(
+                                x=[0, 1], y=[0, 1], mode="lines",
+                                name="Ideal calibration", line={"dash": "dash"},
+                            ))
+                            fig_cal.update_layout(height=360, xaxis_tickformat=".0%", yaxis_tickformat=".0%")
+                            st.plotly_chart(fig_cal, use_container_width=True)
+                            st.caption("Top-outcome calibration groups each settled 1X2 forecast by its highest class probability. Points above or below the diagonal indicate under- or over-confidence. Empty confidence bands are omitted; interpret cautiously with small samples.")
+                            st.dataframe(reliability[["Confidence band", "Forecasts", "Mean confidence", "Observed accuracy"]].style.format({
+                                "Mean confidence": "{:.1%}", "Observed accuracy": "{:.1%}"
+                            }), hide_index=True, use_container_width=True)
+                    else:
+                        st.info("At least five settled 1X2 forecasts are required to display the calibration diagnostic.")
                     st.markdown("### Performance by market")
                     market_choice = st.selectbox("Market", metrics_summary["Market"].tolist(), key="tracking_market")
                     chart_data = metrics_frame[metrics_frame["Market"] == market_choice]
