@@ -23,6 +23,7 @@ from kfi.models import (
 )
 from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
 from kfi.team_identity import apply_team_aliases, build_team_registry, find_name_collisions
+from kfi.team_performance import team_performance_table, team_venue_performance, compare_team_performance
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
                          save_prediction_records, load_prediction_records, reconcile_prediction_records)
 
@@ -907,7 +908,7 @@ elif page == "Competition & team intelligence":
 
     latest_date = comp["date"].max()
     st.caption(f"{chosen_competition} · {len(comp):,} completed matches · latest result {latest_date.strftime('%d %b %Y') if pd.notna(latest_date) else 'unknown'}")
-    tab_standings, tab_team, tab_venue = st.tabs(["Competition table", "Team profile", "Home / away analysis"])
+    tab_standings, tab_team, tab_venue, tab_performance = st.tabs(["Competition table", "Team profile", "Home / away analysis", "Advanced performance"])
 
     with tab_standings:
         st.markdown("### Results-based competition table")
@@ -972,7 +973,118 @@ elif page == "Competition & team intelligence":
         st.markdown("### Home and away scoring profiles")
         st.dataframe(venue_table.sort_values(["Venue", "Goal difference"], ascending=[True, False]), use_container_width=True, hide_index=True)
         st.caption("Home and away figures are computed separately from completed scored fixtures in the selected competition.")
+
         st.download_button("Download home / away profiles", venue_table.to_csv(index=False), file_name="kfi_home_away_profiles.csv", mime="text/csv")
+
+    with tab_performance:
+        st.markdown("### Advanced team performance analytics")
+        st.caption("All metrics are calculated from completed scorelines in the selected competition and season. They do not use xG, shots, possession or player-level data.")
+        min_sample = st.slider("Minimum matches required for performance ranking", min_value=3, max_value=20, value=5, key="team_perf_min_sample")
+        performance = team_performance_table(comp, min_matches=min_sample)
+        eligible = performance[performance["Sample status"] == "Eligible"].copy()
+        eligible_count = len(eligible)
+        p1, p2, p3 = st.columns(3)
+        p1.metric("Teams analysed", f"{len(performance):,}")
+        p2.metric("Eligible for ranking", f"{eligible_count:,}")
+        p3.metric("Minimum sample", f"{min_sample} matches")
+        if eligible.empty:
+            st.warning("No team has reached the selected minimum sample. Reduce the threshold or import more completed results.")
+        else:
+            st.markdown("#### Competition-adjusted performance table")
+            display_cols = [
+                "Performance rank", "Team", "Matches", "Points per match", "Win rate",
+                "GF per match", "GA per match", "Attack index", "Defence index",
+                "Goal difference per match", "Goal-difference SD",
+                "Clean-sheet rate", "BTTS rate", "Over 2.5 rate",
+            ]
+            st.dataframe(
+                eligible[display_cols].style.format({
+                    "Points per match": "{:.2f}", "Win rate": "{:.1%}",
+                    "GF per match": "{:.2f}", "GA per match": "{:.2f}",
+                    "Attack index": "{:.1f}", "Defence index": "{:.1f}",
+                    "Goal difference per match": "{:.2f}", "Goal-difference SD": "{:.2f}",
+                    "Clean-sheet rate": "{:.1%}", "BTTS rate": "{:.1%}", "Over 2.5 rate": "{:.1%}",
+                }),
+                use_container_width=True, hide_index=True
+            )
+            st.download_button("Download advanced team performance", performance.to_csv(index=False), file_name="kfi_advanced_team_performance.csv", mime="text/csv")
+
+            chart_col1, chart_col2 = st.columns(2)
+            with chart_col1:
+                attack_fig = px.bar(
+                    eligible.sort_values("Attack index", ascending=False),
+                    x="Attack index", y="Team", orientation="h",
+                    title="Attacking index (competition average = 100)",
+                    hover_data=["Matches", "GF per match"],
+                )
+                attack_fig.update_layout(template="plotly_white", height=430, yaxis={"categoryorder": "total ascending"})
+                st.plotly_chart(attack_fig, use_container_width=True)
+            with chart_col2:
+                defence_fig = px.bar(
+                    eligible.sort_values("Defence index", ascending=False),
+                    x="Defence index", y="Team", orientation="h",
+                    title="Defensive index (higher = fewer goals conceded)",
+                    hover_data=["Matches", "GA per match"],
+                )
+                defence_fig.update_layout(template="plotly_white", height=430, yaxis={"categoryorder": "total ascending"})
+                st.plotly_chart(defence_fig, use_container_width=True)
+
+        st.markdown("#### Team comparison")
+        comparison_teams = st.multiselect(
+            "Select up to four teams",
+            options=sorted(performance["Team"].tolist()),
+            default=sorted(performance["Team"].tolist())[:min(2, len(performance))],
+            max_selections=4,
+            key="team_perf_comparison",
+        )
+        if comparison_teams:
+            comparison = compare_team_performance(comp, comparison_teams)
+            compare_cols = [
+                "Team", "Matches", "Points per match", "Win rate", "Win rate 95% low",
+                "Win rate 95% high", "GF per match", "GA per match", "Attack index",
+                "Defence index", "Goal-difference SD", "Sample status",
+            ]
+            st.dataframe(
+                comparison[compare_cols].style.format({
+                    "Points per match": "{:.2f}", "Win rate": "{:.1%}",
+                    "Win rate 95% low": "{:.1%}", "Win rate 95% high": "{:.1%}",
+                    "GF per match": "{:.2f}", "GA per match": "{:.2f}",
+                    "Attack index": "{:.1f}", "Defence index": "{:.1f}",
+                    "Goal-difference SD": "{:.2f}",
+                }),
+                use_container_width=True, hide_index=True
+            )
+            if len(comparison) > 1:
+                comparison_fig = px.scatter(
+                    comparison, x="Attack index", y="Defence index",
+                    size="Matches", color="Team", hover_data=["Points per match", "Win rate"],
+                    title="Attack versus defence profile",
+                )
+                comparison_fig.update_layout(template="plotly_white", height=420)
+                st.plotly_chart(comparison_fig, use_container_width=True)
+
+        st.markdown("#### Performance volatility")
+        st.caption("Goal-difference SD measures match-to-match variability in team goal difference. It is descriptive and should be interpreted alongside sample size.")
+        if not performance.empty:
+            volatility = performance[["Team", "Matches", "Goal-difference SD", "Sample status"]].dropna(subset=["Goal-difference SD"])
+            volatility = volatility.sort_values("Goal-difference SD", ascending=False)
+            st.dataframe(volatility, use_container_width=True, hide_index=True)
+
+        venue_performance = team_venue_performance(comp, min_matches=3)
+        st.markdown("#### Home and away performance indicators")
+        st.dataframe(venue_performance, use_container_width=True, hide_index=True)
+        st.download_button("Download home / away performance indicators", venue_performance.to_csv(index=False), file_name="kfi_team_venue_performance.csv", mime="text/csv")
+
+        st.markdown("#### Metric definitions")
+        st.write(
+            "- **Attack index:** team goals scored per match divided by the competition-wide team goals-per-match average, multiplied by 100.\n"
+            "- **Defence index:** competition-wide goals conceded per team-match divided by the team's goals conceded per match, multiplied by 100. Higher is better; zero conceded is left undefined.\n"
+            "- **Win-rate interval:** 95% Wilson score interval for the observed win proportion.\n"
+            "- **Goal-difference SD:** sample standard deviation of match-level goal difference; higher means more variable results.\n"
+            "- **Minimum sample:** teams below the threshold remain visible but are not ranked."
+        )
+        st.caption("These are scoreline-derived descriptive indicators, not causal estimates or calibrated forecasts. Competition coverage may be incomplete, and no xG, shots, possession, line-ups or player data are inferred.")
+
 
 elif page == "Scientific laboratory":
     st.subheader("Scientific analysis laboratory")
