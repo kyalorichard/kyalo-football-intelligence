@@ -2365,6 +2365,10 @@ def _payment_amount_matches(received_amount, expected_minor_units: int) -> bool:
     except (InvalidOperation, TypeError, ValueError, OverflowError):
         return False
 
+def _payment_can_be_confirmed(valid_provider_result: bool, order_status: str) -> bool:
+    """Only a pending order may transition into paid; reversed/failed orders stay terminal."""
+    return valid_provider_result and order_status == "pending"
+
 
 @app.get("/v1/webhooks/pesapal")
 async def pesapal_ipn(
@@ -2426,7 +2430,7 @@ async def pesapal_ipn(
         and str(verified.get("currency", "")).upper() == order["currency"]
         and _payment_amount_matches(verified.get("amount"), order["amount_minor"])
     )
-    if valid and order["status"] != "paid":
+    if _payment_can_be_confirmed(valid, order["status"]):
         now = datetime.now(timezone.utc)
         period_end = now + timedelta(days=30)
         method_text = str(verified.get("payment_method") or "").lower()
