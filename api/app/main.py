@@ -457,6 +457,24 @@ def prediction_performance(conn=Depends(db_connection)):
             "log_loss": sum(losses) / evaluated if evaluated else None,
         }
 
+    def grouped_1x2(group_key):
+        groups = {}
+        for item in settled:
+            label = str(item.get(group_key) or "Unspecified")
+            groups.setdefault(label, []).append(item)
+        output = []
+        for label, items in groups.items():
+            metrics = evaluate_1x2(items)
+            output.append({
+                "name": label,
+                **metrics,
+                "sample_status": "descriptive_only" if metrics["evaluated"] < 30 else "reviewable_sample",
+                "minimum_sample_for_comparison": 30,
+            })
+        return sorted(output, key=lambda row: (row["evaluated"], row["name"]), reverse=True)
+
+    competition_comparison = grouped_1x2("competition")
+    model_comparison = grouped_1x2("model_version")
     available = overall["evaluated"] > 0
     return {
         "available": available,
@@ -466,6 +484,9 @@ def prediction_performance(conn=Depends(db_connection)):
         "brier_score_1x2": overall["brier_score"],
         "log_loss_1x2": overall["log_loss"],
         "markets": market_stats,
+        "competition_comparison_1x2": competition_comparison,
+        "model_comparison_1x2": model_comparison,
+        "comparison_note": "Group metrics are descriptive and are not a controlled head-to-head test. Groups with fewer than 30 settled forecasts are flagged descriptive-only; differences do not establish model superiority.",
         "chronological_evaluation": {
             "method": "First 70% of settled forecasts by generation time are development history; final 30% are untouched chronological holdout.",
             "holdout": holdout,
