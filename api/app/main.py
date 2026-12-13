@@ -507,11 +507,12 @@ def prediction_performance(conn=Depends(db_connection)):
 @app.get("/v1/backtest")
 def prediction_backtest(
     competition: str | None = Query(default=None, max_length=120),
-    max_test: int = Query(default=100, ge=25, le=500),
+    max_test: int = Query(default=100, ge=25, le=150),
     minimum_train: int = Query(default=30, ge=10, le=200),
+    user: UserContext = Depends(current_user),
     conn=Depends(db_connection),
 ):
-    """Run leakage-aware expanding-window model comparisons on completed catalogue fixtures."""
+    """Run bounded, authenticated expanding-window model comparisons."""
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
            WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT', 'AET', 'PEN', 'FINISHED')
