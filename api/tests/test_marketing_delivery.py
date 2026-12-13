@@ -70,6 +70,7 @@ def test_marketing_message_is_suppressed_after_consent_is_withdrawn():
     assert client.sent == []
     assert any("Marketing consent withdrawn before delivery" in query for query, _ in conn.calls)
     assert conn.committed
+    assert any("SET status='sending', updated_at=NOW()" in query for query, _ in conn.calls)
 
 
 def test_marketing_message_is_sent_only_after_live_consent_check():
@@ -82,4 +83,5 @@ def test_marketing_message_is_sent_only_after_live_consent_check():
     assert result["sent"] == 1
     assert len(client.sent) == 1
     assert conn.committed
+    assert any("SET status='sending', updated_at=NOW()" in query for query, _ in conn.calls)
     assert any("INSERT INTO kfi_marketing_events" in query for query, _ in conn.calls)
