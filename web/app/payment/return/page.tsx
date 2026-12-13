@@ -28,7 +28,7 @@ export default function PaymentReturnPage(){
         const payment:PaymentStatus=await response.json();
         if(!active)return;
         if(payment.status==="paid"){setState("paid");setDetail("Your payment is confirmed. Your KFI membership is active.");}
-        else if(payment.status==="failed"||payment.status==="cancelled"){setState("failed");setDetail("The payment was not completed. You can try again from the membership page.");}
+        else if(payment.status==="failed"||payment.status==="cancelled"||payment.status==="reversed"){setState("failed");setDetail("The payment was not completed. You can try again from the membership page.");}
         else{setState("pending");setDetail("Your payment is still being confirmed. This page will check again shortly.");}
       }catch{if(active){setState("pending");setDetail("Your payment is awaiting confirmation. Please refresh shortly if this message remains.");}}
     }
