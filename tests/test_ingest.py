@@ -47,6 +47,14 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertIn("openfootball", merged["data_sources"])
         self.assertIn("football-data.org", merged["data_sources"])
 
+
+    def test_sync_date_can_skip_catalogue_provider_after_full_catalogue_refresh(self):
+        with patch("kfi.ingest.get_configured_providers", return_value=[FakeProvider()]), \\
+             patch("kfi.ingest.save_fixtures") as save:
+            count = sync_date("2026-12-13", "UTC", skip_sources={"test-source"})
+        self.assertEqual(count, 0)
+        save.assert_not_called()
+
     def test_sync_date_reports_error_when_all_sources_fail(self):
         class BrokenProvider(FakeProvider):
             def fixtures(self, day, timezone):
