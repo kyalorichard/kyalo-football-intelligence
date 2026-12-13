@@ -127,14 +127,15 @@ def sync_team_history(
 
     for client in clients:
         try:
-            if isinstance(client, APIFootballClient):
+            source_name = str(getattr(client, "source_name", "")).lower()
+            retrieved_at = datetime.now(dt_timezone.utc).isoformat()
+            if source_name in {"api-football", "api_football", "apifootball"} or isinstance(client, APIFootballClient):
                 provider_rows = {}
                 for team_id in selected_ids:
                     for raw in client.team_recent_fixtures(team_id, last=last):
                         row = normalize_fixture(raw)
                         if row["status"] in {"FT", "AET", "PEN"} and row["home_goals"] is not None and row["away_goals"] is not None:
                             provider_rows[row["fixture_id"]] = row
-                retrieved_at = datetime.now(dt_timezone.utc).isoformat()
                 for row in provider_rows.values():
                     row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
@@ -150,20 +151,20 @@ def sync_team_history(
                         except Exception:
                             # Missing match statistics remain missing, never zero-filled.
                             continue
-            elif isinstance(client, OpenFootballClient):
-                retrieved_at = datetime.now(dt_timezone.utc).isoformat()
+            elif source_name in {"openfootball", "open-football"} or isinstance(client, OpenFootballClient):
                 for row in client.historical_fixtures():
                     row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
-            elif isinstance(client, FootballDataClient):
+            elif source_name in {"football-data.org", "football_data", "football-data"} or isinstance(client, FootballDataClient):
                 end = date.today()
                 # Keep this optional API request inside a compact window;
                 # OpenFootball provides the broader season history.
                 start = end - timedelta(days=5)
-                retrieved_at = datetime.now(dt_timezone.utc).isoformat()
                 for row in client.historical_fixtures(start.isoformat(), end.isoformat()):
                     row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
+            else:
+                raise ValueError(f"Unsupported historical provider: {getattr(client, 'source_name', type(client).__name__)}")
         except Exception as exc:
             errors.append(f"{client.source_name}: {exc}")
 
