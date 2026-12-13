@@ -15,6 +15,7 @@ on:
       - ".github/workflows/commercial-platform.yml"
       - ".github/workflows/fixture-refresh.yml"
       - ".github/workflows/commercial-workers.yml"
+      - ".github/workflows/postgres-backup.yml"
   push:
     branches: [main, development]
     paths:
@@ -27,6 +28,7 @@ on:
       - ".github/workflows/commercial-platform.yml"
       - ".github/workflows/fixture-refresh.yml"
       - ".github/workflows/commercial-workers.yml"
+      - ".github/workflows/postgres-backup.yml"
 
 permissions:
   contents: read
