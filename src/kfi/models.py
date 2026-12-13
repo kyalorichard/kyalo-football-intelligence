@@ -408,7 +408,7 @@ def calibrate_multiclass_holdout(predictions: pd.DataFrame, method: str = "platt
     if predictions is None or predictions.empty:
         raise ValueError("No walk-forward predictions are available.")
     data = predictions.sort_values("date").reset_index(drop=True).copy()
-    split = int(len(data) * calibration_fraction)
+    split = int(round(len(data) * calibration_fraction))
     if split < 20 or len(data) - split < 10:
         raise ValueError("Need at least 20 calibration rows and 10 later holdout rows.")
     calibration, holdout = data.iloc[:split], data.iloc[split:].copy()
