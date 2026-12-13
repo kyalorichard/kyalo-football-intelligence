@@ -161,5 +161,45 @@ class ModelTests(unittest.TestCase):
         self.assertTrue({"cal_p_home", "cal_p_draw", "cal_p_away"}.issubset(holdout.columns))
 
 
+    def test_multiclass_calibration_keeps_equal_timestamps_together(self):
+        dates = pd.date_range("2025-01-01", periods=30, freq="D", tz="UTC").repeat(3)
+        n = len(dates)
+        actual = np.arange(n) % 3
+        raw = np.full((n, 3), 0.25)
+        raw[np.arange(n), actual] = 0.5
+        frame = pd.DataFrame({
+            "date": dates, "actual": actual,
+            "p_home": raw[:, 0], "p_draw": raw[:, 1], "p_away": raw[:, 2],
+        })
+        report, holdout, _ = calibrate_multiclass_holdout(frame, method="platt")
+        self.assertEqual(report["calibration_n"], 63)
+        self.assertEqual(report["holdout_n"], 27)
+        self.assertLess(pd.Timestamp(report["calibration_end"]),
+                        pd.Timestamp(report["holdout_start"]))
+        self.assertGreater(holdout["date"].min(), pd.Timestamp(report["calibration_end"]))
+
+    def test_multiclass_calibration_rejects_overlapping_timestamp_boundary(self):
+        n = 90
+        dates = pd.to_datetime(["2025-01-01"] * 45 + ["2025-01-02"] * 45, utc=True)
+        actual = np.arange(n) % 3
+        raw = np.full((n, 3), 0.25)
+        raw[np.arange(n), actual] = 0.5
+        frame = pd.DataFrame({
+            "date": dates, "actual": actual,
+            "p_home": raw[:, 0], "p_draw": raw[:, 1], "p_away": raw[:, 2],
+        })
+        with self.assertRaisesRegex(ValueError, "timestamp boundary"):
+            calibrate_multiclass_holdout(frame, method="platt")
+
+    def test_multiclass_calibration_rejects_invalid_fraction(self):
+        frame = pd.DataFrame({
+            "date": pd.date_range("2025-01-01", periods=90, freq="D", tz="UTC"),
+            "actual": np.arange(90) % 3,
+            "p_home": 0.4, "p_draw": 0.3, "p_away": 0.3,
+        })
+        with self.assertRaisesRegex(ValueError, "calibration_fraction"):
+            calibrate_multiclass_holdout(frame, calibration_fraction=1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
