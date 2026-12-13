@@ -170,6 +170,76 @@ def competitions(conn=Depends(db_connection)):
                       for row in rows]}
 
 
+@app.get("/v1/coverage")
+def coverage(conn=Depends(db_connection)):
+    """Report only country, competition, season and source data present in KFI's catalogue."""
+    summary = conn.execute(
+        """SELECT COUNT(*) AS fixtures,
+                  COUNT(DISTINCT NULLIF(payload->>'country', '')) AS countries,
+                  COUNT(DISTINCT COALESCE(NULLIF(payload->>'league', ''),
+                                          NULLIF(payload->>'competition', ''))) AS competitions,
+                  COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons,
+                  MAX(updated_at) AS last_database_update,
+                  MAX(NULLIF(payload->>'retrieved_at_utc', '')) AS last_provider_retrieval
+           FROM kfi_fixtures"""
+    ).fetchone()
+    country_rows = conn.execute(
+        """SELECT COALESCE(NULLIF(payload->>'country', ''), 'Unspecified') AS country,
+                  COUNT(*) AS fixtures,
+                  COUNT(DISTINCT COALESCE(NULLIF(payload->>'league', ''),
+                                          NULLIF(payload->>'competition', ''))) AS competitions,
+                  COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons
+           FROM kfi_fixtures
+           GROUP BY 1 ORDER BY fixtures DESC, country ASC"""
+    ).fetchall()
+    competition_rows = conn.execute(
+        """SELECT COALESCE(NULLIF(payload->>'country', ''), 'Unspecified') AS country,
+                  COALESCE(NULLIF(payload->>'league', ''),
+                           NULLIF(payload->>'competition', ''), 'Unspecified') AS competition,
+                  COUNT(*) AS fixtures,
+                  COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons,
+                  MAX(NULLIF(payload->>'retrieved_at_utc', '')) AS last_retrieval
+           FROM kfi_fixtures
+           GROUP BY 1, 2 ORDER BY country, competition"""
+    ).fetchall()
+    source_rows = conn.execute(
+        """SELECT source, COUNT(*) AS fixtures
+           FROM kfi_fixtures
+           CROSS JOIN LATERAL unnest(string_to_array(
+             COALESCE(NULLIF(payload->>'data_sources', ''),
+                      NULLIF(payload->>'data_source', ''), 'unattributed'), ';'
+           )) AS source
+           GROUP BY source ORDER BY fixtures DESC, source"""
+    ).fetchall()
+    return {
+        "summary": {
+            "fixtures": int(summary["fixtures"] or 0),
+            "countries": int(summary["countries"] or 0),
+            "competitions": int(summary["competitions"] or 0),
+            "seasons": int(summary["seasons"] or 0),
+            "last_database_update": summary["last_database_update"].isoformat()
+                if summary["last_database_update"] else None,
+            "last_provider_retrieval": summary["last_provider_retrieval"],
+        },
+        "countries": [
+            {"country": row["country"], "fixtures": int(row["fixtures"]),
+             "competitions": int(row["competitions"]), "seasons": int(row["seasons"])}
+            for row in country_rows
+        ],
+        "competitions": [
+            {"country": row["country"], "competition": row["competition"],
+             "fixtures": int(row["fixtures"]), "seasons": int(row["seasons"]),
+             "last_retrieval": row["last_retrieval"]}
+            for row in competition_rows
+        ],
+        "sources": [
+            {"source": row["source"].strip(), "fixtures": int(row["fixtures"])}
+            for row in source_rows
+        ],
+        "coverage_note": "Counts describe records currently stored in KFI. They do not represent all competitions available worldwide or prove provider uptime."
+    }
+
+
 @app.get("/v1/overview")
 def overview(conn=Depends(db_connection)):
     """Compact dashboard metrics derived from the shared KFI fixture and forecast ledgers."""
