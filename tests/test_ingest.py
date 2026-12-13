@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.ingest import sync_date
+from kfi.ingest import sync_date, _merge_fixture
 
 
 class FakeProvider:
@@ -28,6 +28,24 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertEqual(count, 1)
         save.assert_called_once()
         self.assertEqual(save.call_args.args[0][0]["fixture_id"], 123)
+
+    def test_duplicate_provider_records_prefer_verified_utc_time_and_keep_provenance(self):
+        open_row = {
+            "fixture_id": 1, "match_key": "same-match", "data_source": "openfootball",
+            "source_url": "https://openfootball.example/match", "kickoff_precision": "local_time_timezone_unknown",
+            "home_team": "Home", "away_team": "Away", "home_logo": None,
+        }
+        api_row = {
+            "fixture_id": 2, "match_key": "same-match", "data_source": "football-data.org",
+            "source_url": "https://football-data.example/match", "kickoff_precision": "datetime",
+            "home_team": "Home", "away_team": "Away", "home_logo": "crest.png",
+        }
+        merged = _merge_fixture(open_row, api_row)
+        self.assertEqual(merged["fixture_id"], 2)
+        self.assertEqual(merged["kickoff_precision"], "datetime")
+        self.assertEqual(merged["home_logo"], "crest.png")
+        self.assertIn("openfootball", merged["data_sources"])
+        self.assertIn("football-data.org", merged["data_sources"])
 
     def test_sync_date_reports_error_when_all_sources_fail(self):
         class BrokenProvider(FakeProvider):
