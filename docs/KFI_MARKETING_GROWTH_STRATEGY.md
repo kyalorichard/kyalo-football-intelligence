@@ -64,3 +64,10 @@ Before launch:
 - Prevent self-referrals, duplicate accounts and rewards on reversed/refunded transactions.
 - Do not expose customer lists or campaign data to third-party advertisers.
 - Never claim guaranteed betting outcomes or use fabricated win-rate/performance claims.
+
+
+## Implementation status
+
+The current implementation now includes an administrator campaign planner and register, explicit email publishing, member-managed channel preferences, immutable consent-change history, consent revalidation immediately before delivery, hashed single-use unsubscribe tokens, and Resend outbox delivery. Referral codes are generated per member, accepted at checkout, and qualified only after verified payment; failed checkouts and later payment reversals/refunds do not count as successful referrals. The administrator workspace includes referral reporting.
+
+The current release sends marketing email only. Future-dated scheduling, A/B testing, open/click tracking instrumentation, push/social/in-app delivery integrations, and automatic referral reward fulfilment remain future work. Referral rewards default to `none`; no discount, credit or membership extension is automatically granted. Apply database migrations 008 and 009 after migration 007 before enabling these endpoints and workers.
