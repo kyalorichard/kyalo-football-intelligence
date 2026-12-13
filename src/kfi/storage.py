@@ -5,26 +5,43 @@ import json
 import os
 
 
+_LAST_DATABASE_ERROR = None
+
+
 def _database_url():
     return os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
 
 
+def get_last_database_error():
+    """Return the last connection/read error without exposing credentials."""
+    return _LAST_DATABASE_ERROR
+
+
+def _read_csv_fallback(path):
+    return pd.read_csv(path) if path.exists() else pd.DataFrame()
+
+
 def _read_table(path, table):
+    global _LAST_DATABASE_ERROR
     url = _database_url()
     if url:
         try:
             import psycopg
-        except ImportError as exc:
-            raise RuntimeError("DATABASE_URL is set but psycopg is not installed.") from exc
-        with psycopg.connect(url) as conn:
-            with conn.cursor() as cur:
-                cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
-                    record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
-                cur.execute(f"SELECT payload FROM {table}")
-                rows = [row[0] for row in cur.fetchall()]
-        return pd.DataFrame(rows)
-    return pd.read_csv(path) if path.exists() else pd.DataFrame()
+            with psycopg.connect(url, connect_timeout=8) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
+                        record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+                    cur.execute(f"SELECT payload FROM {table}")
+                    rows = [row[0] for row in cur.fetchall()]
+            _LAST_DATABASE_ERROR = None
+            return pd.DataFrame(rows)
+        except Exception as exc:
+            # Keep the dashboard available while the database configuration is
+            # corrected. Never silently write to CSV while DATABASE_URL is set.
+            _LAST_DATABASE_ERROR = f"{type(exc).__name__}: {exc}"
+            return _read_csv_fallback(path)
+    return _read_csv_fallback(path)
 
 
 def _write_table(frame, path, table, key_columns):
@@ -123,7 +140,8 @@ def load_fixtures():
         "fixture_id", "date", "status", "league_id", "league", "country", "season",
         "home_id", "home_team", "away_id", "away_team", "home_goals", "away_goals",
     ]
-    return _read_table(FIXTURES, "kfi_fixtures") if _database_url() else (pd.read_csv(FIXTURES) if FIXTURES.exists() else pd.DataFrame(columns=columns))
+    data = _read_table(FIXTURES, "kfi_fixtures")
+    return data if not data.empty or len(data.columns) else pd.DataFrame(columns=columns)
 
 
 def save_stats(rows):
