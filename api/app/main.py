@@ -372,73 +372,113 @@ def premium_match_detail(
 
 @app.get("/v1/performance")
 def prediction_performance(conn=Depends(db_connection)):
-    """Summarise only forecasts reconciled against completed match results."""
+    """Evaluate settled forecasts, chronological holdout and probability reliability."""
     rows = conn.execute(
         """SELECT payload FROM kfi_prediction_ledger
            WHERE payload ? 'actual_1x2'
-             AND payload->>'actual_1x2' IN ('Home', 'Draw', 'Away')"""
+             AND payload->>'actual_1x2' IN ('Home', 'Draw', 'Away')
+           ORDER BY payload->>'generated_at_utc' ASC"""
     ).fetchall()
     settled = [row["payload"] for row in rows]
-    if not settled:
-        return {
-            "available": False, "settled_predictions": 0,
-            "accuracy_1x2": None, "brier_score_1x2": None,
-            "markets": {}, "message": "No reconciled prediction outcomes are available yet.",
-        }
 
-    correct = 0
-    brier_values = []
-    market_counts = {"over_2_5": 0, "btts_yes": 0}
-    market_correct = {"over_2_5": 0, "btts_yes": 0}
-    for item in settled:
-        actual = item.get("actual_1x2")
-        probs = [item.get("p_home"), item.get("p_draw"), item.get("p_away")]
+    def valid_1x2(item):
         try:
-            probs = [float(value) for value in probs]
+            p = [float(item.get(k)) for k in ("p_home", "p_draw", "p_away")]
+            return all(0 <= v <= 1 for v in p) and sum(p) > 0
         except (TypeError, ValueError):
-            probs = []
-        if len(probs) == 3 and all(0 <= value <= 1 for value in probs):
-            total = sum(probs)
-            if total > 0:
-                probs = [value / total for value in probs]
-                predicted = ("Home", "Draw", "Away")[probs.index(max(probs))]
-                correct += int(predicted == actual)
-                target = [1.0 if actual == label else 0.0 for label in ("Home", "Draw", "Away")]
-                brier_values.append(sum((p - y) ** 2 for p, y in zip(probs, target)) / 3)
+            return False
 
-        actual_markets = {
-            "over_2_5": item.get("actual_over_2_5"),
-            "btts_yes": item.get("actual_btts_yes"),
-        }
-        predicted_markets = {
-            "over_2_5": item.get("p_over_2_5"),
-            "btts_yes": item.get("p_btts_yes"),
-        }
-        for market, actual_value in actual_markets.items():
-            probability_value = predicted_markets[market]
-            if actual_value is None or probability_value is None:
+    def evaluate_1x2(items):
+        evaluated, correct, briers, losses, bins = 0, 0, [], [], [
+            {"lower": i / 5, "upper": (i + 1) / 5, "count": 0,
+             "mean_confidence": 0.0, "observed_frequency": 0.0}
+            for i in range(5)
+        ]
+        for item in items:
+            if item.get("actual_1x2") not in ("Home", "Draw", "Away") or not valid_1x2(item):
                 continue
+            p = [float(item[k]) for k in ("p_home", "p_draw", "p_away")]
+            total = sum(p)
+            p = [max(1e-12, min(1 - 1e-12, v / total)) for v in p]
+            actual = ("Home", "Draw", "Away").index(item["actual_1x2"])
+            evaluated += 1
+            correct += int(p.index(max(p)) == actual)
+            briers.append(sum((v - (1.0 if j == actual else 0.0)) ** 2
+                              for j, v in enumerate(p)) / 3)
+            losses.append(-__import__("math").log(p[actual]))
+            confidence = max(p)
+            bucket = bins[min(4, int(confidence * 5))]
+            bucket["count"] += 1
+            bucket["mean_confidence"] += confidence
+            bucket["observed_frequency"] += int(p.index(max(p)) == actual)
+        for bucket in bins:
+            if bucket["count"]:
+                bucket["mean_confidence"] /= bucket["count"]
+                bucket["observed_frequency"] /= bucket["count"]
+            else:
+                bucket["mean_confidence"] = None
+                bucket["observed_frequency"] = None
+        return {
+            "evaluated": evaluated,
+            "accuracy": correct / evaluated if evaluated else None,
+            "brier_score": sum(briers) / evaluated if evaluated else None,
+            "log_loss": sum(losses) / evaluated if evaluated else None,
+            "reliability": bins,
+        }
+
+    overall = evaluate_1x2(settled)
+    valid_rows = [item for item in settled if valid_1x2(item)]
+    split = int(len(valid_rows) * 0.7)
+    holdout = evaluate_1x2(valid_rows[split:]) if len(valid_rows) - split else evaluate_1x2([])
+    market_stats = {}
+    for market, actual_key, probability_key in (
+        ("over_2_5", "actual_over_2_5", "p_over_2_5"),
+        ("btts_yes", "actual_btts_yes", "p_btts_yes"),
+    ):
+        evaluated, correct, briers, losses = 0, 0, [], []
+        for item in settled:
+            actual = item.get(actual_key)
             try:
-                probability_value = float(probability_value)
-                actual_bool = actual_value if isinstance(actual_value, bool) else str(actual_value).lower() in ("true", "1", "yes")
+                probability = float(item.get(probability_key))
             except (TypeError, ValueError):
                 continue
-            market_counts[market] += 1
-            market_correct[market] += int((probability_value >= 0.5) == actual_bool)
+            if actual is None or not 0 <= probability <= 1:
+                continue
+            actual_bool = actual if isinstance(actual, bool) else str(actual).lower() in ("true", "1", "yes")
+            target = int(actual_bool)
+            evaluated += 1
+            correct += int((probability >= 0.5) == actual_bool)
+            briers.append((probability - target) ** 2)
+            losses.append(-__import__("math").log(max(1e-12, probability if target else 1 - probability)))
+        market_stats[market] = {
+            "evaluated": evaluated,
+            "accuracy": correct / evaluated if evaluated else None,
+            "brier_score": sum(briers) / evaluated if evaluated else None,
+            "log_loss": sum(losses) / evaluated if evaluated else None,
+        }
 
-    valid_1x2 = len(brier_values)
+    available = overall["evaluated"] > 0
     return {
-        "available": valid_1x2 > 0,
+        "available": available,
         "settled_predictions": len(settled),
-        "evaluated_1x2": valid_1x2,
-        "accuracy_1x2": correct / valid_1x2 if valid_1x2 else None,
-        "brier_score_1x2": sum(brier_values) / valid_1x2 if valid_1x2 else None,
-        "markets": {
-            key: {"evaluated": market_counts[key],
-                  "accuracy": market_correct[key] / market_counts[key] if market_counts[key] else None}
-            for key in market_counts
+        "evaluated_1x2": overall["evaluated"],
+        "accuracy_1x2": overall["accuracy"],
+        "brier_score_1x2": overall["brier_score"],
+        "log_loss_1x2": overall["log_loss"],
+        "markets": market_stats,
+        "chronological_evaluation": {
+            "method": "First 70% of settled forecasts by generation time are development history; final 30% are untouched chronological holdout.",
+            "holdout": holdout,
+            "development_count": split,
+            "holdout_count": len(valid_rows) - split,
         },
-        "message": "Computed from reconciled KFI forecasts and completed fixture scores.",
+        "calibration": {
+            "status": "diagnostic_only",
+            "method": "Five-bin reliability summary; no fitted calibration transform is applied.",
+            "minimum_settled_samples_for_calibrator": 200,
+            "note": "A calibration model will only be fitted from earlier settled forecasts and evaluated on later unseen forecasts after the sample threshold is met.",
+        },
+        "message": "Metrics are computed from reconciled forecasts and completed results. The chronological holdout is not used to fit a calibrator.",
     }
 
 
