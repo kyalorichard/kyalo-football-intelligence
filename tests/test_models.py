@@ -180,7 +180,7 @@ class ModelTests(unittest.TestCase):
 
     def test_multiclass_calibration_rejects_overlapping_timestamp_boundary(self):
         n = 90
-        dates = pd.to_datetime(["2025-01-01"] * 45 + ["2025-01-02"] * 45, utc=True)
+        dates = pd.to_datetime(["2025-01-01"] * 85 + ["2025-01-02"] * 5, utc=True)
         actual = np.arange(n) % 3
         raw = np.full((n, 3), 0.25)
         raw[np.arange(n), actual] = 0.5
