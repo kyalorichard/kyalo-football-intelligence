@@ -12,7 +12,7 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         payload = {
             "name": "Premier League 2026/27",
             "matches": [{
-                "date": "2026-12-13", "team1": "Arsenal", "team2": "Chelsea",
+                "date": "2026-12-13", "time": "20:00", "team1": "Arsenal", "team2": "Chelsea",
                 "round": "Matchday 16", "score": {"ft": [2, 1]},
             }],
         }
@@ -21,7 +21,8 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         row = rows[0]
         self.assertEqual(row["status"], "FT")
         self.assertEqual((row["home_goals"], row["away_goals"]), (2, 1))
-        self.assertEqual(row["kickoff_precision"], "date")
+        self.assertEqual(row["kickoff_precision"], "local_time_timezone_unknown")
+        self.assertEqual(row["kickoff_time_local"], "20:00")
         self.assertEqual(row["data_source"], "openfootball")
         self.assertIsNone(row["venue"])
 
