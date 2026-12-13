@@ -331,6 +331,65 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
 
 
 
+def walk_forward_market_backtest(completed: pd.DataFrame, max_test: int = 150,
+                                 minimum_train: int = 30):
+    """Evaluate goal-total and BTTS probabilities on strictly prior fixtures."""
+    required = {"date", "league_id", "fixture_id", "home_id", "away_id",
+                "home_goals", "away_goals"}
+    if completed is None or completed.empty or not required.issubset(completed.columns):
+        return pd.DataFrame(), pd.DataFrame(), "Required historical fields are unavailable."
+    data = completed.copy()
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
+    data = data.dropna(subset=list(required)).sort_values("date", kind="stable")
+    if len(data) <= minimum_train:
+        return pd.DataFrame(), pd.DataFrame(), f"Need more than {minimum_train} completed matches."
+
+    market_specs = [
+        ("Over 1.5 goals", "over_1_5", lambda h, a: int(h + a >= 2)),
+        ("Over 2.5 goals", "over_2_5", lambda h, a: int(h + a >= 3)),
+        ("Over 3.5 goals", "over_3_5", lambda h, a: int(h + a >= 4)),
+        ("BTTS Yes", "btts_yes", lambda h, a: int(h > 0 and a > 0)),
+    ]
+    records = []
+    for row in data.tail(max_test).itertuples(index=False):
+        row_data = row._asdict()
+        train = data[
+            (data.league_id == row.league_id)
+            & prior_fixture_mask(data, row_data)
+            & (data.fixture_id != row.fixture_id)
+        ]
+        if len(train) < minimum_train:
+            continue
+        forecast = predict_match(row_data, train, None)
+        for market, probability_column, outcome_fn in market_specs:
+            probability = float(np.clip(forecast[probability_column], 1e-9, 1 - 1e-9))
+            actual = outcome_fn(int(row.home_goals), int(row.away_goals))
+            records.append({
+                "date": row.date, "fixture_id": row.fixture_id,
+                "league_id": row.league_id, "market": market,
+                "home_team": getattr(row, "home_team", ""),
+                "away_team": getattr(row, "away_team", ""),
+                "probability": probability, "actual": actual,
+                "brier": float((probability - actual) ** 2),
+                "log_loss": float(-np.log(probability if actual else 1 - probability)),
+                "correct": int((probability >= 0.5) == bool(actual)),
+            })
+    forecasts = pd.DataFrame(records)
+    if forecasts.empty:
+        return pd.DataFrame(), forecasts, "No test fixtures had sufficient prior same-competition history."
+    summary = forecasts.groupby("market", sort=False).agg(
+        n_test=("fixture_id", "nunique"),
+        brier=("brier", "mean"),
+        log_loss=("log_loss", "mean"),
+        accuracy=("correct", "mean"),
+        mean_probability=("probability", "mean"),
+        observed_rate=("actual", "mean"),
+        period_start=("date", "min"),
+        period_end=("date", "max"),
+    ).reset_index()
+    return summary, forecasts, None
+
+
 def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
                                   minimum_train: int = 30):
     """Evaluate baseline, Elo and Dixon-Coles variants on identical chronological fixtures."""
