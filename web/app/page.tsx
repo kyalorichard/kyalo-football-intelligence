@@ -1,3 +1,5 @@
+import AdSlot from "@/components/AdSlot";
+
 const markets = [
   { name: "Match result", detail: "Home win, draw and away win probabilities.", tag: "1X2" },
   { name: "Goals markets", detail: "Over and under goal lines with probability context.", tag: "O/U" },
@@ -21,6 +23,7 @@ export default function HomePage() {
       <div className="actions"><a className="primary" href="/fixtures">Explore fixtures</a><a className="secondary" href="/predictions">Open prediction centre</a></div>
       <div className="heroNote">Independent statistical analysis · Transparent evaluation · No guaranteed outcomes</div>
     </section>
+    <AdSlot placement="homepage" />
     <section className="metrics" aria-label="Platform capabilities">
       <div><strong>Fixture intelligence</strong><span>Search matches by date, team and competition</span></div>
       <div><strong>Multi-market analysis</strong><span>Explore modelled outcomes and probabilities</span></div>
