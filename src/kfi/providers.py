@@ -60,6 +60,19 @@ def _match_key(day: str, home: str, away: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _canonical_competition_id(country: str | None, competition: str) -> int:
+    return _stable_id(f"competition|{_name_key(country or '')}|{_name_key(competition)}")
+
+
+_OPENFOOTBALL_COUNTRIES = {
+    "at": "Austria", "au": "Australia", "be": "Belgium", "de": "Germany",
+    "dz": "Algeria", "eg": "Egypt", "en": "England", "es": "Spain",
+    "fr": "France", "gr": "Greece", "it": "Italy", "ma": "Morocco",
+    "mx": "Mexico", "nl": "Netherlands", "pt": "Portugal", "sco": "Scotland",
+    "tr": "Türkiye", "uefa": "Europe",
+}
+
+
 class OpenFootballClient:
     """Reads OpenFootball's CC0 football.json datasets; dates have day precision."""
 
@@ -146,6 +159,8 @@ class OpenFootballClient:
             raise ValueError(f"Unexpected OpenFootball dataset format: {url}")
         competition = payload.get("name") or url.rsplit("/", 1)[-1].replace(".json", "")
         code, season = url.rsplit("/", 1)[-1].replace(".json", ""), url.split("/")[-2]
+        country = _OPENFOOTBALL_COUNTRIES.get(code.split(".", 1)[0])
+        competition_id = _canonical_competition_id(country, competition)
         rows = []
         for match in payload.get("matches", []):
             day, home, away = str(match.get("date") or "")[:10], match.get("team1"), match.get("team2")
@@ -161,10 +176,10 @@ class OpenFootballClient:
                 "kickoff_timezone": None,
                 "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
                 "status": "FT" if hg is not None and ag is not None else "NS",
-                "league_id": _stable_id(f"openfootball|{code}"), "league": competition,
-                "country": None, "season": season,
-                "home_id": _stable_id(f"team|{_name_key(home)}"), "home_team": home,
-                "away_id": _stable_id(f"team|{_name_key(away)}"), "away_team": away,
+                "league_id": competition_id, "source_league_id": code, "league": competition,
+                "country": country, "season": season,
+                "home_id": _stable_id(f"team|{_name_key(home)}"), "source_home_id": None, "home_team": home,
+                "away_id": _stable_id(f"team|{_name_key(away)}"), "source_away_id": None, "away_team": away,
                 "home_goals": hg, "away_goals": ag, "round": match.get("round"),
                 "venue": None, "home_logo": None, "away_logo": None,
                 "league_logo": None, "country_flag": None,
@@ -255,6 +270,8 @@ class FootballDataClient:
             "SUSPENDED": "SUSP", "CANCELLED": "CANC",
         }.get(match.get("status"), match.get("status"))
         code = comp.get("code") or str(comp.get("id") or "unknown")
+        country = (comp.get("area") or {}).get("name")
+        competition_name = comp.get("name") or code
         season_meta = match.get("season") or {}
         season_start = str(season_meta.get("startDate") or "")[:4]
         season_end = str(season_meta.get("endDate") or "")[:4]
@@ -268,11 +285,12 @@ class FootballDataClient:
             "data_source": "football-data.org",
             "source_url": f"https://www.football-data.org/match/{match.get('id')}",
             "date": match.get("utcDate"), "kickoff_precision": "datetime", "status": status,
-            "league_id": comp.get("id"), "league": comp.get("name"),
-            "country": (comp.get("area") or {}).get("name"),
+            "league_id": _canonical_competition_id(country, competition_name),
+            "source_league_id": comp.get("id"), "league": competition_name,
+            "country": country,
             "season": season_label,
-            "home_id": home.get("id"), "home_team": hn,
-            "away_id": away.get("id"), "away_team": an,
+            "home_id": _stable_id(f"team|{_name_key(hn)}"), "source_home_id": home.get("id"), "home_team": hn,
+            "away_id": _stable_id(f"team|{_name_key(an)}"), "source_away_id": away.get("id"), "away_team": an,
             "home_goals": score.get("home"), "away_goals": score.get("away"),
             "round": match.get("matchday"), "venue": match.get("venue"),
             "home_logo": home.get("crest"), "away_logo": away.get("crest"),
