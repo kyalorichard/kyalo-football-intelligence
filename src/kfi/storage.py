@@ -101,67 +101,125 @@ FIXTURES = DATA / "fixtures.csv"
 STATS = DATA / "team_match_stats.csv"
 
 
+def _merge_fixture_frames(old, incoming):
+    """Merge only the supplied fixture subset, preserving source provenance."""
+    merged = pd.concat([old, incoming], ignore_index=True)
+    if "fixture_id" in merged.columns:
+        merged = merged.drop_duplicates("fixture_id", keep="last")
+
+    if "match_key" in merged.columns:
+        keyed_mask = (
+            merged["match_key"].notna()
+            & merged["match_key"].astype(str).ne("")
+            & merged["match_key"].astype(str).ne("nan")
+        )
+        if keyed_mask.any():
+            provenance = {}
+            for match_key, group in merged.loc[keyed_mask].groupby("match_key", sort=False):
+                sources, urls, retrievals = set(), set(), []
+                for _, row in group.iterrows():
+                    for field in ("data_sources", "data_source"):
+                        value = row.get(field)
+                        if pd.notna(value):
+                            sources.update(part for part in str(value).split(";") if part and part != "nan")
+                    for field in ("source_urls", "source_url"):
+                        value = row.get(field)
+                        if pd.notna(value):
+                            urls.update(part for part in str(value).split(";") if part and part != "nan")
+                    retrieved = row.get("retrieved_at_utc")
+                    if pd.notna(retrieved):
+                        retrievals.append(str(retrieved))
+                provenance[match_key] = (
+                    ";".join(sorted(sources)), ";".join(sorted(urls)),
+                    max(retrievals) if retrievals else None
+                )
+
+            rank = {"datetime": 3, "local_time_timezone_unknown": 2, "date": 1}
+            keyed = merged.loc[keyed_mask].copy()
+            keyed["_precision_rank"] = keyed.get(
+                "kickoff_precision", pd.Series("", index=keyed.index)
+            ).map(rank).fillna(0)
+            keyed = keyed.sort_values("_precision_rank", kind="stable").drop_duplicates(
+                "match_key", keep="last"
+            )
+            keyed["data_sources"] = keyed["match_key"].map(lambda key: provenance[key][0])
+            keyed["source_urls"] = keyed["match_key"].map(lambda key: provenance[key][1])
+            keyed["retrieved_at_utc"] = keyed["match_key"].map(lambda key: provenance[key][2])
+            merged = pd.concat(
+                [merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
+                ignore_index=True,
+            )
+    return merged
+
+
+def _save_fixture_rows_postgres(incoming):
+    """Fetch and rewrite only fixture rows touched by this import, not the full table."""
+    import psycopg
+
+    incoming_records = incoming.astype(object).where(pd.notna(incoming), None).to_dict(orient="records")
+    fixture_ids = [str(row["fixture_id"]) for row in incoming_records if row.get("fixture_id") is not None]
+    match_keys = sorted({
+        str(row["match_key"]) for row in incoming_records
+        if row.get("match_key") not in (None, "", "nan")
+    })
+
+    with psycopg.connect(_database_url(), connect_timeout=15) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout = '120s'")
+            cur.execute("SET LOCAL lock_timeout = '8s'")
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
+            cur.execute("""CREATE TABLE IF NOT EXISTS kfi_fixtures (
+                record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+            cur.execute(
+                """SELECT payload FROM kfi_fixtures
+                   WHERE record_key = ANY(%s)
+                      OR (payload->>'match_key') = ANY(%s)""",
+                (fixture_ids, match_keys),
+            )
+            existing = pd.DataFrame([row[0] for row in cur.fetchall()])
+            merged = _merge_fixture_frames(existing, incoming)
+            records = merged.astype(object).where(pd.notna(merged), None).to_dict(orient="records")
+
+            # Remove obsolete provider-specific IDs for any match key being
+            # reconciled, then persist the single preferred representation.
+            if match_keys:
+                cur.execute(
+                    "DELETE FROM kfi_fixtures WHERE payload->>'match_key' = ANY(%s)",
+                    (match_keys,),
+                )
+            values = []
+            for record in records:
+                if record.get("fixture_id") is None:
+                    raise ValueError("kfi_fixtures record missing fixture_id")
+                values.append((
+                    str(record["fixture_id"]),
+                    json.dumps(record, default=str),
+                ))
+            for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
+                cur.executemany(
+                    """INSERT INTO kfi_fixtures (record_key, payload, updated_at)
+                       VALUES (%s, %s::jsonb, NOW())
+                       ON CONFLICT (record_key) DO UPDATE
+                       SET payload = EXCLUDED.payload, updated_at = NOW()""",
+                    values[start:start + DB_WRITE_BATCH_SIZE],
+                )
+    return len(incoming)
+
+
 def save_fixtures(rows):
-    """Merge fixture records and persist without overlapping same-process imports."""
+    """Persist only changed fixtures in PostgreSQL; retain full merge in CSV mode."""
     incoming = pd.DataFrame(rows)
     if incoming.empty:
         return 0
 
-    # Protect the full read/merge/write cycle in a Streamlit worker. PostgreSQL's
-    # advisory lock separately coordinates writers across workers/processes.
     with _FIXTURE_WRITE_LOCK:
-        old = _read_table(FIXTURES, "kfi_fixtures")
-        merged = pd.concat([old, incoming], ignore_index=True)
-        if "fixture_id" in merged.columns:
-            merged = merged.drop_duplicates("fixture_id", keep="last")
+        if _database_url():
+            return _save_fixture_rows_postgres(incoming)
 
-        if "match_key" in merged.columns:
-            keyed_mask = (
-                merged["match_key"].notna()
-                & merged["match_key"].astype(str).ne("")
-                & merged["match_key"].astype(str).ne("nan")
-            )
-            if keyed_mask.any():
-                provenance = {}
-                for match_key, group in merged.loc[keyed_mask].groupby("match_key", sort=False):
-                    sources, urls, retrievals = set(), set(), []
-                    for _, row in group.iterrows():
-                        for field in ("data_sources", "data_source"):
-                            value = row.get(field)
-                            if pd.notna(value):
-                                sources.update(part for part in str(value).split(";") if part)
-                        for field in ("source_urls", "source_url"):
-                            value = row.get(field)
-                            if pd.notna(value):
-                                urls.update(part for part in str(value).split(";") if part)
-                        retrieved = row.get("retrieved_at_utc")
-                        if pd.notna(retrieved):
-                            retrievals.append(str(retrieved))
-                    provenance[match_key] = (
-                        ";".join(sorted(sources)), ";".join(sorted(urls)),
-                        max(retrievals) if retrievals else None
-                    )
-
-                rank = {"datetime": 3, "local_time_timezone_unknown": 2, "date": 1}
-                keyed = merged.loc[keyed_mask].copy()
-                keyed["_precision_rank"] = keyed.get(
-                    "kickoff_precision", pd.Series("", index=keyed.index)
-                ).map(rank).fillna(0)
-                keyed = keyed.sort_values("_precision_rank", kind="stable").drop_duplicates(
-                    "match_key", keep="last"
-                )
-                keyed["data_sources"] = keyed["match_key"].map(lambda key: provenance[key][0])
-                keyed["source_urls"] = keyed["match_key"].map(lambda key: provenance[key][1])
-                keyed["retrieved_at_utc"] = keyed["match_key"].map(lambda key: provenance[key][2])
-                merged = pd.concat(
-                    [merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
-                    ignore_index=True,
-                )
-
-        _write_table(
-            merged, FIXTURES, "kfi_fixtures", ["fixture_id"],
-            advisory_lock_key=FIXTURE_ADVISORY_LOCK_KEY,
-        )
+        old = _read_csv_fallback(FIXTURES)
+        merged = _merge_fixture_frames(old, incoming)
+        _write_table(merged, FIXTURES, "kfi_fixtures", ["fixture_id"])
     return len(incoming)
 
 
