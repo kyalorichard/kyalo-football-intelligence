@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.ingest import sync_date, _merge_fixture
+from kfi.ingest import sync_date, sync_fixture_catalog, _merge_fixture
+from kfi.providers import OpenFootballClient
 
 
 class FakeProvider:
@@ -47,6 +48,24 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertIn("openfootball", merged["data_sources"])
         self.assertIn("football-data.org", merged["data_sources"])
 
+    def test_catalogue_report_marks_provider_with_dataset_errors_as_partial(self):
+        class PartialOpenFootball(OpenFootballClient):
+            def __init__(self):
+                self.last_report = {"errors": ["one competition file unavailable"]}
+            def all_fixtures(self):
+                return [{
+                    "fixture_id": 456, "match_key": "partial-match",
+                    "data_source": "openfootball", "date": "2026-12-13",
+                    "home_team": "Home", "away_team": "Away",
+                }]
+
+        with patch("kfi.ingest.get_configured_providers", return_value=[PartialOpenFootball()]), \\
+             patch("kfi.ingest.save_fixtures", return_value=1):
+            self.assertEqual(sync_fixture_catalog(), 1)
+        from kfi.ingest import get_last_catalog_report
+        report = get_last_catalog_report()
+        self.assertEqual(report["providers"][0]["status"], "partial")
+        self.assertIn("one competition file unavailable", report["providers"][0]["errors"])
     def test_sync_date_reports_error_when_all_sources_fail(self):
         class BrokenProvider(FakeProvider):
             def fixtures(self, day, timezone):
