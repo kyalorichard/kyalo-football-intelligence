@@ -79,18 +79,28 @@ def create_expiry_reminders(conn, now: datetime | None = None) -> int:
         if days_left not in REMINDER_DAYS:
             continue
         period_key = expiry.astimezone(timezone.utc).isoformat()
+        reminder_title = "Membership expiry reminder"
+        reminder_message = (
+            f"Your {row['plan']} membership is scheduled to expire on "
+            f"{expiry_date.isoformat()}. Renew before expiry to maintain access."
+        )
+        reminder_key = f"subscription-expiry:{row['id']}:{period_key}:{days_left}d"
         result = conn.execute(
             """INSERT INTO kfi_notifications
                (user_id, notification_type, title, message, href, event_key)
                VALUES (%s, 'subscription_expiry', %s, %s, '/account', %s)
                ON CONFLICT (event_key) DO NOTHING""",
-            (
-                row["user_id"],
-                "Membership expiry reminder",
-                f"Your {row['plan']} membership is scheduled to expire on "
-                f"{expiry_date.isoformat()}. Renew before expiry to maintain access.",
-                f"subscription-expiry:{row['id']}:{period_key}:{days_left}d",
-            ),
+            (row["user_id"], reminder_title, reminder_message, reminder_key),
+        )
+        conn.execute(
+            """INSERT INTO kfi_email_outbox
+               (user_id,template_key,subject,payload,event_key)
+               VALUES (%s,'subscription_expiry',%s,%s::jsonb,%s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (row["user_id"],reminder_title,
+             json.dumps({"message":reminder_message,
+                         "action_url":os.environ.get("KFI_WEB_BASE_URL","https://kfi.example").rstrip("/")+"/subscribe"}),
+             f"email:{reminder_key}"),
         )
         created += max(0, result.rowcount)
     conn.commit()
