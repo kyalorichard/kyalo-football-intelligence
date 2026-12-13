@@ -39,16 +39,17 @@ Replace the placeholder with the UUID of the trusted staging account. Do not com
 - Customer directory based on subscription and payment records. The UI displays Auth UUIDs, not email addresses; the API does not use a Supabase service-role key to enumerate private Auth profiles.
 - Subscription review and manual status/plan/period-end administration, with audit entries.
 - Read-only payment transaction monitoring. Payment state remains controlled by verified payment-provider events.
-- Advert campaign creation, placement, status changes, pause and archive.
+- Advert campaign creation, placement, scheduling, budget metadata, status changes, pause and archive.
+- Public sponsored placements on the homepage, dashboard, fixtures, predictions and performance pages, with basic impression and click counters.
 - Service catalogue availability and access-tier metadata changes.
 - Administrator audit log for changes performed through the control centre.
 
 ## Important integration boundaries
 
-- The advert tables and campaign manager are implemented, but public advert delivery, creative review, impression/click tracking, invoicing and advertiser self-service are not yet connected. A campaign marked active is an administrative record, not proof that an advert is being displayed.
+- Public advert delivery and basic impression/click counters are connected to the listed customer pages. Fraud-resistant measurement, frequency caps, creative moderation, advertiser invoicing, reporting exports and advertiser self-service remain future work. Campaigns only display when active and inside their configured schedule.
 - Payment administration is currently read-only. Refunds, reversals, manual settlement and provider dispute handling must be implemented with provider verification and approval controls before use.
 - Subscription status changes can grant or remove API entitlement. Manual activation should only be performed after independently confirming payment or an approved comp/partner arrangement. Record the reason in the audit trail before expanding manual grant workflows.
-- The service catalogue is an administrative source of configuration. Each protected API route and UI feature still needs to enforce the configured access level. Do not assume changing a catalogue tier automatically secures every feature.
+- The service catalogue now controls minimum membership tiers and maintenance/disabled state for the subscriber prediction endpoints and research backtesting endpoint. Additional services must use the same server-side service-access dependency before their tiers can be changed safely.
 - Customer profile email and account disable/delete controls are intentionally absent. Those require a separate secure Supabase Auth administrative integration with a narrowly scoped server-side secret and stronger audit controls.
 - No live payment activation, production migration or production deployment is part of this development milestone.
 
