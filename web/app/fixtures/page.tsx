@@ -89,7 +89,7 @@ export default function FixturesPage() {
   const uniqueCompetitions = Array.from(new Set(competitions)).sort();
 
   return <main className="section pageSection">
-    <a className="brand" href="/">KFI<span>●</span></a>
+    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="/coverage">Coverage</a><a href="/premium/predictions">Advanced</a><a href="/dashboard">Dashboard</a></div></nav>
     <div className="eyebrow">GLOBAL FOOTBALL CATALOGUE</div>
     <h2>Discover fixtures</h2>
     <p className="sectionLead">Search the competitions and matches currently represented in KFI's connected data sources.</p>
@@ -109,7 +109,7 @@ export default function FixturesPage() {
       <div className="fixtureList">{items.map((f, i) => <article className="fixtureCard" key={f.fixture_id ?? i}>
         <div className="fixtureMeta"><span>{f.country || "International"} · {f.league ?? f.competition ?? "Competition"}</span><b>{readableStatus(f.status)}</b></div>
         <div className="fixtureTeams"><strong>{f.home_team ?? "Home"}</strong><span>{f.home_goals != null && f.away_goals != null ? `${f.home_goals} – ${f.away_goals}` : "vs"}</span><strong>{f.away_team ?? "Away"}</strong></div>
-        <div className="fixtureDate">{f.date ?? "Date pending"}{f.kickoff_time_local ? ` · ${f.kickoff_time_local}` : ""}</div>
+        <div className="fixtureCardFoot"><div className="fixtureDate">{f.date ?? "Date pending"}{f.kickoff_time_local ? ` · ${f.kickoff_time_local}` : ""}</div>{f.fixture_id != null && <a className="matchLink" href={`/matches/${encodeURIComponent(String(f.fixture_id))}`}>Open match centre →</a>}</div>
       </article>)}</div>}
     <p className="fine">Coverage depends on the competitions and seasons supplied by the connected data providers. KFI does not claim complete worldwide fixture coverage.</p>
   </main>;
