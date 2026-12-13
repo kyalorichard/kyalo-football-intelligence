@@ -145,15 +145,26 @@ def safe_num(series):
 
 
 def build_prediction_record(fixture, forecast, source):
+    date_value = str(fixture.get("date", ""))
+    precision = fixture.get("kickoff_precision")
+    if not precision:
+        precision = "datetime" if "T" in date_value and (
+            date_value.endswith("Z") or "+" in date_value[10:]
+        ) else "date"
     return {
         "prediction_id": str(uuid.uuid4()),
         "fixture_id": int(fixture["fixture_id"]),
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "model_version": "kfi-poisson-elo-dc-v1",
         "source": source,
+        "data_source": fixture.get("data_source", "legacy-or-unknown"),
+        "source_url": fixture.get("source_url", ""),
         "competition": fixture.get("league", ""),
         "country": fixture.get("country", ""),
-        "kickoff_utc": str(fixture.get("date", "")),
+        "fixture_date": date_value[:10],
+        "kickoff_utc": date_value if precision == "datetime" else None,
+        "kickoff_time_local": fixture.get("kickoff_time_local"),
+        "kickoff_precision": precision,
         "home_team": fixture.get("home_team", ""),
         "away_team": fixture.get("away_team", ""),
         "p_home": float(forecast["home_win"]),
