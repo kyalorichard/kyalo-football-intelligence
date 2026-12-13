@@ -32,6 +32,18 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
         })
         self.fixtures = pd.DataFrame(rows)
 
+
+
+    def test_rejects_invalid_generation_limits(self):
+        with self.assertRaisesRegex(ValueError, "minimum_history"):
+            prediction_pipeline.generate_fixture_predictions(
+                self.fixtures, minimum_history=0
+            )
+        with self.assertRaisesRegex(ValueError, "max_fixtures"):
+            prediction_pipeline.generate_fixture_predictions(
+                self.fixtures, max_fixtures=0
+            )
+
     def test_generates_probability_complete_record_with_sufficient_history(self):
         with patch.object(prediction_pipeline, "load_prediction_records", return_value=pd.DataFrame()), \
              patch.object(prediction_pipeline, "save_prediction_records", side_effect=lambda rows: len(rows)) as save:
