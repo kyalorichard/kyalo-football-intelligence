@@ -1035,7 +1035,7 @@ elif page == "Data quality":
     competition_count = completed["league"].nunique() if "league" in completed.columns else 0
     h1, h2, h3 = st.columns(3)
     h1.metric("Completed scored matches", f"{len(completed):,}")
-    h2.metric("Seasons represented", f"{season_count:,} / 5")
+    h2.metric("Seasons represented", f"{min(season_count, 5):,} / 5")
     h3.metric("Competitions represented", f"{competition_count:,}")
     if "season" in fixtures.columns:
         season_source = fixtures.copy()
