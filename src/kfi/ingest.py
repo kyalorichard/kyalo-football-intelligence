@@ -6,6 +6,13 @@ from .provider import normalize_fixture, extract_team_match_stats
 from .providers import get_configured_providers, OpenFootballClient, FootballDataClient, APIFootballClient
 from .storage import save_fixtures, save_stats
 
+_LAST_CATALOG_REPORT = {}
+
+
+def get_last_catalog_report():
+    """Return per-provider diagnostics from the most recent catalogue import."""
+    return dict(_LAST_CATALOG_REPORT)
+
 
 def _precision_rank(row):
     return {
@@ -51,7 +58,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     # as a short recent/upcoming enrichment window here.
     date_from = (today - timedelta(days=5)).isoformat()
     date_to = (today + timedelta(days=5)).isoformat()
-    combined, errors, successful_sources = {}, [], []
+    combined, errors, successful_sources, provider_reports = {}, [], [], []
     for client in clients:
         try:
             if isinstance(client, OpenFootballClient):
@@ -70,12 +77,41 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 row.setdefault("retrieved_at_utc", retrieved_at)
                 _add_fixture(combined, row)
             successful_sources.append(client.source_name)
+            report = getattr(client, "last_report", {})
+            provider_reports.append({
+                "provider": client.source_name,
+                "status": "success",
+                "fixtures_returned": len(rows),
+                "datasets_requested": report.get("requested_datasets"),
+                "datasets_loaded": report.get("loaded_datasets"),
+                "datasets_missing": report.get("missing_datasets"),
+                "errors": "; ".join(report.get("errors", [])),
+            })
         except Exception as exc:
-            errors.append(f"{client.source_name}: {exc}")
+            message = f"{type(exc).__name__}: {exc}"
+            errors.append(f"{client.source_name}: {message}")
+            report = getattr(client, "last_report", {})
+            provider_reports.append({
+                "provider": client.source_name,
+                "status": "failed",
+                "fixtures_returned": 0,
+                "datasets_requested": report.get("requested_datasets"),
+                "datasets_loaded": report.get("loaded_datasets"),
+                "datasets_missing": report.get("missing_datasets"),
+                "errors": message + (("; " + "; ".join(report.get("errors", []))) if report.get("errors") else ""),
+            })
     if not combined:
         detail = "; ".join(errors) if errors else "Providers returned no fixture records."
         raise RuntimeError("Fixture catalogue import returned no data. " + detail)
     saved = save_fixtures(list(combined.values()))
+    global _LAST_CATALOG_REPORT
+    _LAST_CATALOG_REPORT = {
+        "fixtures_retrieved": len(combined),
+        "fixtures_saved_or_merged": saved,
+        "providers": provider_reports,
+        "provider_errors": errors,
+        "successful_sources": successful_sources,
+    }
     return len(combined)
 
 
