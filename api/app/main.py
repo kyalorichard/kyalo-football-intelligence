@@ -216,8 +216,16 @@ def fixtures(
             LIMIT %s OFFSET %s""",
         (*params, limit, offset),
     ).fetchall()
+    # Fixture IDs can be 64-bit provider identifiers. Emit them as strings so
+    # JavaScript clients do not round values beyond Number.MAX_SAFE_INTEGER.
+    items = []
+    for row in rows:
+        payload = dict(row["payload"])
+        if payload.get("fixture_id") is not None:
+            payload["fixture_id"] = str(payload["fixture_id"])
+        items.append(payload)
     return {
-        "items": [row["payload"] for row in rows],
+        "items": items,
         "count": int(count_row["total"]),
         "limit": limit,
         "offset": offset,
