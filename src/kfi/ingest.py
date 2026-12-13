@@ -134,7 +134,7 @@ def sync_team_history(
                         row = normalize_fixture(raw)
                         if row["status"] in {"FT", "AET", "PEN"} and row["home_goals"] is not None and row["away_goals"] is not None:
                             provider_rows[row["fixture_id"]] = row
-                retrieved_at = datetime.now(timezone.utc).isoformat()
+                retrieved_at = datetime.now(dt_timezone.utc).isoformat()
                 for row in provider_rows.values():
                     row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
@@ -151,7 +151,7 @@ def sync_team_history(
                             # Missing match statistics remain missing, never zero-filled.
                             continue
             elif isinstance(client, OpenFootballClient):
-                retrieved_at = datetime.now(timezone.utc).isoformat()
+                retrieved_at = datetime.now(dt_timezone.utc).isoformat()
                 for row in client.historical_fixtures():
                     row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
@@ -160,7 +160,7 @@ def sync_team_history(
                 # Keep this optional API request inside a compact window;
                 # OpenFootball provides the broader season history.
                 start = end - timedelta(days=5)
-                retrieved_at = datetime.now(timezone.utc).isoformat()
+                retrieved_at = datetime.now(dt_timezone.utc).isoformat()
                 for row in client.historical_fixtures(start.isoformat(), end.isoformat()):
                     row.setdefault("retrieved_at_utc", retrieved_at)
                     _add_fixture(combined, row)
