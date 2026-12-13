@@ -27,6 +27,14 @@ def render_remote_logo(value, width: int = 64) -> bool:
     except Exception:
         return False
 
+
+def render_team_crest(team_name, logo_url=None, width: int = 64) -> bool:
+    """Render provider crest, falling back to the exact-name logo registry."""
+    valid = isinstance(logo_url, str) and logo_url.strip().startswith(("https://", "http://"))
+    if not valid:
+        logo_url = resolve_team_logo(team_name, team_logo_registry)
+    return render_remote_logo(logo_url, width=width)
+
 px.defaults.template = "plotly_white"
 px.defaults.color_discrete_sequence = ["#0B3045", "#16803C", "#3478D1", "#72B8DC", "#657487"]
 
@@ -378,6 +386,7 @@ completed = fixtures[
     & fixtures["home_goals"].notna()
     & fixtures["away_goals"].notna()
 ].copy()
+team_logo_registry = build_team_logo_registry(fixtures)
 upcoming = fixtures[fixtures["status"].astype(str).str.upper().isin(["NS", "TBD", "PST"])].copy()
 countries = fixtures["country"].dropna().nunique() if "country" in fixtures else 0
 leagues = fixtures["league"].dropna().nunique() if "league" in fixtures else 0
@@ -530,11 +539,11 @@ if page == "Daily predictions":
                     st.markdown(f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{forecast_row["Competition"]}</div>', unsafe_allow_html=True)
                     home_logo_col, teams_col, away_logo_col = st.columns([1, 3, 1], vertical_alignment="center")
                     with home_logo_col:
-                        render_remote_logo(source_match.get("home_logo"), width=38)
+                        render_team_crest(forecast_row["Home"], source_match.get("home_logo"), width=38)
                     with teams_col:
                         st.markdown(f'<div class="kfi-fixture-teams" style="text-align:center">{forecast_row["Home"]} <span>vs</span> {forecast_row["Away"]}</div><div class="kfi-fixture-time" style="text-align:center">{forecast_row["Kick-off"]}</div>', unsafe_allow_html=True)
                     with away_logo_col:
-                        render_remote_logo(source_match.get("away_logo"), width=38)
+                        render_team_crest(forecast_row["Away"], source_match.get("away_logo"), width=38)
                     st.metric(selected_market, f'{forecast_row["Selected market probability"]:.1%}')
                     st.markdown('</div>', unsafe_allow_html=True)
         st.dataframe(
@@ -604,12 +613,12 @@ elif page == "Prediction centre":
         st.markdown('<div class="kfi-match-banner">', unsafe_allow_html=True)
         home_col, versus_col, away_col = st.columns([2, 1, 2], vertical_alignment="center")
         with home_col:
-            render_remote_logo(selected_match.get("home_logo"), width=82)
+            render_team_crest(selected_match.get("home_team"), selected_match.get("home_logo"), width=82)
             st.markdown(f'<div class="kfi-match-team">{selected_match["home_team"]}</div><small>HOME</small>', unsafe_allow_html=True)
         with versus_col:
             st.markdown('<div class="kfi-match-vs" style="text-align:center;font-size:1.15rem">VS</div>', unsafe_allow_html=True)
         with away_col:
-            render_remote_logo(selected_match.get("away_logo"), width=82)
+            render_team_crest(selected_match.get("away_team"), selected_match.get("away_logo"), width=82)
             st.markdown(f'<div class="kfi-match-team">{selected_match["away_team"]}</div><small>AWAY</small>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
         if selected_match.get("league_logo"):
@@ -810,11 +819,11 @@ elif page == "Executive overview":
                 st.markdown(f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{league}</div>', unsafe_allow_html=True)
                 home_logo_col, teams_col, away_logo_col = st.columns([1, 3, 1], vertical_alignment="center")
                 with home_logo_col:
-                    render_remote_logo(match.get("home_logo"), width=42)
+                    render_team_crest(home, match.get("home_logo"), width=42)
                 with teams_col:
                     st.markdown(f'<div class="kfi-fixture-teams" style="text-align:center">{home} <span>vs</span> {away}</div><div class="kfi-fixture-time" style="text-align:center">{kick}</div>', unsafe_allow_html=True)
                 with away_logo_col:
-                    render_remote_logo(match.get("away_logo"), width=42)
+                    render_team_crest(away, match.get("away_logo"), width=42)
                 st.markdown('</div>', unsafe_allow_html=True)
 
     lower_left, lower_right = st.columns([1.15, 1])
@@ -837,12 +846,12 @@ elif page == "Executive overview":
                 st.markdown(f'<div class="kfi-result-row"><div class="kfi-result-meta">{match.get("league", "Competition")} · {match["date"].strftime("%d %b %Y") if pd.notna(match.get("date")) else "Date unavailable"}</div>', unsafe_allow_html=True)
                 rhome, score, raway = st.columns([2, 1, 2], vertical_alignment="center")
                 with rhome:
-                    render_remote_logo(match.get("home_logo"), width=30)
+                    render_team_crest(match.get("home_team", "Home"), match.get("home_logo"), width=30)
                     st.caption(str(match.get("home_team", "Home")))
                 with score:
                     st.markdown(f'<div style="text-align:center;font-weight:800;color:#0B3045">{int(match["home_goals"])} – {int(match["away_goals"])}</div>', unsafe_allow_html=True)
                 with raway:
-                    render_remote_logo(match.get("away_logo"), width=30)
+                    render_team_crest(match.get("away_team", "Away"), match.get("away_logo"), width=30)
                     st.caption(str(match.get("away_team", "Away")))
                 st.markdown('</div>', unsafe_allow_html=True)
 
@@ -1099,7 +1108,7 @@ elif page == "Competition & team intelligence":
             team_logo_col, team_name_col = st.columns([1, 5], vertical_alignment="center")
             with team_logo_col:
                 team_logo = identity_match.get("home_logo") if str(identity_match.get("home_team")) == selected_team else identity_match.get("away_logo")
-                render_remote_logo(team_logo, width=76)
+                render_team_crest(selected_team, team_logo, width=76)
             with team_name_col:
                 st.markdown(f"### {selected_team}")
                 st.caption(f"Latest available crest metadata · {chosen_competition}")
