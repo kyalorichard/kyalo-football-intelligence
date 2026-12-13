@@ -14,9 +14,27 @@ from datetime import date
 from functools import lru_cache
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .provider import APIFootballClient, normalize_fixture, extract_team_match_stats
 
+
+def _build_http_session(*, retries: int = 3, backoff_factor: float = 0.6):
+    """Create a GET-only session with bounded retries for transient provider failures."""
+    session = requests.Session()
+    retry = Retry(
+        total=retries, connect=retries, read=retries, status=retries,
+        backoff_factor=backoff_factor,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET"}),
+        respect_retry_after_header=True,
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=16, pool_maxsize=16)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
 
 def _setting(name: str, default: str = "") -> str:
     value = os.getenv(name)
@@ -49,7 +67,7 @@ class OpenFootballClient:
     base_url = "https://raw.githubusercontent.com/openfootball/football.json/master"
 
     def __init__(self, session=None):
-        self.session = session or requests.Session()
+        self.session = session or _build_http_session()
         self.last_report = {"requested_datasets": 0, "loaded_datasets": 0,
                             "missing_datasets": 0, "fixture_rows": 0, "errors": []}
 
@@ -215,11 +233,11 @@ class FootballDataClient:
         self.token = token or _setting("FOOTBALL_DATA_TOKEN")
         if not self.token:
             raise ValueError("FOOTBALL_DATA_TOKEN is not configured.")
-        self.session = session or requests.Session()
+        self.session = session or _build_http_session()
         self.session.headers.update({"X-Auth-Token": self.token})
 
     def _get_matches(self, **params):
-        response = self.session.get(f"{self.base_url}/matches", params=params, timeout=30)
+        response = self.session.get(f"{self.base_url}/matches", params=params, timeout=(5, 20))
         response.raise_for_status()
         return response.json().get("matches", [])
 
