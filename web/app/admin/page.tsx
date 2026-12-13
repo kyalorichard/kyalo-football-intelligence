@@ -172,6 +172,17 @@ export default function AdminPage() {
     finally { setSaving(false); }
   }
 
+  async function publishMarketingCampaign(item: any) {
+    if (!window.confirm("Publish this email campaign to users who have explicitly opted in?")) return;
+    setSaving(true); setNotice(""); setError("");
+    try {
+      const result = await request("/v1/admin/marketing/campaigns/" + item.id + "/publish", { method: "POST" });
+      setNotice("Campaign queued for " + result.queued_recipients + " opted-in recipients. Delivery will run through the email worker.");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Campaign could not be published."); }
+    finally { setSaving(false); }
+  }
+
   async function updateMarketingCampaign(item: any, status: string) {
     setSaving(true); setNotice(""); setError("");
     try {
@@ -352,7 +363,7 @@ export default function AdminPage() {
           <label>Campaign name<input required maxLength={160} value={marketingName} onChange={e=>setMarketingName(e.target.value)} placeholder="e.g. New season subscriber offer"/></label>
           <label>Objective<select value={marketingObjective} onChange={e=>setMarketingObjective(e.target.value)}><option value="acquisition">Acquisition</option><option value="activation">Activation</option><option value="conversion">Paid conversion</option><option value="retention">Retention</option><option value="referral">Referral</option><option value="brand_awareness">Brand awareness</option></select></label>
           <label>Channel<select value={marketingChannel} onChange={e=>setMarketingChannel(e.target.value)}><option value="email">Email</option><option value="in_app">In-app</option><option value="push">Push notification</option><option value="social">Social media</option><option value="search">Search</option><option value="affiliate">Affiliate</option><option value="content">Content marketing</option><option value="cross_channel">Cross-channel</option></select></label>
-          <label>Audience segment<select value={marketingAudience} onChange={e=>setMarketingAudience(e.target.value)}><option value="all_opted_in">All opted-in contacts</option><option value="free_users">Free users</option><option value="active_subscribers">Active subscribers</option><option value="expired_subscribers">Expired subscribers</option><option value="inactive_users">Inactive users</option><option value="new_registrations">New registrations</option><option value="referral_participants">Referral participants</option></select></label>
+          <label>Audience segment<select value={marketingAudience} onChange={e=>setMarketingAudience(e.target.value)}><option value="all_opted_in">All opted-in contacts</option><option value="free_users">Free users</option><option value="active_subscribers">Active subscribers</option><option value="expired_subscribers">Expired subscribers</option><option value="referral_participants">Referral participants</option></select></label>
           <label>Campaign message<textarea maxLength={5000} value={marketingMessage} onChange={e=>setMarketingMessage(e.target.value)} placeholder="Campaign concept or message (max 5,000 characters)"/></label>
           <label>Landing page URL<input type="url" value={marketingLandingUrl} onChange={e=>setMarketingLandingUrl(e.target.value)} placeholder="https://..."/></label>
           <button className="checkoutButton" disabled={saving || !marketingName.trim()}>{saving?"Saving…":"Save marketing draft"}</button>
@@ -363,7 +374,7 @@ export default function AdminPage() {
         </tbody></table>{(marketingAnalytics?.events ?? []).length===0&&<p className="empty">No marketing events recorded yet. Performance metrics will populate as campaign tracking is integrated.</p>}</div>
         <h4>Campaign register</h4>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Objective</th><th>Channel / audience</th><th>Status</th><th>Sent</th><th>Opens</th><th>Clicks</th><th>Signups</th><th>Purchases</th><th>Actions</th></tr></thead><tbody>
-          {marketingCampaigns.map(item=><tr key={item.id}><td>{item.name}</td><td>{item.objective}</td><td>{item.channel}<small>{item.audience_segment}</small></td><td>{item.status}</td><td>{item.sent}</td><td>{item.opened}</td><td>{item.clicked}</td><td>{item.signups}</td><td>{item.purchases}</td><td><div className="adminActions">{item.status!=="paused"&&item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"paused")}>Pause</button>}{item.status==="paused"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"draft")}>Return to draft</button>}{item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"completed")}>Complete</button>}</div></td></tr>)}
+          {marketingCampaigns.map(item=><tr key={item.id}><td>{item.name}</td><td>{item.objective}</td><td>{item.channel}<small>{item.audience_segment}</small></td><td>{item.status}</td><td>{item.sent}</td><td>{item.opened}</td><td>{item.clicked}</td><td>{item.signups}</td><td>{item.purchases}</td><td><div className="adminActions">{["super_admin","operations_admin"].includes(summary?.role ?? "")&&(item.status==="draft"||item.status==="paused")&&item.channel==="email"&&<button disabled={saving} onClick={()=>void publishMarketingCampaign(item)}>Publish email</button>}{item.status!=="paused"&&item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"paused")}>Pause</button>}{item.status==="paused"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"draft")}>Return to draft</button>}{item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"completed")}>Complete</button>}</div></td></tr>)}
         </tbody></table>{marketingCampaigns.length===0&&<p className="empty">No marketing campaigns created yet.</p>}</div>
       </section>}
       {tab==="services" && <section className="adminPanel"><h3>Platform services</h3><p className="sectionLead">Control service availability and membership access tiers. These settings are the service catalogue; enforcement must be connected to each service endpoint before commercial launch.</p>
