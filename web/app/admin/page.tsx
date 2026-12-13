@@ -358,6 +358,12 @@ export default function AdminPage() {
             <tr><td>Fixture catalogue</td><td>{operations.fixtures?.last_updated ? new Date(operations.fixtures.last_updated).toLocaleString() : "No update recorded"}</td><td>{Number(operations.fixtures?.total ?? 0).toLocaleString()}</td></tr>
             <tr><td>Prediction ledger</td><td>{operations.predictions?.last_updated ? new Date(operations.predictions.last_updated).toLocaleString() : "No forecast recorded"}</td><td>{Number(operations.predictions?.total ?? 0).toLocaleString()}</td></tr>
           </tbody></table></div>
+          <h4>Live provider connection and ingestion health</h4>
+          <p className="sectionLead">Latest recorded request per configured provider. Status is based on actual ingestion attempts, not historical fixture counts.</p>
+          <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Provider</th><th>Operation</th><th>Latest result</th><th>Last attempt</th><th>Response time</th><th>Fixtures returned</th><th>Diagnostic</th></tr></thead><tbody>
+            {(operations.provider_health?.latest_runs ?? []).map((run:any,index:number)=><tr key={index}><td>{run.provider}</td><td>{run.operation}</td><td>{run.status}</td><td>{run.finished_at ? new Date(run.finished_at).toLocaleString() : "—"}</td><td>{Number(run.duration_ms ?? 0).toLocaleString()} ms</td><td>{Number(run.fixtures_returned ?? 0).toLocaleString()}</td><td>{run.error_summary ?? "—"}</td></tr>)}
+          </tbody></table>{(operations.provider_health?.latest_runs ?? []).length===0&&<p className="empty">No provider ingestion attempts have been recorded yet. The table will populate after the next fixture refresh.</p>}</div>
+          <p className="fine">Provider telemetry: {operations.provider_health?.telemetry ?? "unknown"}. {operations.provider_health?.note}</p>
           <h4>Provider footprint in stored fixtures</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Recorded source</th><th>Fixture records</th><th>Latest update</th></tr></thead><tbody>
             {(operations.providers ?? []).map((item:any,index:number)=><tr key={index}><td>{item.source}</td><td>{Number(item.fixture_count ?? 0).toLocaleString()}</td><td>{item.last_updated ? new Date(item.last_updated).toLocaleString() : "—"}</td></tr>)}
