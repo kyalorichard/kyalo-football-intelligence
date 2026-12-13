@@ -38,6 +38,9 @@ export default function AdminPage() {
   const [headline, setHeadline] = useState("");
   const [destinationUrl, setDestinationUrl] = useState("");
   const [campaignStatus, setCampaignStatus] = useState("draft");
+  const [campaignStarts, setCampaignStarts] = useState("");
+  const [campaignEnds, setCampaignEnds] = useState("");
+  const [campaignBudget, setCampaignBudget] = useState("");
 
   const api = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 
@@ -119,8 +122,11 @@ export default function AdminPage() {
       await request("/v1/admin/ad-campaigns", { method: "POST", body: JSON.stringify({
         name: campaignName, advertiser: advertiser || null, placement, format: "banner",
         headline, destination_url: destinationUrl || null, status: campaignStatus, currency: "KES",
+        starts_at: campaignStarts ? new Date(campaignStarts).toISOString() : null,
+        ends_at: campaignEnds ? new Date(campaignEnds).toISOString() : null,
+        budget_minor: campaignBudget ? Math.round(Number(campaignBudget) * 100) : null,
       }) });
-      setCampaignName(""); setAdvertiser(""); setHeadline(""); setDestinationUrl("");
+      setCampaignName(""); setAdvertiser(""); setHeadline(""); setDestinationUrl(""); setCampaignStarts(""); setCampaignEnds(""); setCampaignBudget("");
       setNotice("Advert campaign created."); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Campaign could not be created."); }
     finally { setSaving(false); }
@@ -132,6 +138,15 @@ export default function AdminPage() {
       await request(`/v1/admin/services/${item.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
       setNotice(`Service "${item.name}" updated.`); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Service update failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateServiceAccess(item: Service, access_level: string) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request(`/v1/admin/services/${item.id}`, { method: "PATCH", body: JSON.stringify({ access_level }) });
+      setNotice(`Access tier for "${item.name}" updated.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Service access update failed."); }
     finally { setSaving(false); }
   }
 
@@ -184,6 +199,9 @@ export default function AdminPage() {
           <label>Destination URL<input type="url" value={destinationUrl} onChange={e=>setDestinationUrl(e.target.value)} placeholder="https://example.com"/></label>
           <label>Placement<select value={placement} onChange={e=>setPlacement(e.target.value)}><option value="homepage">Homepage</option><option value="dashboard">Dashboard</option><option value="fixtures">Fixtures</option><option value="predictions">Predictions</option><option value="performance">Performance</option><option value="sidebar">Sidebar</option></select></label>
           <label>Initial status<select value={campaignStatus} onChange={e=>setCampaignStatus(e.target.value)}><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="active">Active</option><option value="paused">Paused</option></select></label>
+          <label>Start date/time<input type="datetime-local" value={campaignStarts} onChange={e=>setCampaignStarts(e.target.value)}/></label>
+          <label>End date/time<input type="datetime-local" value={campaignEnds} onChange={e=>setCampaignEnds(e.target.value)}/></label>
+          <label>Campaign budget (KES)<input type="number" min="0" step="0.01" value={campaignBudget} onChange={e=>setCampaignBudget(e.target.value)} placeholder="Optional"/></label>
           <button className="checkoutButton" disabled={saving}>{saving?"Saving…":"Create campaign"}</button>
         </form>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Advertiser</th><th>Placement</th><th>Status</th><th>Impressions</th><th>Clicks</th><th>Actions</th></tr></thead><tbody>
@@ -191,7 +209,7 @@ export default function AdminPage() {
         </tbody></table>{campaigns.length===0&&<p className="empty">No campaigns created yet.</p>}</div>
       </section>}
       {tab==="services" && <section className="adminPanel"><h3>Platform services</h3><p className="sectionLead">Control service availability and membership access tiers. These settings are the service catalogue; enforcement must be connected to each service endpoint before commercial launch.</p>
-        <div className="adminServiceGrid">{services.map(item=><article className="adminService" key={item.id}><div><span className="adminStatus">{item.status}</span><span className="adminAccess">{item.access_level}</span></div><h4>{item.name}</h4><p>{item.description??item.service_key}</p><small>{item.category} · {item.service_key}</small><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateService(item,"active")}>Enable</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateService(item,"inactive")}>Disable</button>}{item.status!=="maintenance"&&<button disabled={saving} onClick={()=>void updateService(item,"maintenance")}>Maintenance</button>}</div></article>)}</div>
+        <div className="adminServiceGrid">{services.map(item=><article className="adminService" key={item.id}><div><span className="adminStatus">{item.status}</span><span className="adminAccess">{item.access_level}</span></div><h4>{item.name}</h4><p>{item.description??item.service_key}</p><small>{item.category} · {item.service_key}</small><label className="adminTierControl">Access tier<select value={item.access_level} disabled={saving} onChange={e=>void updateServiceAccess(item,e.target.value)}><option value="public">Public</option><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option><option value="admin">Admin</option></select></label><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateService(item,"active")}>Enable</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateService(item,"inactive")}>Disable</button>}{item.status!=="maintenance"&&<button disabled={saving} onClick={()=>void updateService(item,"maintenance")}>Maintenance</button>}</div></article>)}</div>
       </section>}
       {tab==="audit" && <section className="adminPanel"><h3>Administrator audit trail</h3><p className="sectionLead">Records of administrator changes to subscriptions, adverts and services.</p><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Time</th><th>Administrator</th><th>Action</th><th>Entity</th><th>Reference</th></tr></thead><tbody>{audit.map((item,i)=><tr key={i}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.actor_user_id.slice(0,8)}…</td><td>{item.action}</td><td>{item.entity_type}</td><td>{item.entity_id??"—"}</td></tr>)}</tbody></table>{audit.length===0&&<p className="empty">No administrator changes recorded yet.</p>}</div></section>}
     </>}
