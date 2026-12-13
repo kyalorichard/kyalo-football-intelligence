@@ -71,6 +71,33 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
     ).fetchall()
     sent = failed = skipped = 0
     for row in rows:
+        if row.get("marketing_campaign_id"):
+            consent = conn.execute(
+                "SELECT email_marketing_opt_in FROM kfi_marketing_preferences WHERE user_id=%s FOR UPDATE",
+                (row["user_id"],),
+            ).fetchone()
+            campaign = conn.execute(
+                "SELECT status,starts_at,ends_at FROM kfi_marketing_campaigns WHERE id=%s FOR SHARE",
+                (row["marketing_campaign_id"],),
+            ).fetchone()
+            if not consent or not consent["email_marketing_opt_in"]:
+                conn.execute(
+                    """UPDATE kfi_email_outbox SET status='failed',attempts=%s,
+                       last_error='Marketing consent withdrawn before delivery',updated_at=NOW()
+                       WHERE id=%s""", (MAX_ATTEMPTS,row["id"]),
+                )
+                skipped += 1
+                continue
+            now = datetime.now(timezone.utc)
+            if (not campaign or campaign["status"] != "active"
+                or (campaign["starts_at"] and campaign["starts_at"] > now)
+                or (campaign["ends_at"] and campaign["ends_at"] <= now)):
+                conn.execute(
+                    """UPDATE kfi_email_outbox SET next_attempt_at=NOW()+INTERVAL '5 minutes',
+                       updated_at=NOW() WHERE id=%s""", (row["id"],),
+                )
+                skipped += 1
+                continue
         recipient = row["recipient_email"]
         if not recipient:
             auth = client.get(
