@@ -199,6 +199,22 @@ def get_data():
 
 fixtures, stat_history = get_data()
 if not fixtures.empty:
+    raw_dates = fixtures["date"].astype(str)
+    if "kickoff_precision" not in fixtures.columns:
+        fixtures["kickoff_precision"] = np.where(
+            raw_dates.str.contains(r"T.*(?:Z|[+-]\\d{2}:\\d{2})$", regex=True),
+            "datetime", "date"
+        )
+    else:
+        missing_precision = fixtures["kickoff_precision"].isna()
+        fixtures.loc[missing_precision, "kickoff_precision"] = np.where(
+            raw_dates[missing_precision].str.contains(r"T.*(?:Z|[+-]\\d{2}:\\d{2})$", regex=True),
+            "datetime", "date"
+        )
+    if "kickoff_time_local" not in fixtures.columns:
+        fixtures["kickoff_time_local"] = None
+    if "data_source" not in fixtures.columns:
+        fixtures["data_source"] = "legacy-or-unknown"
     fixtures["date"] = pd.to_datetime(fixtures["date"], errors="coerce", utc=True)
     for col in ["fixture_id", "league_id", "home_id", "away_id", "home_goals", "away_goals"]:
         if col in fixtures:
@@ -606,7 +622,7 @@ elif page == "Executive overview":
         card_cols = st.columns(3)
         for idx, (_, match) in enumerate(upcoming_cards.iterrows()):
             with card_cols[idx % 3]:
-                kick = match["date"].strftime("%d %b · %H:%M UTC") if pd.notna(match["date"]) else "Kick-off TBC"
+                kick = format_fixture_kickoff(match)
                 home = str(match.get("home_team", "Home"))
                 away = str(match.get("away_team", "Away"))
                 league = str(match.get("league", "Competition"))
@@ -633,7 +649,7 @@ elif page == "Executive overview":
             st.caption("No upcoming fixtures in the current local store.")
         else:
             display = next_matches[["date","league","home_team","away_team"]].copy()
-            display["date"] = display["date"].dt.strftime("%d %b %H:%M UTC")
+            display["date"] = next_matches.apply(format_fixture_kickoff, axis=1)
             st.dataframe(display, hide_index=True, use_container_width=True)
     st.caption("Coverage is determined by the competitions and dates actually ingested. This page does not imply complete worldwide coverage.")
 
