@@ -1067,6 +1067,10 @@ def unsubscribe_marketing_email(
              email_marketing_opt_in=FALSE,consent_source='email_unsubscribe',
              consent_recorded_at=NOW(),updated_at=NOW()""", (row["user_id"],)
     )
+    conn.execute(
+        """INSERT INTO kfi_marketing_consent_events(user_id,channel,opted_in,source)
+           VALUES (%s,'email',FALSE,'email_unsubscribe')""", (row["user_id"],)
+    )
     if row["campaign_id"]:
         conn.execute(
             """INSERT INTO kfi_marketing_events
@@ -1364,6 +1368,17 @@ def update_marketing_preferences(
          changes.get("in_app_marketing_opt_in"),changes.get("email_marketing_opt_in"),
          changes.get("push_marketing_opt_in"),changes.get("in_app_marketing_opt_in")),
     ).fetchone()
+    channel_names = {
+        "email_marketing_opt_in": "email",
+        "push_marketing_opt_in": "push",
+        "in_app_marketing_opt_in": "in_app",
+    }
+    for field, opted_in in changes.items():
+        conn.execute(
+            """INSERT INTO kfi_marketing_consent_events(user_id,channel,opted_in,source)
+               VALUES (%s,%s,%s,'account_settings')""",
+            (user.id, channel_names[field], opted_in),
+        )
     conn.commit()
     return dict(row)
 
