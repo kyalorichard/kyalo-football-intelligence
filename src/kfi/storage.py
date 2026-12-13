@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 import os
 import threading
+import time
 
 import pandas as pd
 
@@ -207,7 +208,6 @@ def _save_fixture_rows_postgres(incoming, *, max_attempts=4):
     """Retry the entire atomic fixture transaction when PostgreSQL reports lock contention."""
     import psycopg
     import random
-    import time
 
     retryable = (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected)
     for attempt in range(1, max_attempts + 1):
