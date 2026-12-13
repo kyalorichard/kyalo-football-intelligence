@@ -26,7 +26,7 @@ def save_fixtures(rows):
         if keyed_mask.any():
             provenance = {}
             for match_key, group in merged.loc[keyed_mask].groupby("match_key", sort=False):
-                sources, urls = set(), set()
+                sources, urls, retrievals = set(), set(), []
                 for _, row in group.iterrows():
                     for field in ("data_sources", "data_source"):
                         value = row.get(field)
@@ -36,7 +36,13 @@ def save_fixtures(rows):
                         value = row.get(field)
                         if pd.notna(value):
                             urls.update(part for part in str(value).split(";") if part)
-                provenance[match_key] = (";".join(sorted(sources)), ";".join(sorted(urls)))
+                    retrieved = row.get("retrieved_at_utc")
+                    if pd.notna(retrieved):
+                        retrievals.append(str(retrieved))
+                provenance[match_key] = (
+                    ";".join(sorted(sources)), ";".join(sorted(urls)),
+                    max(retrievals) if retrievals else None
+                )
 
             rank = {"datetime": 3, "local_time_timezone_unknown": 2, "date": 1}
             keyed = merged.loc[keyed_mask].copy()
@@ -48,6 +54,7 @@ def save_fixtures(rows):
             )
             keyed["data_sources"] = keyed["match_key"].map(lambda key: provenance[key][0])
             keyed["source_urls"] = keyed["match_key"].map(lambda key: provenance[key][1])
+            keyed["retrieved_at_utc"] = keyed["match_key"].map(lambda key: provenance[key][2])
             merged = pd.concat([merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
                                ignore_index=True)
 
