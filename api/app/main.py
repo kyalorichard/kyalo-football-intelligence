@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     flutterwave_secret_hash: str = ""
     flutterwave_base_url: str = "https://api.flutterwave.com/v3"
     web_base_url: str = "http://localhost:3000"
-    plan_prices_kes_json: str = "{}"
+    kfi_plan_prices_kes_json: str = "{}"
 
 
 settings = Settings()
@@ -173,6 +173,21 @@ def account(user: UserContext = Depends(current_user), conn=Depends(db_connectio
             "subscription": dict(row) if row else {"plan": "free", "status": "inactive"}}
 
 
+
+@app.get("/v1/plans")
+def public_plans():
+    prices = _json_setting(settings.kfi_plan_prices_kes_json)
+    labels = {
+        "starter": "Starter",
+        "professional": "Professional",
+        "vip": "VIP",
+    }
+    return {"currency": "KES", "items": [
+        {"id": key, "name": labels[key], "amount": int(prices[key])}
+        for key in labels if key in prices and str(prices[key]).isdigit()
+    ]}
+
+
 class CheckoutRequest(BaseModel):
     plan: str
     customer_name: str | None = None
@@ -201,7 +216,7 @@ async def create_checkout(
 ):
     """Create a server-priced KES checkout. The browser never supplies the amount."""
     plan = request.plan.strip().lower()
-    prices = _json_setting(settings.plan_prices_kes_json)
+    prices = _json_setting(settings.kfi_plan_prices_kes_json)
     if plan not in {"starter", "professional", "vip"} or plan not in prices:
         raise HTTPException(status_code=503, detail="This subscription plan is not configured for checkout.")
     try:
@@ -386,8 +401,8 @@ async def flutterwave_webhook(request: Request, conn=Depends(db_connection)):
         period_end = now + timedelta(days=30)
         conn.execute(
             """UPDATE kfi_payment_orders SET status = 'paid', provider_transaction_id = %s,
-               paid_at = NOW(), updated_at = NOW() WHERE id = %s""",
-            (str(transaction_id), order["id"]),
+               payment_method = %s, paid_at = NOW(), updated_at = NOW() WHERE id = %s""",
+            (str(transaction_id), str(verified.get("payment_type") or "unknown"), order["id"]),
         )
         # M-Pesa and card checkout both activate an initial 30-day access period.
         # Automatic recurring renewal is enabled only for a verified KES card plan
