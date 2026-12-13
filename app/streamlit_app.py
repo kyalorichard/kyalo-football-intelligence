@@ -833,6 +833,51 @@ elif page == "Prediction tracking":
                     market_choice = st.selectbox("Market", metrics_summary["Market"].tolist(), key="tracking_market")
                     chart_data = metrics_frame[metrics_frame["Market"] == market_choice]
                     st.dataframe(chart_data.head(100), hide_index=True, use_container_width=True)
+
+                    st.markdown("### Performance by competition and market")
+                    competition_performance = metrics_frame.groupby(
+                        ["Competition", "Market"], dropna=False, as_index=False
+                    ).agg(
+                        Forecasts=("Prediction ID", "nunique"),
+                        Accuracy=("Correct", "mean"),
+                        Brier=("Brier", "mean"),
+                        Log_loss=("Log loss", "mean"),
+                    )
+                    competition_performance["Sample status"] = np.where(
+                        competition_performance["Forecasts"] < 20,
+                        "Small sample · exploratory",
+                        "Descriptive sample",
+                    )
+                    selected_perf_market = st.selectbox(
+                        "Compare competitions for market",
+                        sorted(competition_performance["Market"].dropna().unique().tolist()),
+                        key="tracking_competition_market",
+                    )
+                    comp_performance_view = competition_performance[
+                        competition_performance["Market"] == selected_perf_market
+                    ].sort_values("Brier", ascending=True)
+                    st.dataframe(comp_performance_view.style.format({
+                        "Accuracy": "{:.1%}", "Brier": "{:.4f}", "Log_loss": "{:.4f}"
+                    }), hide_index=True, use_container_width=True)
+                    if len(comp_performance_view) > 1:
+                        comp_chart = px.bar(
+                            comp_performance_view.sort_values("Brier", ascending=True),
+                            x="Competition", y="Brier", color="Sample status",
+                            title=f"{selected_perf_market}: Brier score by competition",
+                            hover_data=["Forecasts", "Accuracy", "Log_loss"],
+                        )
+                        comp_chart.update_layout(
+                            template="plotly_white", height=360,
+                            margin=dict(l=10, r=10, t=48, b=10),
+                            yaxis_title="Mean Brier score",
+                        )
+                        st.plotly_chart(comp_chart, use_container_width=True)
+                    st.caption(
+                        "Lower Brier and log-loss values indicate better probabilistic scores. "
+                        "Competition comparisons are descriptive, not league rankings: provider coverage, "
+                        "forecast volume and sample composition can differ. Groups with fewer than 20 "
+                        "settled forecasts are explicitly marked as small-sample exploratory results."
+                    )
                 st.markdown("### Settled forecast audit")
                 display_cols = [col for col in [
                     "generated_at_utc", "competition", "home_team", "away_team",
