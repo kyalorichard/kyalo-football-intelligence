@@ -140,7 +140,7 @@ def sync_date(
         return 0
     if not clients:
         raise RuntimeError(
-            "No football data provider is configured. OpenFootball is enabled by default;
+            "No football data provider is configured. OpenFootball is enabled by default; "
             "add FOOTBALL_DATA_TOKEN for football-data.org or configure KFI_DATA_PROVIDERS."
         )
     combined, errors = {}, []
