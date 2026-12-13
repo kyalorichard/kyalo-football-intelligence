@@ -13,7 +13,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from kfi.ingest import sync_date, sync_team_history
-from kfi.models import predict_match, walk_forward_backtest
+from kfi.models import (
+    predict_match, walk_forward_backtest, walk_forward_model_comparison,
+    reliability_table, calibrate_multiclass_holdout
+)
 from kfi.storage import load_fixtures, load_stats
 
 st.set_page_config(
@@ -71,7 +74,7 @@ with st.sidebar:
     st.caption("Football analytics platform")
     page = st.radio(
         "WORKSPACE",
-        ["Daily predictions", "Prediction centre", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Data quality"],
+        ["Daily predictions", "Prediction centre", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"],
         label_visibility="visible",
     )
     st.divider()
@@ -519,6 +522,78 @@ elif page == "Model validation":
             st.download_button("Download backtest results",predictions.to_csv(index=False),file_name="kfi_walk_forward_backtest.csv",mime="text/csv")
     else:
         st.info("Run the backtest to calculate metrics. A meaningful evaluation requires sufficient chronological match history.")
+
+elif page == "Model performance":
+    st.subheader("Model performance and calibration centre")
+    st.caption("Compare model variants on identical chronological test fixtures, inspect probability reliability, and fit calibration transforms using an earlier calibration window followed by a later holdout window.")
+    st.warning("Calibration diagnostics are meaningful only with sufficient independent historical forecasts. The current calibration is trained on the earlier portion of walk-forward predictions and evaluated on a later holdout; it is not fitted to the same observations used for its reported holdout scores.")
+
+    max_test_perf = st.slider("Maximum historical test fixtures", min_value=30, max_value=500, value=150, step=10, key="perf_max_test")
+    min_train_perf = st.slider("Minimum prior matches per competition", min_value=20, max_value=150, value=30, step=10, key="perf_min_train")
+    if st.button("Run model comparison", type="primary", use_container_width=True):
+        with st.spinner("Running identical chronological backtests for all model variants…"):
+            summary, forecasts, error = walk_forward_model_comparison(
+                completed, max_test=max_test_perf, minimum_train=min_train_perf
+            )
+        if error:
+            st.warning(error)
+        else:
+            st.session_state["kfi_model_comparison_summary"] = summary
+            st.session_state["kfi_model_comparison_forecasts"] = forecasts
+            st.session_state.pop("kfi_calibration_report", None)
+            st.session_state.pop("kfi_calibration_holdout", None)
+
+    summary = st.session_state.get("kfi_model_comparison_summary")
+    forecasts = st.session_state.get("kfi_model_comparison_forecasts")
+    if summary is not None and not summary.empty and forecasts is not None and not forecasts.empty:
+        st.markdown("### Side-by-side model benchmark")
+        st.dataframe(summary.style.format({"brier": "{:.4f}", "log_loss": "{:.4f}", "accuracy": "{:.1%}"}), hide_index=True, use_container_width=True)
+        metric_choice = st.selectbox("Compare models by metric", ["brier", "log_loss", "accuracy"], key="perf_metric")
+        fig = px.bar(summary, x="model", y=metric_choice, color="model", title=f"Model comparison — {metric_choice}")
+        fig.update_layout(template="plotly_dark", height=360, showlegend=False, xaxis_title="", yaxis_title=metric_choice)
+        st.plotly_chart(fig, use_container_width=True)
+        st.caption("Brier score and log loss: lower is better. Accuracy: higher is better. The three variants are tested on the same fixture set; these results are historical diagnostics, not a guarantee of future performance.")
+
+        st.markdown("### Probability reliability")
+        model_choice = st.selectbox("Model for reliability analysis", summary["model"].tolist(), key="reliability_model")
+        model_forecasts = forecasts[forecasts["model"] == model_choice].copy()
+        reliability = reliability_table(model_forecasts, n_bins=10)
+        if not reliability.empty:
+            outcome_choice = st.selectbox("Outcome class", ["Home", "Draw", "Away"], key="reliability_outcome")
+            curve = reliability[reliability["outcome"] == outcome_choice]
+            if not curve.empty:
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(x=curve["mean_predicted"], y=curve["observed_rate"], mode="lines+markers", name="Observed reliability"))
+                fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dash"), name="Perfect calibration"))
+                fig.update_layout(template="plotly_dark", height=380, xaxis_title="Mean predicted probability", yaxis_title="Observed event frequency", xaxis=dict(range=[0, 1], tickformat=".0%"), yaxis=dict(range=[0, 1], tickformat=".0%"))
+                st.plotly_chart(fig, use_container_width=True)
+                st.dataframe(curve.style.format({"mean_predicted": "{:.1%}", "observed_rate": "{:.1%}"}), hide_index=True, use_container_width=True)
+            st.caption("Each curve is one-vs-rest: for example, home win versus all other outcomes. Sparse bins can be noisy; always inspect the observation count.")
+        st.download_button("Download all model comparison forecasts", forecasts.to_csv(index=False), file_name="kfi_model_comparison_forecasts.csv", mime="text/csv")
+
+        st.markdown("### Probability calibration experiment")
+        calibration_method = st.selectbox("Calibration method", ["platt", "isotonic"], format_func=lambda x: "Platt scaling" if x == "platt" else "Isotonic regression", key="calibration_method")
+        if st.button("Fit calibration and evaluate later holdout", use_container_width=True):
+            try:
+                report, holdout, calibrators = calibrate_multiclass_holdout(model_forecasts, method=calibration_method)
+                st.session_state["kfi_calibration_report"] = report
+                st.session_state["kfi_calibration_holdout"] = holdout
+                st.session_state["kfi_calibrators"] = calibrators
+            except ValueError as exc:
+                st.warning(str(exc))
+        calibration_report = st.session_state.get("kfi_calibration_report")
+        calibration_holdout = st.session_state.get("kfi_calibration_holdout")
+        if calibration_report:
+            x1, x2, x3, x4 = st.columns(4)
+            x1.metric("Calibration sample", f'{calibration_report["calibration_n"]:,}')
+            x2.metric("Later holdout", f'{calibration_report["holdout_n"]:,}')
+            x3.metric("Brier raw → calibrated", f'{calibration_report["raw_brier"]:.4f} → {calibration_report["calibrated_brier"]:.4f}')
+            x4.metric("Log loss raw → calibrated", f'{calibration_report["raw_log_loss"]:.4f} → {calibration_report["calibrated_log_loss"]:.4f}')
+            st.dataframe(pd.DataFrame([calibration_report]), hide_index=True, use_container_width=True)
+            st.download_button("Download calibrated holdout forecasts", calibration_holdout.to_csv(index=False), file_name="kfi_calibrated_holdout.csv", mime="text/csv")
+            st.caption("Calibration transforms are fitted on the earlier 70% of the selected model's chronological forecasts and evaluated on the later 30%. Do not use the holdout results to tune the calibrator. Refit only when a new, separate calibration window is available.")
+    else:
+        st.info("Run the model comparison to create a common chronological forecast set. The benchmark requires enough completed historical matches in the selected competitions.")
 
 elif page == "Data quality":
     st.subheader("Data quality and coverage centre")
