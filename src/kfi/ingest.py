@@ -4,7 +4,9 @@ from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from .provider import normalize_fixture, extract_team_match_stats
 from .providers import get_configured_providers, OpenFootballClient, FootballDataClient, APIFootballClient
-from .storage import save_fixtures, save_stats\nfrom .operations import record_provider_run\nimport time
+from .storage import save_fixtures, save_stats
+from .operations import record_provider_run
+import time
 
 _LAST_CATALOG_REPORT = {}
 
