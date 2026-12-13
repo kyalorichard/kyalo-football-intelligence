@@ -8,7 +8,7 @@ from kfi.models import (
     predict_match, team_goal_rates, walk_forward_backtest,
     calculate_elo_ratings, apply_dixon_coles, walk_forward_model_comparison,
     reliability_table, fit_binary_calibrator, apply_binary_calibrator,
-    calibrate_multiclass_holdout, prior_fixture_mask
+    calibrate_multiclass_holdout, prior_fixture_mask, walk_forward_market_backtest
 )
 
 
@@ -134,6 +134,28 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(summary["model"].nunique(), 4)
         self.assertEqual(forecasts["model"].nunique(), 4)
         self.assertIn("Elo + stronger team-strength shrinkage", set(summary["model"]))
+
+    def test_market_backtest_evaluates_goal_and_btts_markets(self):
+        summary, forecasts, error = walk_forward_market_backtest(
+            self.history, max_test=20, minimum_train=20
+        )
+        self.assertIsNone(error)
+        self.assertEqual(
+            set(summary["market"]),
+            {"Over 1.5 goals", "Over 2.5 goals", "Over 3.5 goals", "BTTS Yes"},
+        )
+        self.assertTrue({"probability", "actual", "brier", "log_loss"}.issubset(forecasts.columns))
+        self.assertTrue(forecasts["probability"].between(0, 1).all())
+        self.assertTrue(forecasts["brier"].ge(0).all())
+        self.assertTrue(forecasts["log_loss"].ge(0).all())
+
+    def test_market_backtest_requires_prior_training_history(self):
+        summary, forecasts, error = walk_forward_market_backtest(
+            self.history.head(10), max_test=10, minimum_train=20
+        )
+        self.assertIsNotNone(error)
+        self.assertTrue(summary.empty)
+        self.assertTrue(forecasts.empty)
 
     def test_reliability_table_has_one_vs_rest_rows(self):
         _, forecasts, _ = walk_forward_model_comparison(
