@@ -11,6 +11,8 @@ type Prediction = {
   fixture_date?: string;
   prediction_1x2?: string;
   generated_at_utc?: string;
+  model_status?: string;
+  history_n?: number;
   p_home?: number;
   p_draw?: number;
   p_away?: number;
@@ -116,6 +118,7 @@ export default function PredictionsPage() {
           {market === "all" && <small>Over 2.5: {probability(p.p_over_2_5)} · BTTS: {probability(p.p_btts_yes)}</small>}
           {p.fixture_id != null && <a className="matchLink" href={`/matches/${encodeURIComponent(String(p.fixture_id))}`}>View match analysis →</a>}
         </div>
+        {p.model_status && <p className="fine">{p.model_status}{typeof p.history_n === "number" ? ` · ${p.history_n} prior competition matches` : ""}</p>}
       </article>)}</div>}
     <p className="fine">Predictions are statistical estimates, not guarantees. Historical model performance and data coverage should be reviewed before relying on any forecast.</p>
   </main>;
