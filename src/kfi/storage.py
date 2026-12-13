@@ -14,6 +14,43 @@ def save_fixtures(rows):
         return 0
     old = pd.read_csv(FIXTURES) if FIXTURES.exists() else pd.DataFrame()
     merged = pd.concat([old, incoming], ignore_index=True).drop_duplicates("fixture_id", keep="last")
+
+    # Reconcile exact cross-provider match keys. Prefer the row with the most
+    # reliable kickoff precision while preserving the contributing sources.
+    if "match_key" in merged.columns:
+        keyed_mask = (
+            merged["match_key"].notna()
+            & merged["match_key"].astype(str).ne("")
+            & merged["match_key"].astype(str).ne("nan")
+        )
+        if keyed_mask.any():
+            provenance = {}
+            for match_key, group in merged.loc[keyed_mask].groupby("match_key", sort=False):
+                sources, urls = set(), set()
+                for _, row in group.iterrows():
+                    for field in ("data_sources", "data_source"):
+                        value = row.get(field)
+                        if pd.notna(value):
+                            sources.update(part for part in str(value).split(";") if part)
+                    for field in ("source_urls", "source_url"):
+                        value = row.get(field)
+                        if pd.notna(value):
+                            urls.update(part for part in str(value).split(";") if part)
+                provenance[match_key] = (";".join(sorted(sources)), ";".join(sorted(urls)))
+
+            rank = {"datetime": 3, "local_time_timezone_unknown": 2, "date": 1}
+            keyed = merged.loc[keyed_mask].copy()
+            keyed["_precision_rank"] = keyed.get(
+                "kickoff_precision", pd.Series("", index=keyed.index)
+            ).map(rank).fillna(0)
+            keyed = keyed.sort_values("_precision_rank", kind="stable").drop_duplicates(
+                "match_key", keep="last"
+            )
+            keyed["data_sources"] = keyed["match_key"].map(lambda key: provenance[key][0])
+            keyed["source_urls"] = keyed["match_key"].map(lambda key: provenance[key][1])
+            merged = pd.concat([merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
+                               ignore_index=True)
+
     merged.to_csv(FIXTURES, index=False)
     return len(incoming)
 
