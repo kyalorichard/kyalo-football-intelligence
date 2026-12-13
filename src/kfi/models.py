@@ -390,10 +390,19 @@ def reliability_table(predictions: pd.DataFrame, n_bins: int = 10) -> pd.DataFra
         for interval, group in grouped:
             if group.empty:
                 continue
+            successes = int((group["actual"].astype(int) == class_id).sum())
+            n = int(len(group))
+            observed = successes / n
+            z = 1.96
+            denom = 1.0 + z**2 / n
+            centre = (observed + z**2 / (2 * n)) / denom
+            half_width = z * math.sqrt(observed * (1 - observed) / n + z**2 / (4 * n**2)) / denom
             records.append({
-                "outcome": label, "bin": str(interval), "n": len(group),
+                "outcome": label, "bin": str(interval), "n": n,
                 "mean_predicted": float(group[probability_col].mean()),
-                "observed_rate": float((group["actual"].astype(int) == class_id).mean()),
+                "observed_rate": observed,
+                "ci_low": max(0.0, centre - half_width),
+                "ci_high": min(1.0, centre + half_width),
             })
     return pd.DataFrame(records)
 
