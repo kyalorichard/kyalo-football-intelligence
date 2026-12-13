@@ -15,15 +15,19 @@ The daily fixture refresh now invokes `kfi.prediction_pipeline.run_prediction_cy
 
 ## Current model and available markets
 
-Model version: `kfi-markets-v2-provisional`.
+Model version: `kfi-poisson-elo-dc-v1`.
+
+Calibration status: `uncalibrated_research_baseline`. Each ledger record also carries the training-history count, latest training-data timestamp, model family and market-availability flags.
 
 The goal model uses the existing time-decayed team goal rates, Elo ratings and Dixon-Coles low-score adjustment. The prediction ledger stores probabilities for:
 
 - 1X2: home, draw and away.
-- Goals: Over 1.5, 2.5, 3.5 and Under 2.5, 3.5.
+- Goals: Over and Under 0.5, 1.5, 2.5, 3.5, 4.5 and 5.5.
 - BTTS: Yes and No.
 - Double Chance: Home or Draw, Away or Draw, Home or Away.
 - Correct score: top scoreline candidates and the score probability matrix.
+
+The score matrix and the derived 1X2, goal-total and BTTS probabilities are validated before persistence. Probabilities must be finite and bounded, the 1X2 vector and score matrix must each sum to one, and paired over/under probabilities must be complementary. A malformed model output is skipped and counted as invalid rather than written to the ledger.
 
 Corners and cards are stored only when the underlying match-statistics data is sufficient for the existing count-distribution model. The current model requires at least 20 observed match totals for a count-market fit. Missing statistics remain null; the pipeline does not fabricate those markets.
 
@@ -31,7 +35,7 @@ Corners and cards are stored only when the underlying match-statistics data is s
 
 Forecasts are stored in `kfi_prediction_ledger` (PostgreSQL when `DATABASE_URL` is configured; local CSV fallback otherwise). The prediction ID is a stable hash of fixture ID and model version, making scheduled reruns idempotent.
 
-When a fixture is marked FT, AET or PEN and has a valid final score, the existing reconciliation process records actual 1X2, Over 2.5 and BTTS outcomes. Unfinished fixtures are never settled. Performance reporting is based on reconciled outcomes only.
+When a fixture is marked FT, AET or PEN and has a valid final score, reconciliation records actual 1X2, Over 2.5 and BTTS outcomes. Reconciliation is repeatable: already settled forecasts are not counted as newly settled on subsequent runs. Unfinished fixtures are never settled. Performance reporting is based on reconciled outcomes only.
 
 ## Operational behaviour
 
@@ -49,6 +53,7 @@ Corners/cards and other data-dependent markets should remain unavailable when th
 
 The prediction pipeline has regression tests for:
 - probability completeness and ledger fields;
+- rejection of invalid, non-finite or internally inconsistent probabilities and score matrices;
 - withholding forecasts when same-competition history is insufficient;
 - idempotent handling of existing fixture/model forecasts;
 - inclusion of date-only upcoming fixtures on the current calendar day;
