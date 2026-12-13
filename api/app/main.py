@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import uuid
 
@@ -100,8 +100,8 @@ def fixtures(
     days: int = Query(default=7, ge=1, le=365),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=100000),
-    date_from: str | None = Query(default=None),
-    date_to: str | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
     competition: str | None = Query(default=None, max_length=120),
     country: str | None = Query(default=None, max_length=100),
     status: str | None = Query(default=None, max_length=20),
@@ -110,8 +110,8 @@ def fixtures(
 ):
     """Search the shared fixture catalogue with bounded, parameterized filters."""
     today = datetime.now(timezone.utc).date()
-    start_date = date_from or today.isoformat()
-    end_date = date_to or (today + timedelta(days=days)).isoformat()
+    start_date = (date_from or today).isoformat()
+    end_date = (date_to or (today + timedelta(days=days))).isoformat()
     if end_date < start_date:
         raise HTTPException(status_code=422, detail="date_to must be on or after date_from.")
     pattern = f"%{q.strip()}%" if q and q.strip() else None
@@ -121,10 +121,10 @@ def fixtures(
     where = """
         COALESCE(payload->>'date', payload->>'fixture_date', '') >= %s
         AND COALESCE(payload->>'date', payload->>'fixture_date', '') <= %s
-        AND (%s IS NULL OR COALESCE(payload->>'league', payload->>'competition', '') ILIKE %s)
-        AND (%s IS NULL OR COALESCE(payload->>'country', '') ILIKE %s)
-        AND (%s IS NULL OR UPPER(COALESCE(payload->>'status', '')) = %s)
-        AND (%s IS NULL OR
+        AND (%s::text IS NULL OR COALESCE(payload->>'league', payload->>'competition', '') ILIKE %s)
+        AND (%s::text IS NULL OR COALESCE(payload->>'country', '') ILIKE %s)
+        AND (%s::text IS NULL OR UPPER(COALESCE(payload->>'status', '')) = %s)
+        AND (%s::text IS NULL OR
              COALESCE(payload->>'home_team', '') ILIKE %s OR
              COALESCE(payload->>'away_team', '') ILIKE %s)
     """
