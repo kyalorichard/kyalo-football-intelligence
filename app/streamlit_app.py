@@ -1720,6 +1720,62 @@ elif page == "Data quality":
     fig=px.bar(completeness,x="Completeness (%)",y="Field",orientation="h",range_x=[0,100])
     fig.update_layout(template="plotly_white",height=420,margin=dict(l=10,r=10,t=15,b=10))
     st.plotly_chart(fig,use_container_width=True)
+    st.markdown("### Data operations and provider health")
+    import_report = st.session_state.get("kfi_catalog_import_report", {})
+    provider_reports = import_report.get("providers", []) if isinstance(import_report, dict) else []
+    if provider_reports:
+        provider_health = pd.DataFrame(provider_reports)
+        st.dataframe(provider_health, use_container_width=True, hide_index=True)
+        failed_providers = int((provider_health.get("status", pd.Series(dtype=str)) == "failed").sum())
+        p1, p2, p3 = st.columns(3)
+        p1.metric("Providers reporting", len(provider_health))
+        p2.metric("Successful providers", int((provider_health.get("status", pd.Series(dtype=str)) == "success").sum()))
+        p3.metric("Provider failures", failed_providers)
+        if failed_providers:
+            st.warning("At least one provider failed during the most recent catalogue import. Review the provider error details above.")
+        else:
+            st.caption("All providers in the most recent catalogue import reported success. This reflects that import only, not continuous provider uptime.")
+    else:
+        st.info("No provider import report is available in this session yet. Run Import / refresh fixture catalogue in Data Operations to populate provider diagnostics.")
+
+    st.markdown("### Dataset freshness")
+    if "retrieved_at_utc" in fixtures.columns:
+        retrieval_times = pd.to_datetime(fixtures["retrieved_at_utc"], errors="coerce", utc=True)
+        latest_retrieval = retrieval_times.max()
+        stale_count = int((retrieval_times < (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=7))).sum())
+        f1, f2, f3 = st.columns(3)
+        f1.metric("Latest source retrieval", latest_retrieval.strftime("%d %b %Y %H:%M UTC") if pd.notna(latest_retrieval) else "Unavailable")
+        f2.metric("Records older than 7 days", f"{stale_count:,}")
+        f3.metric("Records without retrieval time", f"{int(retrieval_times.isna().sum()):,}")
+        st.caption("Freshness is based on stored source retrieval timestamps. Older historical records are not necessarily stale; use this indicator alongside fixture dates and provider schedules.")
+    else:
+        st.info("Retrieval timestamps are not stored in the current fixture dataset. Refresh the catalogue to populate timestamps where providers supply them.")
+
+    st.markdown("### Match-statistics coverage")
+    if not stat_history.empty and "fixture_id" in stat_history.columns:
+        stats_coverage = stat_history.groupby("fixture_id").size().rename("Statistics rows").reset_index()
+        stats_coverage = fixtures[["fixture_id", "league", "country", "status"]].drop_duplicates("fixture_id").merge(
+            stats_coverage, on="fixture_id", how="left"
+        )
+        stats_coverage["Statistics rows"] = stats_coverage["Statistics rows"].fillna(0).astype(int)
+        stats_coverage["Statistics available"] = stats_coverage["Statistics rows"] > 0
+        s1, s2, s3 = st.columns(3)
+        s1.metric("Fixtures with statistics", f'{int(stats_coverage["Statistics available"].sum()):,}')
+        s2.metric("Fixtures without statistics", f'{int((~stats_coverage["Statistics available"]).sum()):,}')
+        s3.metric("Statistics rows", f"{len(stat_history):,}")
+        coverage_by_comp = stats_coverage.groupby(["country", "league"], dropna=False).agg(
+            fixtures=("fixture_id", "nunique"),
+            with_statistics=("Statistics available", "sum"),
+            statistics_rows=("Statistics rows", "sum"),
+        ).reset_index()
+        coverage_by_comp["Statistics coverage (%)"] = (
+            coverage_by_comp["with_statistics"] / coverage_by_comp["fixtures"].replace(0, np.nan) * 100
+        )
+        st.dataframe(coverage_by_comp.sort_values("Statistics coverage (%)", ascending=False), use_container_width=True, hide_index=True)
+        st.caption("Statistics availability means at least one statistics row is stored for a fixture; it does not imply that every metric is populated.")
+    else:
+        st.info("No fixture-level match statistics are currently stored. Build team histories from the sidebar to collect statistics where supported by configured providers.")
+
     st.markdown("### Provider coverage and provenance")
     source_field = "data_sources" if "data_sources" in fixtures.columns else "data_source"
     if source_field in fixtures.columns:
