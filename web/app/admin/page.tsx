@@ -87,7 +87,10 @@ export default function AdminPage() {
       const jobs: Promise<any>[] = [];
       const keys: string[] = [];
       const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };
-      if (["super_admin", "operations_admin"].includes(role)) add("operations", "/v1/admin/operations");
+      if (["super_admin", "operations_admin"].includes(role)) {
+        add("operations", "/v1/admin/operations");
+        add("footballIntegrity", "/v1/admin/football-integrity");
+      }
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
       if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
       if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
@@ -106,7 +109,7 @@ export default function AdminPage() {
       if (["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
       const results = await Promise.all(jobs);
       const mapped = Object.fromEntries(keys.map((key, index) => [key, results[index]]));
-      setOperations(mapped.operations ?? null);
+      setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
       setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
@@ -352,6 +355,15 @@ export default function AdminPage() {
             <article className="adminMetric"><small>Payments</small><strong>{operations.integrations?.payments ?? "Unknown"}</strong><small>Live payment processing switch</small></article>
             <article className="adminMetric"><small>Pesapal credentials</small><strong>{operations.integrations?.pesapal_credentials ?? "Unknown"}</strong><small>Credential presence only; secrets are never shown</small></article>
           </div>
+          {operations.football_integrity && <><h4>Fixture and prediction ledger integrity</h4>
+          <div className="adminMetricGrid">
+            <article className="adminMetric"><small>Upcoming fixtures</small><strong>{Number(operations.football_integrity.upcoming_fixtures ?? 0).toLocaleString()}</strong></article>
+            <article className="adminMetric"><small>Without predictions</small><strong>{Number(operations.football_integrity.upcoming_without_prediction ?? 0).toLocaleString()}</strong></article>
+            <article className="adminMetric"><small>Completed, unsettled</small><strong>{Number(operations.football_integrity.completed_not_settled ?? 0).toLocaleString()}</strong></article>
+            <article className="adminMetric"><small>Orphan predictions</small><strong>{Number(operations.football_integrity.orphan_predictions ?? 0).toLocaleString()}</strong></article>
+            <article className="adminMetric"><small>Duplicate fixture/model forecasts</small><strong>{Number(operations.football_integrity.duplicate_prediction_fixtures ?? 0).toLocaleString()}</strong></article>
+          </div>
+          <p className="fine">Ledger check: {operations.football_integrity.status}. Latest forecast: {operations.football_integrity.latest_prediction_at ? new Date(operations.football_integrity.latest_prediction_at).toLocaleString() : "No forecast timestamp recorded"}. {operations.football_integrity.note}</p></>}
           <h4>Recent automated executions</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Operation</th><th>Result</th><th>Started</th><th>Duration</th><th>Records</th><th>Diagnostic</th></tr></thead><tbody>
             {(operations.automation?.latest_runs ?? []).map((run:any,index:number)=><tr key={index}><td>{run.operation}</td><td>{run.status}</td><td>{run.started_at ? new Date(run.started_at).toLocaleString() : "—"}</td><td>{Number(run.duration_ms ?? 0).toLocaleString()} ms</td><td>{run.records_processed ?? "—"}</td><td>{run.error_summary ?? "—"}</td></tr>)}
