@@ -26,6 +26,15 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(row["data_source"], "openfootball")
         self.assertIsNone(row["venue"])
 
+    def test_default_catalogue_covers_five_seasons(self):
+        from unittest.mock import patch
+        with patch("kfi.providers._setting", return_value=""):
+            urls = OpenFootballClient.dataset_urls()
+        seasons = sorted({url.split("/")[-2] for url in urls})
+        self.assertEqual(seasons, ["2022-23", "2023-24", "2024-25", "2025-26", "2026-27"])
+        self.assertIn("2024-25/uefa.cl.json", "\n".join(urls))
+        self.assertIn("2024-25/eg.1.json", "\n".join(urls))
+
     def test_openfootball_accepts_root_list_payload(self):
         client = OpenFootballClient()
         rows = client._rows(
