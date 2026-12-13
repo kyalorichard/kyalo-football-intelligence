@@ -62,8 +62,7 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
            WHERE o.status IN ('queued','failed') AND o.attempts < %s
              AND o.next_attempt_at <= NOW()
              AND (o.marketing_campaign_id IS NULL OR
-                  (COALESCE(p.email_marketing_opt_in,FALSE)=TRUE
-                   AND c.status='active'
+                  (c.status='active'
                    AND (c.starts_at IS NULL OR c.starts_at<=NOW())
                    AND (c.ends_at IS NULL OR c.ends_at>NOW())))
            ORDER BY o.created_at LIMIT %s FOR UPDATE OF o SKIP LOCKED""",
