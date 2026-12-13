@@ -850,7 +850,14 @@ elif page == "Competition & team intelligence":
     competition_frame["competition_label"] = competition_frame["country"].astype(str) + " · " + competition_frame["league"].astype(str)
     competition_labels = sorted(competition_frame["competition_label"].unique().tolist())
     chosen_competition = st.selectbox("Competition", competition_labels, key="team_intel_competition")
-    comp = competition_frame[competition_frame["competition_label"] == chosen_competition].copy()
+    competition_subset = competition_frame[competition_frame["competition_label"] == chosen_competition].copy()
+    if "season" in competition_subset and competition_subset["season"].notna().any():
+        season_options = sorted(competition_subset["season"].dropna().astype(str).unique().tolist(), reverse=True)
+        chosen_season = st.selectbox("Season", season_options, key="team_intel_season")
+        comp = competition_subset[competition_subset["season"].astype(str) == chosen_season].copy()
+    else:
+        st.warning("Season metadata is unavailable. The analysis below combines all stored seasons and must not be interpreted as a single-season league table.")
+        comp = competition_subset
     comp = comp.sort_values("date", kind="stable")
     standings = build_competition_table(comp)
 
