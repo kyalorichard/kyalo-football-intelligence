@@ -601,6 +601,281 @@ def prediction_backtest(
     }
 
 
+
+class AdminSubscriptionUpdate(BaseModel):
+    plan: str | None = None
+    status: str | None = None
+    current_period_end: datetime | None = None
+
+
+class AdminCampaignCreate(BaseModel):
+    name: str
+    advertiser: str | None = None
+    placement: str = "homepage"
+    format: str = "banner"
+    creative_url: str | None = None
+    destination_url: str | None = None
+    headline: str
+    body: str | None = None
+    status: str = "draft"
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    budget_minor: int | None = None
+    currency: str = "KES"
+
+
+class AdminCampaignUpdate(BaseModel):
+    name: str | None = None
+    advertiser: str | None = None
+    placement: str | None = None
+    format: str | None = None
+    creative_url: str | None = None
+    destination_url: str | None = None
+    headline: str | None = None
+    body: str | None = None
+    status: str | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    budget_minor: int | None = None
+    currency: str | None = None
+
+
+class AdminServiceUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    category: str | None = None
+    access_level: str | None = None
+    status: str | None = None
+    display_order: int | None = None
+    metadata: dict | None = None
+
+
+def require_admin(user: UserContext = Depends(current_user), conn=Depends(db_connection)) -> UserContext:
+    row = conn.execute(
+        """SELECT role FROM kfi_admin_users
+           WHERE user_id = %s AND status = 'active'""",
+        (user.id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=403, detail="Administrator access is required.")
+    user.plan = row["role"]
+    return user
+
+
+def _admin_audit(conn, actor: UserContext, action: str, entity_type: str,
+                 entity_id: str | None = None, details: dict | None = None):
+    conn.execute(
+        """INSERT INTO kfi_admin_audit_log
+           (actor_user_id, action, entity_type, entity_id, details)
+           VALUES (%s, %s, %s, %s, %s::jsonb)""",
+        (actor.id, action, entity_type, entity_id, json.dumps(details or {}, default=str)),
+    )
+
+
+@app.get("/v1/admin/summary")
+def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
+    counts = conn.execute(
+        """SELECT
+             (SELECT COUNT(*) FROM kfi_subscriptions WHERE status = 'active'
+                AND (current_period_end IS NULL OR current_period_end > NOW())) AS active_subscriptions,
+             (SELECT COUNT(*) FROM kfi_subscriptions) AS subscription_records,
+             (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'paid') AS paid_orders,
+             (SELECT COALESCE(SUM(amount_minor), 0) FROM kfi_payment_orders
+                WHERE status = 'paid' AND paid_at >= date_trunc('month', NOW())) AS paid_revenue_month_minor,
+             (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'pending') AS pending_payments,
+             (SELECT COUNT(*) FROM kfi_ad_campaigns WHERE status = 'active'
+                AND (starts_at IS NULL OR starts_at <= NOW())
+                AND (ends_at IS NULL OR ends_at > NOW())) AS active_campaigns,
+             (SELECT COUNT(*) FROM kfi_service_catalog WHERE status = 'active') AS active_services,
+             (SELECT COUNT(*) FROM kfi_fixtures) AS catalogue_fixtures"""
+    ).fetchone()
+    return {"role": admin.plan, "metrics": dict(counts), "currency": "KES"}
+
+
+@app.get("/v1/admin/subscriptions")
+def admin_subscriptions(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    status: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT s.id, s.user_id, s.provider, s.plan, s.status, s.currency,
+                  s.amount_minor, s.current_period_start, s.current_period_end,
+                  s.created_at, s.updated_at
+           FROM kfi_subscriptions s
+           WHERE (%s::text IS NULL OR s.status = %s)
+           ORDER BY s.created_at DESC LIMIT %s OFFSET %s""",
+        (status, status, limit, offset),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+
+
+@app.patch("/v1/admin/subscriptions/{subscription_id}")
+def admin_update_subscription(
+    subscription_id: uuid.UUID, request: AdminSubscriptionUpdate,
+    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one subscription field to update.")
+    if "plan" in changes and changes["plan"] not in {"starter", "professional", "vip", "enterprise"}:
+        raise HTTPException(status_code=422, detail="Unsupported subscription plan.")
+    if "status" in changes and changes["status"] not in {"trialing", "active", "past_due", "cancelled", "inactive"}:
+        raise HTTPException(status_code=422, detail="Unsupported subscription status.")
+    row = conn.execute(
+        """UPDATE kfi_subscriptions SET
+             plan = COALESCE(%s, plan),
+             status = COALESCE(%s, status),
+             current_period_end = COALESCE(%s, current_period_end),
+             updated_at = NOW()
+           WHERE id = %s
+           RETURNING id, user_id, plan, status, current_period_end""",
+        (changes.get("plan"), changes.get("status"), changes.get("current_period_end"), subscription_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Subscription record not found.")
+    _admin_audit(conn, admin, "subscription.updated", "subscription", str(subscription_id), changes)
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/payments")
+def admin_payments(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    status: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT id, user_id, provider, tx_ref, plan, amount_minor, currency,
+                  status, payment_method, created_at, paid_at
+           FROM kfi_payment_orders
+           WHERE (%s::text IS NULL OR status = %s)
+           ORDER BY created_at DESC LIMIT %s OFFSET %s""",
+        (status, status, limit, offset),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+
+
+@app.get("/v1/admin/ad-campaigns")
+def admin_ad_campaigns(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
+    rows = conn.execute(
+        """SELECT * FROM kfi_ad_campaigns ORDER BY created_at DESC LIMIT 500"""
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/v1/admin/ad-campaigns", status_code=201)
+def admin_create_campaign(
+    request: AdminCampaignCreate,
+    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+):
+    values = request.model_dump()
+    if not values["name"].strip() or not values["headline"].strip():
+        raise HTTPException(status_code=422, detail="Campaign name and headline are required.")
+    if values["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "sidebar"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert placement.")
+    if values["format"] not in {"banner", "card", "sponsored_listing", "text"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert format.")
+    if values["status"] not in {"draft", "scheduled", "active", "paused", "completed", "archived"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign status.")
+    if values["currency"] not in {"KES", "USD", "ETB"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign currency.")
+    row = conn.execute(
+        """INSERT INTO kfi_ad_campaigns
+           (name, advertiser, placement, format, creative_url, destination_url,
+            headline, body, status, starts_at, ends_at, budget_minor, currency, created_by)
+           VALUES (%(name)s, %(advertiser)s, %(placement)s, %(format)s, %(creative_url)s,
+                   %(destination_url)s, %(headline)s, %(body)s, %(status)s, %(starts_at)s,
+                   %(ends_at)s, %(budget_minor)s, %(currency)s, %(created_by)s)
+           RETURNING id, name, placement, format, status, starts_at, ends_at""",
+        {**values, "created_by": admin.id},
+    ).fetchone()
+    _admin_audit(conn, admin, "advert.campaign_created", "ad_campaign", str(row["id"]),
+                 {"name": values["name"], "placement": values["placement"]})
+    conn.commit()
+    return dict(row)
+
+
+@app.patch("/v1/admin/ad-campaigns/{campaign_id}")
+def admin_update_campaign(
+    campaign_id: uuid.UUID, request: AdminCampaignUpdate,
+    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    allowed = {"name", "advertiser", "placement", "format", "creative_url", "destination_url",
+               "headline", "body", "status", "starts_at", "ends_at", "budget_minor", "currency"}
+    if not changes or set(changes) - allowed:
+        raise HTTPException(status_code=422, detail="Provide valid campaign fields to update.")
+    if "status" in changes and changes["status"] not in {"draft", "scheduled", "active", "paused", "completed", "archived"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign status.")
+    if "placement" in changes and changes["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "sidebar"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert placement.")
+    if "format" in changes and changes["format"] not in {"banner", "card", "sponsored_listing", "text"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert format.")
+    sets = [f"{key} = %({key})s" for key in changes]
+    changes["campaign_id"] = campaign_id
+    row = conn.execute(
+        f"""UPDATE kfi_ad_campaigns SET {", ".join(sets)}, updated_at = NOW()
+            WHERE id = %(campaign_id)s RETURNING id, name, status, placement, starts_at, ends_at""",
+        changes,
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Advert campaign not found.")
+    _admin_audit(conn, admin, "advert.campaign_updated", "ad_campaign", str(campaign_id), changes)
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/services")
+def admin_services(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
+    rows = conn.execute("SELECT * FROM kfi_service_catalog ORDER BY display_order, name").fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.patch("/v1/admin/services/{service_id}")
+def admin_update_service(
+    service_id: uuid.UUID, request: AdminServiceUpdate,
+    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one service field to update.")
+    if "status" in changes and changes["status"] not in {"active", "inactive", "maintenance"}:
+        raise HTTPException(status_code=422, detail="Unsupported service status.")
+    if "access_level" in changes and changes["access_level"] not in {"public", "starter", "professional", "vip", "enterprise", "admin"}:
+        raise HTTPException(status_code=422, detail="Unsupported service access level.")
+    allowed = {"name", "description", "category", "access_level", "status", "display_order", "metadata"}
+    if set(changes) - allowed:
+        raise HTTPException(status_code=422, detail="Unsupported service field.")
+    sets = [f"{key} = %({key})s" for key in changes]
+    changes["service_id"] = service_id
+    row = conn.execute(
+        f"""UPDATE kfi_service_catalog SET {", ".join(sets)}, updated_at = NOW()
+            WHERE id = %(service_id)s RETURNING id, service_key, name, access_level, status""",
+        changes,
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Service not found.")
+    _admin_audit(conn, admin, "service.updated", "service", str(service_id), changes)
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/audit-log")
+def admin_audit_log(
+    limit: int = Query(default=100, ge=1, le=500),
+    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT actor_user_id, action, entity_type, entity_id, details, created_at
+           FROM kfi_admin_audit_log ORDER BY created_at DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
 @app.get("/v1/account")
 def account(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
     row = conn.execute(
