@@ -248,7 +248,8 @@ export default function AdminPage() {
     (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "subscriptions" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "payments" && ["super_admin","finance_admin","support_admin"].includes(summary?.role ?? "")) ||
-    (["adverts","marketing","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
+    (["adverts","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "marketing" && ["super_admin","content_admin","operations_admin","finance_admin"].includes(summary?.role ?? "")) ||
     (item.id === "audit" && ["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? ""))
   );
 
