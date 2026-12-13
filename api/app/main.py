@@ -288,7 +288,7 @@ def predictions(
         }
         prediction = max(probabilities, key=probabilities.get) if any(probabilities.values()) else None
         item = {k: p.get(k) for k in (
-            "prediction_id", "fixture_id", "generated_at_utc", "model_version",
+            "prediction_id", "fixture_id", "generated_at_utc", "model_version", "model_status", "history_n",
             "home_team", "away_team", "competition", "fixture_date",
             "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes"
         ) if p.get(k) is not None}
