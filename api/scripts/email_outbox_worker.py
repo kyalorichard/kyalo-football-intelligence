@@ -59,7 +59,11 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
            FROM kfi_email_outbox o
            LEFT JOIN kfi_marketing_campaigns c ON c.id=o.marketing_campaign_id
            LEFT JOIN kfi_marketing_preferences p ON p.user_id=o.user_id
-           WHERE o.status IN ('queued','failed') AND o.attempts < %s
+           WHERE (
+                 o.status IN ('queued','failed')
+                 OR (o.status='sending' AND o.updated_at < NOW()-INTERVAL '15 minutes')
+             )
+             AND o.attempts < %s
              AND o.next_attempt_at <= NOW()
              AND (o.marketing_campaign_id IS NULL OR
                   (c.status='active'
@@ -68,6 +72,21 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
            ORDER BY o.created_at LIMIT %s FOR UPDATE OF o SKIP LOCKED""",
         (MAX_ATTEMPTS, limit),
     ).fetchall()
+    if not rows:
+        conn.commit()
+        return {"sent": 0, "failed": 0, "skipped": 0, "processed": 0}
+
+    # Claim the batch before making network calls. The short transaction releases
+    # row locks immediately; updated_at acts as a lease timestamp so abandoned
+    # 'sending' rows can be recovered after 15 minutes.
+    conn.execute(
+        """UPDATE kfi_email_outbox
+           SET status='sending', updated_at=NOW()
+           WHERE id = ANY(%s)""",
+        ([row["id"] for row in rows],),
+    )
+    conn.commit()
+
     sent = failed = skipped = 0
     for row in rows:
         if row.get("marketing_campaign_id"):
