@@ -6,7 +6,6 @@ import pandas as pd
 
 
 MODEL_VERSION = "kfi-poisson-elo-dc-v1"
-MODEL_FAMILY = "time-decayed team strengths + Elo + Dixon-Coles + Poisson goals"
 MODEL_CALIBRATION_STATUS = "uncalibrated_research_baseline"
 
 
