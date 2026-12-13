@@ -35,7 +35,7 @@ When a fixture is marked FT, AET or PEN and has a valid final score, the existin
 
 ## Operational behaviour
 
-The daily scheduler logs the number of newly generated forecasts and counts skipped because a forecast already exists, historical coverage is insufficient, or fixture identifiers are invalid. Prediction-cycle errors are logged separately; a prediction-generation failure does not erase the successful fixture refresh.
+The daily scheduler logs the number of newly generated forecasts and counts skipped because a forecast already exists, historical coverage is insufficient, or fixture identifiers are invalid. Prediction-cycle errors are logged with a traceback and cause the scheduled workflow to fail visibly. Successfully persisted fixture updates remain in the database, so a prediction failure does not roll back the preceding ingestion transaction.
 
 The current scheduler uses its existing daily cadence. To change the training minimum or fixture processing limit, expose explicit environment-backed configuration and test the change before deployment; current defaults are 30 historical matches and at most 500 upcoming fixtures per cycle.
 
