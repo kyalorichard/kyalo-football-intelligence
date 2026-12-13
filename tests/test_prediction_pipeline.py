@@ -113,3 +113,39 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ForecastProbabilityValidationTests(unittest.TestCase):
+    def test_rejects_1x2_probabilities_that_do_not_sum_to_one(self):
+        from kfi.prediction_pipeline import _validate_forecast_probabilities
+        with self.assertRaisesRegex(ValueError, "sum to one"):
+            _validate_forecast_probabilities({
+                "home_win": 0.6, "draw": 0.3, "away_win": 0.2,
+                "score_matrix": [[1.0]],
+            })
+
+    def test_rejects_non_finite_market_probability(self):
+        from kfi.prediction_pipeline import _validate_forecast_probabilities
+        with self.assertRaisesRegex(ValueError, "finite probability"):
+            _validate_forecast_probabilities({
+                "home_win": 0.5, "draw": 0.3, "away_win": 0.2,
+                "over_2_5": float("nan"), "score_matrix": [[1.0]],
+            })
+
+    def test_rejects_score_matrix_that_does_not_sum_to_one(self):
+        from kfi.prediction_pipeline import _validate_forecast_probabilities
+        with self.assertRaisesRegex(ValueError, "score matrix"):
+            _validate_forecast_probabilities({
+                "home_win": 0.5, "draw": 0.3, "away_win": 0.2,
+                "score_matrix": [[0.5, 0.2]],
+            })
+
+    def test_accepts_valid_probabilities_and_unavailable_markets(self):
+        from kfi.prediction_pipeline import _validate_forecast_probabilities
+        _validate_forecast_probabilities({
+            "home_win": 0.5, "draw": 0.3, "away_win": 0.2,
+            "over_2_5": 0.6, "under_2_5": 0.4,
+            "btts_yes": 0.55, "btts_no": 0.45,
+            "corners_over_9_5": None,
+            "score_matrix": [[0.5, 0.5]],
+        })
+
