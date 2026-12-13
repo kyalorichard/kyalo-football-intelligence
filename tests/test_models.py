@@ -8,8 +8,35 @@ from kfi.models import (
     predict_match, team_goal_rates, walk_forward_backtest,
     calculate_elo_ratings, apply_dixon_coles, walk_forward_model_comparison,
     reliability_table, fit_binary_calibrator, apply_binary_calibrator,
-    calibrate_multiclass_holdout
+    calibrate_multiclass_holdout, prior_fixture_mask
 )
+
+
+class KickoffPrecisionTests(unittest.TestCase):
+    def test_date_only_target_excludes_all_same_day_history(self):
+        history = pd.DataFrame([
+            {"date": "2026-12-13T09:00:00Z", "kickoff_precision": "datetime"},
+            {"date": "2026-12-13", "kickoff_precision": "date"},
+            {"date": "2026-12-12", "kickoff_precision": "date"},
+        ])
+        mask = prior_fixture_mask(history, {
+            "date": pd.Timestamp("2026-12-13T00:00:00Z"),
+            "kickoff_precision": "date",
+        })
+        self.assertEqual(mask.tolist(), [False, False, True])
+
+    def test_exact_target_allows_only_verified_earlier_same_day_kickoffs(self):
+        history = pd.DataFrame([
+            {"date": "2026-12-13T09:00:00Z", "kickoff_precision": "datetime"},
+            {"date": "2026-12-13T16:00:00Z", "kickoff_precision": "datetime"},
+            {"date": "2026-12-13", "kickoff_precision": "local_time_timezone_unknown"},
+            {"date": "2026-12-12", "kickoff_precision": "date"},
+        ])
+        mask = prior_fixture_mask(history, {
+            "date": pd.Timestamp("2026-12-13T12:00:00Z"),
+            "kickoff_precision": "datetime",
+        })
+        self.assertEqual(mask.tolist(), [True, False, False, True])
 
 
 class ModelTests(unittest.TestCase):
