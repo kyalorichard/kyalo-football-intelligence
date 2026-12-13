@@ -10,7 +10,7 @@ export default function PaymentReturnPage(){
   const [state,setState]=useState<"checking"|"paid"|"pending"|"failed">("checking");
   const [detail,setDetail]=useState("Confirming your payment with the payment provider…");
 
-  useEffect(()=>{setTxRef(new URLSearchParams(window.location.search).get("tx_ref")??"");},[]);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);setTxRef(params.get("tx_ref")??params.get("OrderMerchantReference")??"");},[]);
 
   useEffect(()=>{
     if(!txRef)return;
