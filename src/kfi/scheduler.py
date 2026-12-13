@@ -23,8 +23,11 @@ LOG = logging.getLogger("kfi.scheduler")
 def daily_pipeline():
     """Refresh current-season catalogue, near-term fixtures and recent team history."""
     timezone = os.getenv("DEFAULT_TIMEZONE", "Africa/Nairobi")
+    catalogue_succeeded = False
+    date_sync_succeeded = False
     try:
         count = sync_fixture_catalog()
+        catalogue_succeeded = True
         report = get_last_catalog_report()
         LOG.info(
             "Catalogue refresh completed: %s fixtures retrieved; providers=%s",
@@ -39,11 +42,18 @@ def daily_pipeline():
         target = (date.today() + timedelta(days=offset)).isoformat()
         try:
             count = sync_date(target, timezone)
+            date_sync_succeeded = True
             total += count
             LOG.info("Synced %s fixtures for %s", count, target)
             time.sleep(1)
         except Exception:
             LOG.exception("Fixture sync failed for %s", target)
+
+    if not catalogue_succeeded and not date_sync_succeeded:
+        raise RuntimeError(
+            "Automated fixture refresh failed: catalogue import and all date-level provider syncs failed. "
+            "Review the preceding provider errors in the GitHub Actions log."
+        )
 
     df = load_fixtures()
     if df.empty or not {"status", "home_id", "away_id"}.issubset(df.columns):
