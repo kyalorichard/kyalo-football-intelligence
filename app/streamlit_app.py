@@ -39,7 +39,7 @@ from kfi.models import (
     calculate_elo_ratings
 )
 from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
-from kfi.team_identity import apply_team_aliases, build_team_registry, find_name_collisions
+from kfi.team_identity import (apply_team_aliases, build_team_registry, find_name_collisions,\n                               build_team_logo_registry, resolve_team_logo)
 from kfi.team_performance import team_performance_table, team_venue_performance, compare_team_performance
 from kfi.team_strength import build_team_strength_table
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
@@ -418,7 +418,7 @@ if page == "Daily predictions":
         with market_col:
             selected_market = st.selectbox("Rank predictions by market", list(market_labels), key="daily_market")
         with history_col:
-            minimum_history = st.select_slider("Minimum prior competition matches", options=[0, 10, 20, 30, 50, 75, 100], value=30)
+            minimum_history = st.select_slider("Minimum prior competition matches", options=[0, 5, 10, 20, 30, 50, 75, 100], value=10)
         with limit_col:
             max_fixtures = st.slider("Maximum fixtures", min_value=5, max_value=100, value=min(40, max(5, len(daily_fixtures))), step=5)
     if selected_competition != "All competitions":
@@ -431,6 +431,8 @@ if page == "Daily predictions":
     if st.button("Generate daily predictions", type="primary", use_container_width=True):
         records = []
         tracking_records = []
+        skipped_history = []
+        modelling_errors = []
         stat_context_all = pd.DataFrame()
         if not stat_history.empty and "fixture_id" in stat_history.columns:
             stat_context_all = stat_history.merge(
@@ -446,6 +448,13 @@ if page == "Daily predictions":
                     & (completed["fixture_id"] != fixture["fixture_id"])
                 ].copy()
                 if len(prior) < minimum_history:
+                    skipped_history.append({
+                        "Fixture": f'{fixture.get("home_team", "Home")} vs {fixture.get("away_team", "Away")}',
+                        "Competition": fixture.get("league", ""),
+                        "Available prior matches": len(prior),
+                        "Required": minimum_history,
+                        "Reason": "Below selected minimum history",
+                    })
                     continue
                 if stat_context_all.empty:
                     fixture_stats = stat_history
@@ -474,11 +483,26 @@ if page == "Daily predictions":
                         "Expected goals": f'{estimate["home_xg_model"]:.2f} - {estimate["away_xg_model"]:.2f}',
                         "Prior matches": estimate["history_n"],
                     })
-                except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                except Exception as exc:
+                    modelling_errors.append({
+                        "Fixture": f'{fixture.get("home_team", "Home")} vs {fixture.get("away_team", "Away")}',
+                        "Competition": fixture.get("league", ""),
+                        "Prior matches": len(prior),
+                        "Error": f"{type(exc).__name__}: {exc}",
+                    })
                     continue
         daily_result = pd.DataFrame(records)
         if daily_result.empty:
-            st.warning("No fixtures met the selected history requirement or could be modelled. Reduce the minimum-history threshold or collect more completed match history.")
+            st.warning("No forecasts were generated for the selected fixture slate.")
+            if skipped_history:
+                st.info(f"{len(skipped_history)} fixture(s) were excluded because they had fewer than {minimum_history} prior completed matches in the same competition.")
+                st.dataframe(pd.DataFrame(skipped_history), hide_index=True, use_container_width=True)
+            if modelling_errors:
+                st.error(f"{len(modelling_errors)} fixture(s) reached the model but failed during estimation. Review the technical diagnostics below.")
+                st.dataframe(pd.DataFrame(modelling_errors), hide_index=True, use_container_width=True)
+            if not skipped_history and not modelling_errors:
+                st.info("No fixture produced a forecast. Check that selected fixtures have valid team identifiers, competition IDs and dates, and that completed results are available before kick-off.")
+            st.caption("The model uses only completed matches available before each fixture's kick-off. It does not substitute future results or silently combine unrelated competitions.")
         else:
             daily_result["Selected market probability"] = daily_result[market_labels[selected_market]]
             daily_result = daily_result.sort_values("Selected market probability", ascending=False).reset_index(drop=True)
