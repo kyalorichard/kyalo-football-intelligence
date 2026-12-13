@@ -1,3 +1,4 @@
+import WorkspaceNav from "@/components/WorkspaceNav";
 import AdSlot from "@/components/AdSlot";
 
 const markets = [
@@ -11,11 +12,7 @@ const markets = [
 
 export default function HomePage() {
   return <main>
-    <nav className="nav">
-      <a className="brand" href="/">KFI<span>●</span></a>
-      <div className="navLinks"><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/coverage">Coverage</a><a href="/performance">Performance</a><a href="#markets">Markets</a></div>
-      <div className="navActions"><a className="login" href="/login">Sign in</a><a className="login" href="/signup">Get started</a></div>
-    </nav>
+    <WorkspaceNav />
     <section className="hero">
       <div className="eyebrow">STATISTICAL FOOTBALL INTELLIGENCE</div>
       <h1>See the match<br/><em>through the data.</em></h1>
