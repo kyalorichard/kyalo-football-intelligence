@@ -116,6 +116,11 @@ class MultiProviderNormalizationTests(unittest.TestCase):
             "score": {"fullTime": {"home": 2, "away": 1}},
         })
         self.assertEqual(openfootball_row["match_key"], football_data_row["match_key"])
+        self.assertEqual(openfootball_row["home_id"], football_data_row["home_id"])
+        self.assertEqual(openfootball_row["away_id"], football_data_row["away_id"])
+        self.assertEqual(openfootball_row["league_id"], football_data_row["league_id"])
+        self.assertEqual(football_data_row["source_home_id"], 10)
+        self.assertEqual(football_data_row["source_away_id"], 20)
 
 
 if __name__ == "__main__":
