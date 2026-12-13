@@ -16,7 +16,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 
 KFI now supports a provider-independent ingestion layer:
 
-- **OpenFootball** is the default no-token source. Its football.json datasets are published under CC0 and contain fixtures/results for selected competitions. Dataset coverage and update cadence vary; the JSON mirror documents daily generation for current-season files.
+- **OpenFootball** is the default no-token source. KFI's default historical target is the current season plus four preceding seasons (five seasons total), using a season-specific competition catalogue verified against the upstream repository. Competition availability varies by season, so this is not a claim of five complete seasons for every league or worldwide coverage. The football.json datasets are published under CC0 and contain fixtures/results for selected competitions. Dataset update cadence varies; the JSON mirror documents daily generation for current-season files.
 - **football-data.org v4** is optional. Register for a token and add `FOOTBALL_DATA_TOKEN` to Streamlit Secrets. Its Free tier currently lists 12 competitions, basic fixtures/results/tables and 10 calls per minute; verify current limits before production use.
 - **API-Football** remains an opt-in adapter, but is not called by default. Set `KFI_DATA_PROVIDERS` explicitly to include it only when account access is valid.
 
