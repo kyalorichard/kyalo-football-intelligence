@@ -120,11 +120,20 @@ def predictions(
     items = []
     for row in rows:
         p = row["payload"]
-        items.append({k: p.get(k) for k in (
+        probabilities = {
+            "Home": p.get("p_home", 0),
+            "Draw": p.get("p_draw", 0),
+            "Away": p.get("p_away", 0),
+        }
+        prediction = max(probabilities, key=probabilities.get) if any(probabilities.values()) else None
+        item = {k: p.get(k) for k in (
             "prediction_id", "fixture_id", "generated_at_utc", "model_version",
-            "home_team", "away_team", "league", "date", "prediction_1x2",
-            "over_2_5_probability", "btts_yes_probability"
-        ) if p.get(k) is not None})
+            "home_team", "away_team", "competition", "fixture_date",
+            "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes"
+        ) if p.get(k) is not None}
+        if prediction:
+            item["prediction_1x2"] = prediction
+        items.append(item)
     return {"items": items, "count": len(items)}
 
 
