@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     allowed_origins: str = "http://localhost:3000"
     app_version: str = "0.3.0"
+    payments_enabled: bool = False
     pesapal_consumer_key: str = ""
     pesapal_consumer_secret: str = ""
     pesapal_base_url: str = "https://cybqa.pesapal.com/pesapalv3"
@@ -180,7 +181,7 @@ def public_plans():
         "professional": "Professional",
         "vip": "VIP",
     }
-    return {"currency": "KES", "items": [
+    return {"currency": "KES", "payments_enabled": settings.payments_enabled, "items": [
         {"id": key, "name": labels[key], "amount": int(prices[key])}
         for key in labels if key in prices and str(prices[key]).isdigit()
     ]}
@@ -218,16 +219,6 @@ async def _pesapal_token(client: httpx.AsyncClient) -> str:
     return token
 
 
-@app.get("/v1/plans")
-def public_plans():
-    prices = _json_setting(settings.kfi_plan_prices_kes_json)
-    labels = {"starter": "Starter", "professional": "Professional", "vip": "VIP"}
-    return {"currency": "KES", "items": [
-        {"id": key, "name": labels[key], "amount": int(prices[key])}
-        for key in labels if key in prices and str(prices[key]).isdigit()
-    ]}
-
-
 @app.post("/v1/payments/checkout")
 async def create_checkout(
     request: CheckoutRequest,
@@ -235,6 +226,8 @@ async def create_checkout(
     conn=Depends(db_connection),
 ):
     """Create a Pesapal hosted order using a server-controlled KES amount."""
+    if not settings.payments_enabled:
+        raise HTTPException(status_code=503, detail="Online payments are not enabled yet. KFI memberships can be prepared while merchant onboarding is completed.")
     plan = request.plan.strip().lower()
     prices = _json_setting(settings.kfi_plan_prices_kes_json)
     if plan not in {"starter", "professional", "vip"} or plan not in prices:
