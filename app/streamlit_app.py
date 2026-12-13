@@ -314,7 +314,7 @@ with st.sidebar:
             with st.spinner("Importing available season fixtures and recent results from configured providers…"):
                 count = sync_fixture_catalog()
             get_data.clear()
-            st.success(f"Fixture catalogue refreshed: {count:,} records retrieved across the configured five-season target.")
+            st.success(f"Fixture catalogue refreshed: {count:,} records retrieved from the configured current-season datasets.")
             st.session_state["kfi_catalog_import_report"] = getattr(ingest_module, "get_last_catalog_report", lambda: {})()
             st.rerun()
         except Exception as exc:
