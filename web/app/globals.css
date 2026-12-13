@@ -49,3 +49,29 @@
 
 .navActions{display:flex;align-items:center;gap:10px}
 @media(max-width:700px){.navActions{gap:7px}.navActions .login{padding:8px 10px;font-size:12px}}
+
+.matchLink{display:inline-block;color:var(--green);font-size:11px;font-weight:700;text-decoration:none;margin-top:5px}
+.backLink{display:inline-block;color:var(--green);font-size:13px;text-decoration:none;margin:-25px 0 30px}
+.matchPage h2{margin-top:12px}
+.versus{color:var(--muted);font-weight:400}
+.matchScore{font:800 28px Manrope;color:var(--green);margin:22px 0}
+.matchPanel{margin-top:24px;padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.matchPanel h3{font:700 20px Manrope;margin:9px 0 18px}
+.matchPanelHead{display:flex;align-items:center;justify-content:space-between;gap:15px}
+.matchPanelHead>span{font-size:11px;color:var(--muted)}
+.matchMetrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.matchMetric{padding:17px;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:9px}
+.matchMetric small,.performanceStats small{font-size:11px;color:var(--muted)}
+.matchMetric strong{font:800 24px Manrope;color:var(--green)}
+.marketProbabilityGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.marketProbability{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--line);border-radius:9px}
+.marketProbability span{font-size:12px;color:var(--muted)}
+.marketProbability strong{font:700 18px Manrope;color:var(--green)}
+.topScores{font-size:13px;color:var(--muted);margin-top:18px}
+.performanceStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:30px 0}
+.performanceStats>div{display:flex;flex-direction:column;gap:8px;padding:22px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.performanceStats strong{font:800 30px Manrope;color:var(--green)}
+.performanceStats span,.performanceMarket small{font-size:11px;color:var(--muted)}
+.performanceMarket{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
+.performanceMarket span{font-size:13px}.performanceMarket strong{color:var(--green)}.performanceMarket small{min-width:100px;text-align:right}
+@media(max-width:650px){.matchMetrics,.marketProbabilityGrid,.performanceStats{grid-template-columns:1fr}.matchPanelHead{align-items:flex-start;flex-direction:column}.performanceMarket{flex-wrap:wrap}}
