@@ -57,26 +57,22 @@ class IngestionOrchestrationTests(unittest.TestCase):
                 sync_date("2026-12-13", "UTC")
 
 
-    def test_sync_team_history_uses_timezone_alias_for_retrieval_timestamp(self):
+    def test_sync_team_history_skips_providers_without_team_history_endpoint(self):
         from unittest.mock import patch
         from kfi import ingest
 
         class FakeOpenFootball:
             source_name = "openfootball"
             def historical_fixtures(self):
-                return [{
-                    "fixture_id": 123, "match_key": "test-key", "date": "2026-12-12",
-                    "home_team": "A", "away_team": "B", "status": "FT",
-                    "home_goals": 1, "away_goals": 0,
-                }]
+                raise AssertionError("Team-history action must not redownload the full catalogue.")
 
         with patch.object(ingest, "get_configured_providers", return_value=[FakeOpenFootball()]), \
              patch.object(ingest, "save_fixtures") as save_fixtures, \
-             patch.object(ingest, "save_stats"):
+             patch.object(ingest, "save_stats") as save_stats:
             fixture_count, stat_count = ingest.sync_team_history([1], include_stats=False)
-        self.assertEqual(fixture_count, 1)
-        self.assertEqual(stat_count, 0)
-        self.assertIn("retrieved_at_utc", save_fixtures.call_args.args[0][0])
+        self.assertEqual((fixture_count, stat_count), (0, 0))
+        save_fixtures.assert_not_called()
+        save_stats.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
