@@ -8,7 +8,15 @@ type Performance = {
   evaluated_1x2?: number;
   accuracy_1x2: number | null;
   brier_score_1x2: number | null;
-  markets: Record<string, { evaluated: number; accuracy: number | null }>;
+  log_loss_1x2?: number | null;
+  markets: Record<string, { evaluated: number; accuracy: number | null; brier_score?: number | null; log_loss?: number | null }>;
+  chronological_evaluation?: {
+    method: string;
+    development_count: number;
+    holdout_count: number;
+    holdout: { evaluated: number; accuracy: number | null; brier_score: number | null; log_loss: number | null };
+  };
+  calibration?: { status: string; method: string; minimum_settled_samples_for_calibrator: number; note: string };
   message: string;
 };
 
@@ -50,11 +58,23 @@ export default function PerformancePage() {
         <div className="performanceStats">
           <div><small>1X2 accuracy</small><strong>{pct(data.accuracy_1x2)}</strong><span>{data.evaluated_1x2 ?? 0} evaluated forecasts</span></div>
           <div><small>Mean Brier score</small><strong>{data.brier_score_1x2?.toFixed(3) ?? "—"}</strong><span>Lower is better; range 0–1 for this normalized score</span></div>
+          <div><small>Multiclass log loss</small><strong>{data.log_loss_1x2?.toFixed(3) ?? "—"}</strong><span>Lower is better</span></div>
           <div><small>Settled forecasts</small><strong>{data.settled_predictions}</strong><span>Reconciled against completed results</span></div>
         </div>
         <div className="matchPanel"><div className="eyebrow">OTHER MARKET EVALUATION</div><h3>Market-level accuracy</h3>
           {Object.entries(data.markets ?? {}).map(([key, value]) => <div className="performanceMarket" key={key}><span>{key === "over_2_5" ? "Over 2.5 goals" : "Both teams to score"}</span><strong>{pct(value.accuracy)}</strong><small>{value.evaluated} evaluated</small></div>)}
         </div>
+        {data.chronological_evaluation && <div className="matchPanel">
+          <div className="eyebrow">OUT-OF-TIME EVALUATION</div><h3>Chronological holdout</h3>
+          <p>{data.chronological_evaluation.method}</p>
+          <div className="performanceMarket"><span>Holdout accuracy</span><strong>{pct(data.chronological_evaluation.holdout.accuracy)}</strong><small>{data.chronological_evaluation.holdout_count} forecasts</small></div>
+          <div className="performanceMarket"><span>Holdout Brier score</span><strong>{data.chronological_evaluation.holdout.brier_score?.toFixed(3) ?? "—"}</strong></div>
+          <div className="performanceMarket"><span>Holdout log loss</span><strong>{data.chronological_evaluation.holdout.log_loss?.toFixed(3) ?? "—"}</strong></div>
+        </div>}
+        {data.calibration && <div className="matchPanel">
+          <div className="eyebrow">PROBABILITY CALIBRATION</div><h3>Calibration status: diagnostic only</h3>
+          <p>{data.calibration.note}</p><small>Minimum engineering gate: {data.calibration.minimum_settled_samples_for_calibrator} settled observations. No calibration transform is currently applied.</small>
+        </div>}
         <p className="fine">{data.message} Metrics describe historical sample performance and do not guarantee future outcomes.</p>
       </>}
   </main>;
