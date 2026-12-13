@@ -662,6 +662,14 @@ def require_admin(user: UserContext = Depends(current_user), conn=Depends(db_con
     return user
 
 
+def require_admin_roles(*allowed_roles):
+    def dependency(admin: UserContext = Depends(require_admin)) -> UserContext:
+        if admin.plan != "super_admin" and admin.plan not in allowed_roles:
+            raise HTTPException(status_code=403, detail="Your administrator role does not permit this operation.")
+        return admin
+    return dependency
+
+
 def _admin_audit(conn, actor: UserContext, action: str, entity_type: str,
                  entity_id: str | None = None, details: dict | None = None):
     conn.execute(
@@ -692,12 +700,44 @@ def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_c
     return {"role": admin.plan, "metrics": dict(counts), "currency": "KES"}
 
 
+@app.get("/v1/admin/customers")
+def admin_customers(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "support_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT user_id,
+                  COUNT(*) FILTER (WHERE source = 'subscription') AS subscription_records,
+                  COUNT(*) FILTER (WHERE source = 'payment' AND status = 'paid') AS paid_orders,
+                  COALESCE(SUM(amount_minor) FILTER (WHERE source = 'payment' AND status = 'paid'), 0) AS lifetime_paid_minor,
+                  MAX(currency) FILTER (WHERE source = 'payment' AND status = 'paid') AS currency,
+                  MAX(plan) FILTER (WHERE source = 'subscription') AS latest_plan,
+                  MAX(status) FILTER (WHERE source = 'subscription') AS latest_subscription_status,
+                  MIN(created_at) AS first_seen_at,
+                  MAX(created_at) AS last_seen_at
+           FROM (
+             SELECT user_id, 'subscription'::text AS source, NULL::text AS status,
+                    plan, NULL::bigint AS amount_minor, NULL::char(3) AS currency, created_at
+             FROM kfi_subscriptions
+             UNION ALL
+             SELECT user_id, 'payment'::text AS source, status, plan,
+                    amount_minor, currency, created_at
+             FROM kfi_payment_orders
+           ) records
+           GROUP BY user_id ORDER BY last_seen_at DESC LIMIT %s OFFSET %s""",
+        (limit, offset),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+
+
 @app.get("/v1/admin/subscriptions")
 def admin_subscriptions(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=100000),
     status: str | None = Query(default=None, max_length=20),
-    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+    admin: UserContext = Depends(require_admin_roles("finance_admin", "operations_admin", "support_admin")), conn=Depends(db_connection),
 ):
     rows = conn.execute(
         """SELECT s.id, s.user_id, s.provider, s.plan, s.status, s.currency,
@@ -714,7 +754,7 @@ def admin_subscriptions(
 @app.patch("/v1/admin/subscriptions/{subscription_id}")
 def admin_update_subscription(
     subscription_id: uuid.UUID, request: AdminSubscriptionUpdate,
-    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+    admin: UserContext = Depends(require_admin_roles("finance_admin", "operations_admin")), conn=Depends(db_connection),
 ):
     changes = request.model_dump(exclude_unset=True)
     if not changes:
@@ -745,7 +785,7 @@ def admin_payments(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=100000),
     status: str | None = Query(default=None, max_length=20),
-    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+    admin: UserContext = Depends(require_admin_roles("finance_admin", "support_admin")), conn=Depends(db_connection),
 ):
     rows = conn.execute(
         """SELECT id, user_id, provider, tx_ref, plan, amount_minor, currency,
@@ -759,7 +799,7 @@ def admin_payments(
 
 
 @app.get("/v1/admin/ad-campaigns")
-def admin_ad_campaigns(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
+def admin_ad_campaigns(admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection)):
     rows = conn.execute(
         """SELECT * FROM kfi_ad_campaigns ORDER BY created_at DESC LIMIT 500"""
     ).fetchall()
@@ -769,7 +809,7 @@ def admin_ad_campaigns(admin: UserContext = Depends(require_admin), conn=Depends
 @app.post("/v1/admin/ad-campaigns", status_code=201)
 def admin_create_campaign(
     request: AdminCampaignCreate,
-    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection),
 ):
     values = request.model_dump()
     if not values["name"].strip() or not values["headline"].strip():
@@ -801,7 +841,7 @@ def admin_create_campaign(
 @app.patch("/v1/admin/ad-campaigns/{campaign_id}")
 def admin_update_campaign(
     campaign_id: uuid.UUID, request: AdminCampaignUpdate,
-    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection),
 ):
     changes = request.model_dump(exclude_unset=True)
     allowed = {"name", "advertiser", "placement", "format", "creative_url", "destination_url",
@@ -829,7 +869,7 @@ def admin_update_campaign(
 
 
 @app.get("/v1/admin/services")
-def admin_services(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
+def admin_services(admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection)):
     rows = conn.execute("SELECT * FROM kfi_service_catalog ORDER BY display_order, name").fetchall()
     return {"items": [dict(row) for row in rows]}
 
@@ -837,7 +877,7 @@ def admin_services(admin: UserContext = Depends(require_admin), conn=Depends(db_
 @app.patch("/v1/admin/services/{service_id}")
 def admin_update_service(
     service_id: uuid.UUID, request: AdminServiceUpdate,
-    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+    admin: UserContext = Depends(require_admin_roles("operations_admin")), conn=Depends(db_connection),
 ):
     changes = request.model_dump(exclude_unset=True)
     if not changes:
@@ -866,7 +906,7 @@ def admin_update_service(
 @app.get("/v1/admin/audit-log")
 def admin_audit_log(
     limit: int = Query(default=100, ge=1, le=500),
-    admin: UserContext = Depends(require_admin), conn=Depends(db_connection),
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")), conn=Depends(db_connection),
 ):
     rows = conn.execute(
         """SELECT actor_user_id, action, entity_type, entity_id, details, created_at
