@@ -9,14 +9,24 @@ on:
       - "api/**"
       - "web/**"
       - "database/**"
+      - "src/**"
+      - "tests/**"
+      - "requirements*.txt"
       - ".github/workflows/commercial-platform.yml"
+      - ".github/workflows/fixture-refresh.yml"
+      - ".github/workflows/commercial-workers.yml"
   push:
     branches: [main, development]
     paths:
       - "api/**"
       - "web/**"
       - "database/**"
+      - "src/**"
+      - "tests/**"
+      - "requirements*.txt"
       - ".github/workflows/commercial-platform.yml"
+      - ".github/workflows/fixture-refresh.yml"
+      - ".github/workflows/commercial-workers.yml"
 
 permissions:
   contents: read
