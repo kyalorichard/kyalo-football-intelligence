@@ -77,12 +77,12 @@ export default function PerformancePage() {
         <div className="matchPanel">
           <div className="eyebrow">MODEL INTELLIGENCE</div><h3>Competition comparison (1X2)</h3>
           {(data.competition_comparison_1x2 ?? []).length === 0 ? <p>No competition-level settled forecasts yet.</p> :
-            <div className="tableWrap"><table><thead><tr><th>Competition</th><th>Evaluated</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Sample</th></tr></thead><tbody>
+            <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Competition</th><th>Evaluated</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Sample</th></tr></thead><tbody>
               {(data.competition_comparison_1x2 ?? []).map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.evaluated}</td><td>{pct(row.accuracy)}</td><td>{row.brier_score?.toFixed(3) ?? "—"}</td><td>{row.log_loss?.toFixed(3) ?? "—"}</td><td>{row.sample_status === "reviewable_sample" ? "≥30" : "Limited"}</td></tr>)}
             </tbody></table></div>}
           <h3>Model-version comparison (1X2)</h3>
           {(data.model_comparison_1x2 ?? []).length === 0 ? <p>No model-version comparisons yet.</p> :
-            <div className="tableWrap"><table><thead><tr><th>Model version</th><th>Evaluated</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Sample</th></tr></thead><tbody>
+            <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Model version</th><th>Evaluated</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Sample</th></tr></thead><tbody>
               {(data.model_comparison_1x2 ?? []).map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.evaluated}</td><td>{pct(row.accuracy)}</td><td>{row.brier_score?.toFixed(3) ?? "—"}</td><td>{row.log_loss?.toFixed(3) ?? "—"}</td><td>{row.sample_status === "reviewable_sample" ? "≥30" : "Limited"}</td></tr>)}
             </tbody></table></div>}
           <p className="fine">{data.comparison_note}</p>
