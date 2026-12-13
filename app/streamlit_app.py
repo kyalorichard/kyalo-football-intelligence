@@ -18,8 +18,10 @@ import kfi.ingest as ingest_module
 from kfi.providers import configured_provider_names
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
-    reliability_table, calibrate_multiclass_holdout, prior_fixture_mask
+    reliability_table, calibrate_multiclass_holdout, prior_fixture_mask,
+    calculate_elo_ratings
 )
+from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
 from kfi.storage import (load_fixtures, load_stats, save_performance_records, load_performance_records,
                          save_prediction_records, load_prediction_records, reconcile_prediction_records)
 
@@ -227,7 +229,7 @@ with st.sidebar:
     st.caption("Football analytics platform")
     page = st.radio(
         "WORKSPACE",
-        ["Daily predictions", "Prediction centre", "Prediction tracking", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"],
+        ["Daily predictions", "Prediction centre", "Prediction tracking", "Executive overview", "Match intelligence", "Competition & team intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"],
         label_visibility="visible",
     )
     st.divider()
@@ -829,6 +831,101 @@ elif page == "Match intelligence":
     st.plotly_chart(score_fig, use_container_width=True)
     st.info(f"Model specification: {pred['model_status']}. Training sample: {pred['history_n']} prior same-competition matches. This is an uncalibrated research baseline, not a certainty.")
     st.download_button("Download match analysis (CSV)",pd.DataFrame([pred]).to_csv(index=False),file_name=f"kfi_match_{chosen_id}.csv",mime="text/csv")
+
+elif page == "Competition & team intelligence":
+    st.subheader("Competition and team intelligence")
+    st.write("Explore standings, team form, scoring profiles and Elo strength derived from completed, scored matches. Rankings are descriptive and are not forecasts.")
+    if completed.empty:
+        st.info("No completed scored matches are available for competition analysis.")
+        st.stop()
+
+    competition_frame = completed.copy()
+    if "league" not in competition_frame:
+        st.warning("Competition names are not available in the stored fixture data.")
+        st.stop()
+    competition_frame["league"] = competition_frame["league"].fillna("Competition not specified")
+    if "country" not in competition_frame:
+        competition_frame["country"] = None
+    competition_frame["country"] = competition_frame["country"].fillna("Country not specified")
+    competition_frame["competition_label"] = competition_frame["country"].astype(str) + " · " + competition_frame["league"].astype(str)
+    competition_labels = sorted(competition_frame["competition_label"].unique().tolist())
+    chosen_competition = st.selectbox("Competition", competition_labels, key="team_intel_competition")
+    comp = competition_frame[competition_frame["competition_label"] == chosen_competition].copy()
+    comp = comp.sort_values("date", kind="stable")
+    standings = build_competition_table(comp)
+
+    if standings.empty:
+        st.info("This competition has no completed, scored matches.")
+        st.stop()
+
+    latest_date = comp["date"].max()
+    st.caption(f"{chosen_competition} · {len(comp):,} completed matches · latest result {latest_date.strftime('%d %b %Y') if pd.notna(latest_date) else 'unknown'}")
+    tab_standings, tab_team, tab_venue = st.tabs(["Competition table", "Team profile", "Home / away analysis"])
+
+    with tab_standings:
+        st.markdown("### Results-based competition table")
+        st.dataframe(standings, use_container_width=True, hide_index=True)
+        st.caption("Points: 3 for a win, 1 for a draw, 0 for a loss. This is a table reconstructed from the imported completed results, not an official league table; incomplete competition coverage can change rankings.")
+        st.download_button("Download competition table", standings.to_csv(index=False), file_name="kfi_competition_table.csv", mime="text/csv")
+
+    team_options = sorted(set(comp["home_team"].dropna().astype(str)) | set(comp["away_team"].dropna().astype(str)))
+    with tab_team:
+        selected_team = st.selectbox("Team", team_options, key="team_intel_profile_team")
+        team_history = build_team_match_history(comp, selected_team)
+        if team_history.empty:
+            st.info("No completed match history is available for this team.")
+        else:
+            form = team_form_summary(team_history)
+            recent = team_history.head(5)
+            form_string = "  ·  ".join(recent["Result"].tolist())
+            # Build competition-local Elo IDs from normalized team names so
+            # provider-specific numeric IDs are not mixed or compared directly.
+            elo_matches = comp.copy()
+            all_names = pd.concat([elo_matches["home_team"], elo_matches["away_team"]]).astype(str)
+            name_keys = all_names.str.lower().str.replace(r"[^a-z0-9]+", " ", regex=True).str.strip()
+            id_map = {name: idx + 1 for idx, name in enumerate(sorted(name_keys.unique()))}
+            elo_matches["home_id"] = elo_matches["home_team"].astype(str).str.lower().str.replace(r"[^a-z0-9]+", " ", regex=True).str.strip().map(id_map)
+            elo_matches["away_id"] = elo_matches["away_team"].astype(str).str.lower().str.replace(r"[^a-z0-9]+", " ", regex=True).str.strip().map(id_map)
+            ratings = calculate_elo_ratings(elo_matches)
+            selected_key = selected_team.lower()
+            selected_norm = pd.Series([selected_key]).str.replace(r"[^a-z0-9]+", " ", regex=True).str.strip().iloc[0]
+            selected_elo = ratings.get(id_map.get(selected_norm), 1500.0)
+            last5 = team_history.head(5)
+            wins = int(last5["Result"].eq("W").sum())
+            draws = int(last5["Result"].eq("D").sum())
+            losses = int(last5["Result"].eq("L").sum())
+            k1, k2, k3, k4, k5 = st.columns(5)
+            k1.metric("Matches analysed", f"{len(team_history):,}")
+            k2.metric("Last 5 form", f"{wins}W · {draws}D · {losses}L")
+            k3.metric("Goals scored", f"{int(team_history['GF'].sum()):,}")
+            k4.metric("Goals conceded", f"{int(team_history['GA'].sum()):,}")
+            k5.metric("Elo rating", f"{selected_elo:.0f}")
+            st.markdown("### Recent form windows")
+            st.dataframe(form, use_container_width=True, hide_index=True)
+            st.caption(f"Most recent results: {form_string or 'Not enough matches'}. Elo starts at 1500 and uses the platform's provisional K-factor and home advantage; it is a descriptive rating, not a calibrated probability.")
+            st.markdown("### Recent match history")
+            history_view = team_history[["date", "Venue", "Opponent", "GF", "GA", "Result", "Points", "Clean sheet", "BTTS", "Over 2.5"]].copy()
+            st.dataframe(history_view.head(30), use_container_width=True, hide_index=True)
+            st.download_button("Download team match history", history_view.to_csv(index=False), file_name="kfi_team_match_history.csv", mime="text/csv")
+
+    with tab_venue:
+        venue_rows = []
+        for venue_name, team_col, gf_col, ga_col in [
+            ("Home", "home_team", "home_goals", "away_goals"),
+            ("Away", "away_team", "away_goals", "home_goals"),
+        ]:
+            side = comp.groupby(team_col).agg(
+                Matches=("fixture_id", "nunique") if "fixture_id" in comp else (team_col, "size"),
+                Goals_for=(gf_col, "sum"), Goals_against=(ga_col, "sum"),
+            ).reset_index().rename(columns={team_col: "Team"})
+            side["Venue"] = venue_name
+            side["Goal difference"] = side["Goals_for"] - side["Goals_against"]
+            venue_rows.append(side)
+        venue_table = pd.concat(venue_rows, ignore_index=True)
+        st.markdown("### Home and away scoring profiles")
+        st.dataframe(venue_table.sort_values(["Venue", "Goal difference"], ascending=[True, False]), use_container_width=True, hide_index=True)
+        st.caption("Home and away figures are computed separately from completed scored fixtures in the selected competition.")
+        st.download_button("Download home / away profiles", venue_table.to_csv(index=False), file_name="kfi_home_away_profiles.csv", mime="text/csv")
 
 elif page == "Scientific laboratory":
     st.subheader("Scientific analysis laboratory")
