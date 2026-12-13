@@ -525,12 +525,10 @@ def prediction_performance(conn=Depends(db_connection)):
     split = int(len(valid_rows) * 0.7)
     holdout = evaluate_1x2(valid_rows[split:]) if len(valid_rows) - split else evaluate_1x2([])
     market_stats = {}
-    for market, actual_key, probability_key in (
-        ("over_2_5", "actual_over_2_5", "p_over_2_5"),
-        ("btts_yes", "actual_btts_yes", "p_btts_yes"),
-    ):
+
+    def evaluate_binary_market(items, actual_key, probability_key):
         evaluated, correct, briers, losses = 0, 0, [], []
-        for item in settled:
+        for item in items:
             actual = item.get(actual_key)
             try:
                 probability = float(item.get(probability_key))
@@ -543,13 +541,51 @@ def prediction_performance(conn=Depends(db_connection)):
             evaluated += 1
             correct += int((probability >= 0.5) == actual_bool)
             briers.append((probability - target) ** 2)
-            losses.append(-__import__("math").log(max(1e-12, probability if target else 1 - probability)))
-        market_stats[market] = {
+            losses.append(-__import__("math").log(
+                max(1e-12, probability if target else 1 - probability)
+            ))
+        return {
             "evaluated": evaluated,
             "accuracy": correct / evaluated if evaluated else None,
             "brier_score": sum(briers) / evaluated if evaluated else None,
             "log_loss": sum(losses) / evaluated if evaluated else None,
         }
+
+    for threshold in ("0_5", "1_5", "2_5", "3_5", "4_5", "5_5"):
+        for direction in ("over", "under"):
+            market = f"{direction}_{threshold}"
+            market_stats[market] = evaluate_binary_market(
+                settled, f"actual_{market}", f"p_{market}"
+            )
+    market_stats["btts_yes"] = evaluate_binary_market(
+        settled, "actual_btts_yes", "p_btts_yes"
+    )
+    market_stats["btts_no"] = evaluate_binary_market(
+        settled, "actual_btts_no", "p_btts_no"
+    )
+    for market in ("double_chance_1x", "double_chance_x2", "double_chance_12"):
+        market_stats[market] = evaluate_binary_market(
+            settled, f"actual_{market}", f"p_{market}"
+        )
+
+    exact_evaluated = exact_correct = 0
+    for item in settled:
+        actual_score = item.get("actual_correct_score")
+        candidates = item.get("top_score_candidates") or item.get("score_candidates") or []
+        if not actual_score or not isinstance(candidates, list):
+            continue
+        exact_evaluated += 1
+        candidate_scores = {
+            f"{candidate.get('home_goals')}-{candidate.get('away_goals')}"
+            for candidate in candidates if isinstance(candidate, dict)
+            and candidate.get("home_goals") is not None and candidate.get("away_goals") is not None
+        }
+        exact_correct += int(str(actual_score) in candidate_scores)
+    market_stats["correct_score_top_candidates"] = {
+        "evaluated": exact_evaluated,
+        "top_candidate_hit_rate": exact_correct / exact_evaluated if exact_evaluated else None,
+        "note": "Hit rate among stored candidate score lists; no score-probability scoring is inferred.",
+    }
 
     def grouped_1x2(group_key):
         groups = {}
