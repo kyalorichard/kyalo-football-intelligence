@@ -82,9 +82,9 @@ Never put service-role keys or payment secrets in `NEXT_PUBLIC_*` variables.
 
 
 ## Kenya payments implementation update
-- Primary provider selected: Flutterwave Kenya, using hosted checkout with KES `card, mpesa` options.
-- Alternative provider: Pesapal; IntaSend retained as a fee benchmark.
-- Added `POST /v1/payments/checkout`, owner-scoped payment status, and signed Flutterwave webhook processing with independent transaction verification.
-- Added the `kfi_payment_orders` migration and a Next.js subscription checkout and payment-return experience.
-- Initial payment grants 30 days. Renewals are manual until the Kenyan merchant account confirms KES recurring card-plan support; do not assume that a generic payment plan ID is valid for KES.
-- See `docs/KFI_PAYMENT_INTEGRATION.md` for merchant onboarding, fee assumptions, settlement and launch gates.
+- Primary provider selected: Pesapal Limited, which appears in the CBK authorized PSP directory reviewed for this project.
+- Flutterwave is a conditional alternative only after written confirmation of its applicable Kenyan authorization/acquiring arrangement.
+- Added Pesapal API 3.0 authentication, hosted checkout, order tracking, IPN registration utility and server-side transaction-status verification.
+- Added `kfi_payment_orders` migration and a Next.js subscription checkout and payment-return experience.
+- Initial payment grants 30 days. Renewals are manual in the first release; recurring card subscriptions require explicit customer opt-in and merchant sandbox testing.
+- See `docs/KFI_PAYMENT_INTEGRATION.md` for merchant onboarding, settlement, fees and launch gates.
