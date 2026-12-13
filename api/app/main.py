@@ -1367,6 +1367,27 @@ def account(user: UserContext = Depends(current_user), conn=Depends(db_connectio
     }
 
 
+
+@app.get("/v1/account/requests")
+def account_commercial_requests(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    """Return only this customer's cancellation and refund request history."""
+    cancellations = conn.execute(
+        """SELECT id,subscription_id,reason,status,reviewed_at,review_note,created_at
+           FROM kfi_subscription_cancellation_requests
+           WHERE user_id=%s ORDER BY created_at DESC LIMIT 50""", (user.id,),
+    ).fetchall()
+    refunds = conn.execute(
+        """SELECT r.id,r.payment_order_id,r.reason,r.status,r.reviewed_at,
+                  r.review_note,r.provider_refund_reference,r.created_at,
+                  p.tx_ref,p.amount_minor,p.currency
+           FROM kfi_refund_requests r
+           JOIN kfi_payment_orders p ON p.id=r.payment_order_id
+           WHERE r.user_id=%s ORDER BY r.created_at DESC LIMIT 50""", (user.id,),
+    ).fetchall()
+    return {"cancellations":[dict(row) for row in cancellations],
+            "refunds":[dict(row) for row in refunds]}
+
+
 @app.get("/v1/notifications")
 def list_my_notifications(
     limit: int = Query(default=50, ge=1, le=100),
