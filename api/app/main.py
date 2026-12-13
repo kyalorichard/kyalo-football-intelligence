@@ -23,9 +23,10 @@ class Settings(BaseSettings):
     supabase_anon_key: str = ""
     allowed_origins: str = "http://localhost:3000"
     app_version: str = "0.2.0"
-    flutterwave_secret_key: str = ""
-    flutterwave_secret_hash: str = ""
-    flutterwave_base_url: str = "https://api.flutterwave.com/v3"
+    pesapal_consumer_key: str = ""
+    pesapal_consumer_secret: str = ""
+    pesapal_base_url: str = "https://cybqa.pesapal.com/pesapalv3"
+    pesapal_ipn_id: str = ""
     web_base_url: str = "http://localhost:3000"
     kfi_plan_prices_kes_json: str = "{}"
 
@@ -191,6 +192,7 @@ def public_plans():
 class CheckoutRequest(BaseModel):
     plan: str
     customer_name: str | None = None
+    phone_number: str | None = None
 
 
 def _json_setting(raw: str) -> dict:
@@ -201,11 +203,32 @@ def _json_setting(raw: str) -> dict:
         return {}
 
 
-def _flutterwave_headers() -> dict[str, str]:
-    if not settings.flutterwave_secret_key:
-        raise HTTPException(status_code=503, detail="Flutterwave is not configured.")
-    return {"Authorization": f"Bearer {settings.flutterwave_secret_key}",
-            "Content-Type": "application/json"}
+async def _pesapal_token(client: httpx.AsyncClient) -> str:
+    if not settings.pesapal_consumer_key or not settings.pesapal_consumer_secret:
+        raise HTTPException(status_code=503, detail="Pesapal merchant credentials are not configured.")
+    response = await client.post(
+        f"{settings.pesapal_base_url.rstrip('/')}/api/Auth/RequestToken",
+        json={
+            "consumer_key": settings.pesapal_consumer_key,
+            "consumer_secret": settings.pesapal_consumer_secret,
+        },
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+    )
+    body = response.json()
+    token = body.get("token")
+    if response.status_code >= 400 or not token:
+        raise HTTPException(status_code=502, detail="Pesapal authentication failed.")
+    return token
+
+
+@app.get("/v1/plans")
+def public_plans():
+    prices = _json_setting(settings.kfi_plan_prices_kes_json)
+    labels = {"starter": "Starter", "professional": "Professional", "vip": "VIP"}
+    return {"currency": "KES", "items": [
+        {"id": key, "name": labels[key], "amount": int(prices[key])}
+        for key in labels if key in prices and str(prices[key]).isdigit()
+    ]}
 
 
 @app.post("/v1/payments/checkout")
@@ -214,7 +237,7 @@ async def create_checkout(
     user: UserContext = Depends(current_user),
     conn=Depends(db_connection),
 ):
-    """Create a server-priced KES checkout. The browser never supplies the amount."""
+    """Create a Pesapal hosted order using a server-controlled KES amount."""
     plan = request.plan.strip().lower()
     prices = _json_setting(settings.kfi_plan_prices_kes_json)
     if plan not in {"starter", "professional", "vip"} or plan not in prices:
@@ -225,54 +248,66 @@ async def create_checkout(
         raise HTTPException(status_code=503, detail="The configured subscription price is invalid.")
     if amount <= 0:
         raise HTTPException(status_code=503, detail="The configured subscription price is invalid.")
+    if not user.email:
+        raise HTTPException(status_code=400, detail="Your account needs an email address before checkout.")
+    if not settings.pesapal_ipn_id:
+        raise HTTPException(status_code=503, detail="Pesapal IPN registration is not configured.")
 
     tx_ref = f"KFI-{uuid.uuid4().hex}"
     order_id = str(uuid.uuid4())
-    if not user.email:
-        raise HTTPException(status_code=400, detail="Your account needs a verified email before checkout.")
-    payload = {
-        "tx_ref": tx_ref,
-        "amount": amount,
-        "currency": "KES",
-        "redirect_url": f"{settings.web_base_url.rstrip('/')}/payment/return",
-        "customer": {"email": user.email, "name": request.customer_name or user.email or "KFI customer"},
-        "customizations": {"title": "Kyalo Football Intelligence", "description": f"{plan.title()} membership"},
-        "payment_options": "card, mpesa",
-        "configuration": {"session_duration": 30, "max_retry_attempt": 3},
-        "meta": {"kfi_order_id": order_id, "kfi_user_id": user.id, "kfi_plan": plan},
+    name_parts = (request.customer_name or "").strip().split()
+    first_name = name_parts[0] if name_parts else "KFI"
+    last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else "Customer"
+    billing = {
+        "email_address": user.email,
+        "country_code": "KE",
+        "first_name": first_name,
+        "last_name": last_name,
     }
-    # KES recurring plan support is not assumed. Initial memberships are
-    # one-month terms with manual renewal until the merchant account is
-    # approved for KES-denominated card recurring plans.
+    if request.phone_number:
+        billing["phone_number"] = request.phone_number.strip()
 
     conn.execute(
         """INSERT INTO kfi_payment_orders
            (id, user_id, provider, tx_ref, plan, amount_minor, currency, status, created_at, updated_at)
-           VALUES (%s, %s, 'flutterwave', %s, %s, %s, 'KES', 'pending', NOW(), NOW())""",
+           VALUES (%s, %s, 'pesapal', %s, %s, %s, 'KES', 'pending', NOW(), NOW())""",
         (order_id, user.id, tx_ref, plan, amount * 100),
     )
     conn.commit()
 
     try:
         async with httpx.AsyncClient(timeout=20) as client:
+            token = await _pesapal_token(client)
             response = await client.post(
-                f"{settings.flutterwave_base_url.rstrip('/')}/payments",
-                headers=_flutterwave_headers(),
-                json=payload,
+                f"{settings.pesapal_base_url.rstrip('/')}/api/Transactions/SubmitOrderRequest",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                         "Content-Type": "application/json"},
+                json={
+                    "id": tx_ref,
+                    "currency": "KES",
+                    "amount": amount,
+                    "description": f"KFI {plan.title()} membership",
+                    "callback_url": f"{settings.web_base_url.rstrip('/')}/payment/return",
+                    "cancellation_url": f"{settings.web_base_url.rstrip('/')}/payment/return?cancelled=1",
+                    "redirect_mode": "TOP_WINDOW",
+                    "notification_id": settings.pesapal_ipn_id,
+                    "billing_address": billing,
+                },
             )
-        data = response.json()
-        if response.status_code >= 400 or data.get("status") != "success":
-            raise HTTPException(status_code=502, detail="Payment provider could not create checkout.")
-        checkout_url = data.get("data", {}).get("link")
-        if not checkout_url:
-            raise HTTPException(status_code=502, detail="Payment provider did not return a checkout link.")
+        body = response.json()
+        checkout_url = body.get("redirect_url")
+        tracking_id = body.get("order_tracking_id")
+        if response.status_code >= 400 or str(body.get("status")) != "200" or not checkout_url or not tracking_id:
+            raise HTTPException(status_code=502, detail="Pesapal could not create the payment request.")
         conn.execute(
-            "UPDATE kfi_payment_orders SET checkout_url = %s, updated_at = NOW() WHERE id = %s",
-            (checkout_url, order_id),
+            """UPDATE kfi_payment_orders
+               SET checkout_url = %s, provider_order_tracking_id = %s, updated_at = NOW()
+               WHERE id = %s""",
+            (checkout_url, str(tracking_id), order_id),
         )
         conn.commit()
         return {"tx_ref": tx_ref, "checkout_url": checkout_url, "currency": "KES",
-                "amount": amount, "plan": plan, "provider": "flutterwave"}
+                "amount": amount, "plan": plan, "provider": "pesapal"}
     except HTTPException:
         conn.rollback()
         conn.execute(
@@ -288,7 +323,7 @@ async def create_checkout(
             (order_id,),
         )
         conn.commit()
-        raise HTTPException(status_code=502, detail="Unable to reach the payment provider.")
+        raise HTTPException(status_code=502, detail="Unable to reach Pesapal.")
 
 
 @app.get("/v1/payments/{tx_ref}")
@@ -299,7 +334,7 @@ def get_payment_status(
 ):
     row = conn.execute(
         """SELECT tx_ref, plan, amount_minor, currency, status, provider,
-                  created_at, paid_at
+                  payment_method, created_at, paid_at
            FROM kfi_payment_orders WHERE tx_ref = %s AND user_id = %s""",
         (tx_ref, user.id),
     ).fetchone()
@@ -308,105 +343,77 @@ def get_payment_status(
     return dict(row)
 
 
-@app.post("/v1/webhooks/flutterwave")
-async def flutterwave_webhook(request: Request, conn=Depends(db_connection)):
-    """Verify signed webhook and transaction server-to-server before activating access."""
-    signature = request.headers.get("verif-hash", "")
-    if not settings.flutterwave_secret_hash or not hmac.compare_digest(
-        signature, settings.flutterwave_secret_hash
-    ):
-        raise HTTPException(status_code=401, detail="Invalid webhook signature.")
-
-    raw = await request.body()
+@app.get("/v1/webhooks/pesapal")
+async def pesapal_ipn(
+    order_tracking_id: str = Query(alias="OrderTrackingId"),
+    merchant_reference: str = Query(alias="OrderMerchantReference"),
+    notification_type: str = Query(default="IPNCHANGE", alias="OrderNotificationType"),
+    conn=Depends(db_connection),
+):
+    """Pesapal IPN handler: always query Pesapal for authoritative transaction status."""
+    event_id = f"{notification_type}:{order_tracking_id}"
     try:
-        event = json.loads(raw or b"{}")
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid webhook payload.")
+        async with httpx.AsyncClient(timeout=15) as client:
+            token = await _pesapal_token(client)
+            response = await client.get(
+                f"{settings.pesapal_base_url.rstrip('/')}/api/Transactions/GetTransactionStatus",
+                params={"orderTrackingId": order_tracking_id},
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+        verified = response.json()
+        if response.status_code >= 400 or str(verified.get("status")) != "200":
+            raise HTTPException(status_code=503, detail="Pesapal status verification failed.")
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=503, detail="Unable to verify payment with Pesapal.")
 
-    data = event.get("data") or {}
-    event_type = str(event.get("event") or event.get("type") or "unknown")
-    transaction_id = data.get("id")
-    event_id = f"{event_type}:{transaction_id}" if transaction_id else hashlib.sha256(raw).hexdigest()
+    order = conn.execute(
+        """SELECT id, user_id, plan, amount_minor, currency, status, provider_order_tracking_id
+           FROM kfi_payment_orders WHERE tx_ref = %s AND provider = 'pesapal' FOR UPDATE""",
+        (merchant_reference,),
+    ).fetchone()
 
     inserted = conn.execute(
         """INSERT INTO kfi_payment_events
            (provider, provider_event_id, event_type, payload, processing_status)
-           VALUES ('flutterwave', %s, %s, %s::jsonb, 'received')
+           VALUES ('pesapal', %s, %s, %s::jsonb, 'received')
            ON CONFLICT (provider, provider_event_id) DO NOTHING
            RETURNING id""",
-        (event_id, event_type, json.dumps(event)),
+        (event_id, notification_type, json.dumps(verified)),
     ).fetchone()
     if not inserted:
         conn.commit()
-        return {"received": True, "duplicate": True}
-
-    if event_type != "charge.completed" or not transaction_id:
+        return {"orderNotificationType": notification_type,
+                "orderTrackingId": order_tracking_id,
+                "orderMerchantReference": merchant_reference, "status": 200}
+    if not order or str(order["provider_order_tracking_id"]) != str(order_tracking_id):
         conn.execute(
-            """UPDATE kfi_payment_events SET processing_status = 'ignored',
-               processed_at = NOW() WHERE provider = 'flutterwave' AND provider_event_id = %s""",
+            """UPDATE kfi_payment_events SET processing_status = 'failed', processed_at = NOW()
+               WHERE provider = 'pesapal' AND provider_event_id = %s""",
             (event_id,),
         )
         conn.commit()
-        return {"received": True, "processed": False}
+        return {"orderNotificationType": notification_type,
+                "orderTrackingId": order_tracking_id,
+                "orderMerchantReference": merchant_reference, "status": 500}
 
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            verification = await client.get(
-                f"{settings.flutterwave_base_url.rstrip('/')}/transactions/{transaction_id}/verify",
-                headers=_flutterwave_headers(),
-            )
-        verified = verification.json().get("data") or {}
-    except (httpx.HTTPError, ValueError):
-        conn.rollback()
-        raise HTTPException(status_code=503, detail="Unable to verify payment with provider.")
-
-    tx_ref = str(verified.get("tx_ref") or "")
-    order = conn.execute(
-        """SELECT id, user_id, plan, amount_minor, currency, status
-           FROM kfi_payment_orders WHERE tx_ref = %s FOR UPDATE""",
-        (tx_ref,),
-    ).fetchone()
-    if not order:
-        conn.execute(
-            """UPDATE kfi_payment_events SET processing_status = 'failed',
-               processed_at = NOW() WHERE provider = 'flutterwave' AND provider_event_id = %s""",
-            (event_id,),
-        )
-        conn.commit()
-        return {"received": True, "processed": False}
-
+    status_code = str(verified.get("status_code", ""))
     expected_amount = int(order["amount_minor"]) / 100
     valid = (
-        verified.get("status") == "successful"
+        status_code == "1"
+        and str(verified.get("merchant_reference")) == merchant_reference
         and str(verified.get("currency", "")).upper() == order["currency"]
-        and str(verified.get("tx_ref", "")) == tx_ref
         and float(verified.get("amount", 0)) >= expected_amount
     )
-    if not valid:
-        if tx_ref and verified.get("status") in {"failed", "cancelled"}:
-            conn.execute(
-                "UPDATE kfi_payment_orders SET status = 'failed', updated_at = NOW() WHERE tx_ref = %s AND status = 'pending'",
-                (tx_ref,),
-            )
-        conn.execute(
-            """UPDATE kfi_payment_events SET processing_status = 'failed',
-               processed_at = NOW() WHERE provider = 'flutterwave' AND provider_event_id = %s""",
-            (event_id,),
-        )
-        conn.commit()
-        return {"received": True, "processed": False}
-
-    if order["status"] != "paid":
+    if valid and order["status"] != "paid":
         now = datetime.now(timezone.utc)
         period_end = now + timedelta(days=30)
+        method_text = str(verified.get("payment_method") or "").lower()
+        payment_method = "mpesa" if "mpesa" in method_text else "card" if method_text else "unknown"
         conn.execute(
             """UPDATE kfi_payment_orders SET status = 'paid', provider_transaction_id = %s,
                payment_method = %s, paid_at = NOW(), updated_at = NOW() WHERE id = %s""",
-            (str(transaction_id), str(verified.get("payment_type") or "unknown"), order["id"]),
+            (str(verified.get("confirmation_code") or ""), payment_method, order["id"]),
         )
-        # M-Pesa and card checkout both activate an initial 30-day access period.
-        # Automatic recurring renewal is enabled only for a verified KES card plan
-        # configured by the merchant in Flutterwave.
         conn.execute(
             """UPDATE kfi_subscriptions SET status = 'inactive', updated_at = NOW()
                WHERE user_id = %s AND status = 'active'""",
@@ -416,17 +423,28 @@ async def flutterwave_webhook(request: Request, conn=Depends(db_connection)):
             """INSERT INTO kfi_subscriptions
                (user_id, provider, provider_customer_id, plan, status, currency, amount_minor,
                 current_period_start, current_period_end, created_at, updated_at)
-               VALUES (%s, 'flutterwave', %s, %s, 'active', %s, %s, %s, %s, NOW(), NOW())""",
-            (order["user_id"], str((verified.get("customer") or {}).get("id") or ""),
+               VALUES (%s, 'pesapal', %s, %s, 'active', %s, %s, %s, %s, NOW(), NOW())""",
+            (order["user_id"], str(verified.get("payment_account") or ""),
              order["plan"], order["currency"], order["amount_minor"], now, period_end),
         )
+        processing_status = "processed"
+    elif status_code in {"2", "3", "0"}:
+        new_status = "reversed" if status_code == "3" else "failed"
+        conn.execute(
+            """UPDATE kfi_payment_orders SET status = %s, updated_at = NOW()
+               WHERE id = %s AND status = 'pending'""",
+            (new_status, order["id"]),
+        )
+        processing_status = "processed"
+    else:
+        processing_status = "ignored"
 
     conn.execute(
-        """UPDATE kfi_payment_events SET processing_status = 'processed',
-           processed_at = NOW() WHERE provider = 'flutterwave' AND provider_event_id = %s""",
-        (event_id,),
+        """UPDATE kfi_payment_events SET processing_status = %s, processed_at = NOW()
+           WHERE provider = 'pesapal' AND provider_event_id = %s""",
+        (processing_status, event_id),
     )
     conn.commit()
-    return {"received": True, "processed": True}
-
-
+    return {"orderNotificationType": notification_type,
+            "orderTrackingId": order_tracking_id,
+            "orderMerchantReference": merchant_reference, "status": 200}
