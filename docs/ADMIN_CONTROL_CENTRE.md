@@ -61,3 +61,13 @@ Replace the placeholder with the UUID of the trusted staging account. Do not com
 - Review the audit log after subscription, campaign or service changes.
 - Do not expose admin endpoints to unauthenticated clients.
 - Keep staging and production Supabase projects, database URLs and payment credentials separate.
+
+
+## Latest operational diagnostics
+
+The operations administrator can use two additional read-only API views:
+
+- `GET /v1/admin/football-integrity`: compares the fixture catalogue and prediction ledger. It reports upcoming fixtures without a forecast, completed fixtures whose forecasts remain unsettled, orphan predictions and duplicate prediction fixture IDs. A missing forecast is a review item, not automatically a model failure; insufficient history or missing provider data can legitimately prevent forecast generation.
+- `GET /v1/admin/capabilities`: returns the authenticated administrator's role and effective workspace capability list. API dependencies remain the security boundary; hiding a frontend tab is not authorization.
+
+The marketing analytics endpoint also reports queued, sent and failed marketing-email outbox counts, repeated failures (three or more attempts), and the oldest pending message. The Admin Marketing Growth Centre displays this delivery queue alongside campaign events. Email is the only enabled publishing channel; other channel selections are planning metadata and must not be represented as delivered campaigns.
