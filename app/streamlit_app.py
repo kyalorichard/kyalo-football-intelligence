@@ -427,7 +427,7 @@ if page == "Daily predictions":
         with market_col:
             selected_market = st.selectbox("Rank predictions by market", list(market_labels), key="daily_market")
         with history_col:
-            minimum_history = st.select_slider("Minimum prior competition matches", options=[0, 5, 10, 20, 30, 50, 75, 100], value=10)
+            minimum_history = st.select_slider("Minimum prior competition matches", options=[0, 5, 10, 20, 30, 50, 75, 100], value=0)
         with limit_col:
             max_fixtures = st.slider("Maximum fixtures", min_value=5, max_value=100, value=min(40, max(5, len(daily_fixtures))), step=5)
     if selected_competition != "All competitions":
@@ -491,6 +491,7 @@ if page == "Daily predictions":
                         "X2": estimate["away_or_draw"],
                         "Expected goals": f'{estimate["home_xg_model"]:.2f} - {estimate["away_xg_model"]:.2f}',
                         "Prior matches": estimate["history_n"],
+                        "History status": ("No prior competition matches — league baseline only" if len(prior) == 0 else ("Limited sample" if len(prior) < 10 else "Historical team data available")),
                     })
                 except Exception as exc:
                     modelling_errors.append({
@@ -528,6 +529,8 @@ if page == "Daily predictions":
         a.metric("Fixtures analysed", f"{len(daily_result):,}")
         b.metric("Highest selected-market probability", f'{top["Selected market probability"]:.1%}')
         c.metric("Median prior-match sample", f'{daily_result["Prior matches"].median():.0f}')
+        if (daily_result["Prior matches"] == 0).any():
+            st.warning("Some forecasts have no earlier completed matches in their competition. These use generic league baseline goal rates and should be treated as exploratory, not team-informed forecasts.")
         daily_lookup = future.set_index("fixture_id", drop=False)
         card_rows = daily_result.head(12)
         st.markdown("#### Fixture cards")
