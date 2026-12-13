@@ -243,3 +243,24 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 @media(max-width:650px){.kfiAdSlot{grid-template-columns:1fr;padding:14px 6vw}}
 
 .adminInlineSelect{max-width:135px;padding:7px;border:1px solid var(--line);border-radius:7px;background:#07131d;color:var(--text);font:inherit;font-size:11px}
+
+
+/* Commercial operations workspace */
+.adminCommercial{margin-top:28px}
+.adminCommercialHead{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:14px}
+.adminCommercialHead h3{margin:8px 0}
+.adminCommercialHead p{color:var(--muted);font-size:13px}
+.adminTicketConversation{margin-top:22px;padding:18px;border:1px solid var(--line);border-radius:12px;background:#091923}
+.adminTicketHead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.adminTicketHead small{display:block;color:var(--muted);margin-top:6px;overflow-wrap:anywhere}
+.adminMessages{display:grid;gap:10px;max-height:430px;overflow:auto;margin:16px 0}
+.adminMessage{padding:13px;border:1px solid var(--line);border-radius:9px;background:#0e222d}
+.adminMessage small{color:var(--green);font-size:10px;text-transform:uppercase}
+.adminMessage p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6;margin:8px 0 0}
+.adminReplyForm{display:grid;gap:10px}
+.adminReplyForm textarea{width:100%;min-height:105px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:8px;background:#07131d;color:var(--text);font:inherit}
+.adminSettingsGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:18px}
+.adminSettingToggle{display:flex;align-items:center;gap:10px;margin-top:16px;color:var(--text);font-size:13px}
+.adminSettingToggle input{accent-color:var(--green);width:18px;height:18px}
+.adminCommercial .adminTable{min-width:760px}
+@media(max-width:650px){.adminCommercialHead{align-items:flex-start;flex-direction:column}.adminSettingsGrid{grid-template-columns:1fr}.adminTicketConversation{padding:12px}}
