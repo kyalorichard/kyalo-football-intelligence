@@ -822,6 +822,13 @@ elif page == "Prediction centre":
         if selected_match.get("league_logo"):
             render_remote_logo(selected_match.get("league_logo"), width=34)
         st.caption(f"{selected_match.get('league', 'Competition')} · {selected_match.get('country', '')} · {format_fixture_kickoff(selected_match)}")
+        cutoff_label = forecast.get("training_cutoff") or "not available"
+        st.caption(
+            f"Model {forecast.get('model_version', MODEL_VERSION)} · "
+            f"{forecast.get('model_family', 'model specification unavailable')} · "
+            f"training data through {cutoff_label} · "
+            "probabilities are not calibrated"
+        )
         if len(prior_matches) < 30:
             st.warning(f"Limited historical sample: {len(prior_matches)} earlier matches from this competition. Treat estimates as exploratory.")
         elif len(prior_matches) < 100:
