@@ -495,6 +495,24 @@ if page == "Daily predictions":
         a.metric("Fixtures analysed", f"{len(daily_result):,}")
         b.metric("Highest selected-market probability", f'{top["Selected market probability"]:.1%}')
         c.metric("Median prior-match sample", f'{daily_result["Prior matches"].median():.0f}')
+        daily_lookup = future.set_index("fixture_id", drop=False)
+        card_rows = daily_result.head(12)
+        st.markdown("#### Fixture cards")
+        for start in range(0, len(card_rows), 3):
+            card_cols = st.columns(3)
+            for col, (_, forecast_row) in zip(card_cols, card_rows.iloc[start:start + 3].iterrows()):
+                with col:
+                    source_match = daily_lookup.loc[forecast_row["fixture_id"]]
+                    st.markdown(f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{forecast_row["Competition"]}</div>', unsafe_allow_html=True)
+                    home_logo_col, teams_col, away_logo_col = st.columns([1, 3, 1], vertical_alignment="center")
+                    with home_logo_col:
+                        render_remote_logo(source_match.get("home_logo"), width=38)
+                    with teams_col:
+                        st.markdown(f'<div class="kfi-fixture-teams" style="text-align:center">{forecast_row["Home"]} <span>vs</span> {forecast_row["Away"]}</div><div class="kfi-fixture-time" style="text-align:center">{forecast_row["Kick-off"]}</div>', unsafe_allow_html=True)
+                    with away_logo_col:
+                        render_remote_logo(source_match.get("away_logo"), width=38)
+                    st.metric(selected_market, f'{forecast_row["Selected market probability"]:.1%}')
+                    st.markdown('</div>', unsafe_allow_html=True)
         st.dataframe(
             daily_result.drop(columns=["fixture_id"]).style.format({
                 "Home win": "{:.1%}", "Draw": "{:.1%}", "Away win": "{:.1%}",
@@ -765,12 +783,15 @@ elif page == "Executive overview":
                 home = str(match.get("home_team", "Home"))
                 away = str(match.get("away_team", "Away"))
                 league = str(match.get("league", "Competition"))
-                st.markdown(
-                    f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{league}</div>'
-                    f'<div class="kfi-fixture-teams">{home} <span>vs</span> {away}</div>'
-                    f'<div class="kfi-fixture-time">{kick}</div></div>',
-                    unsafe_allow_html=True,
-                )
+                st.markdown(f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{league}</div>', unsafe_allow_html=True)
+                home_logo_col, teams_col, away_logo_col = st.columns([1, 3, 1], vertical_alignment="center")
+                with home_logo_col:
+                    render_remote_logo(match.get("home_logo"), width=42)
+                with teams_col:
+                    st.markdown(f'<div class="kfi-fixture-teams" style="text-align:center">{home} <span>vs</span> {away}</div><div class="kfi-fixture-time" style="text-align:center">{kick}</div>', unsafe_allow_html=True)
+                with away_logo_col:
+                    render_remote_logo(match.get("away_logo"), width=42)
+                st.markdown('</div>', unsafe_allow_html=True)
 
     lower_left, lower_right = st.columns([1.15, 1])
     with lower_left:
@@ -789,11 +810,17 @@ elif page == "Executive overview":
             st.caption("No completed matches have been collected yet.")
         else:
             for _, match in recent.iterrows():
-                st.markdown(
-                    f'<div class="kfi-result-row"><div class="kfi-result-meta">{match.get("league", "Competition")} · {match["date"].strftime("%d %b %Y") if pd.notna(match.get("date")) else "Date unavailable"}</div>'
-                    f'<div class="kfi-result-score"><span>{match.get("home_team", "Home")}</span><strong>{int(match["home_goals"])} – {int(match["away_goals"])}</strong><span>{match.get("away_team", "Away")}</span></div></div>',
-                    unsafe_allow_html=True,
-                )
+                st.markdown(f'<div class="kfi-result-row"><div class="kfi-result-meta">{match.get("league", "Competition")} · {match["date"].strftime("%d %b %Y") if pd.notna(match.get("date")) else "Date unavailable"}</div>', unsafe_allow_html=True)
+                rhome, score, raway = st.columns([2, 1, 2], vertical_alignment="center")
+                with rhome:
+                    render_remote_logo(match.get("home_logo"), width=30)
+                    st.caption(str(match.get("home_team", "Home")))
+                with score:
+                    st.markdown(f'<div style="text-align:center;font-weight:800;color:#0B3045">{int(match["home_goals"])} – {int(match["away_goals"])}</div>', unsafe_allow_html=True)
+                with raway:
+                    render_remote_logo(match.get("away_logo"), width=30)
+                    st.caption(str(match.get("away_team", "Away")))
+                st.markdown('</div>', unsafe_allow_html=True)
 
     st.markdown(
         '<div class="kfi-method-note"><strong>Analytical integrity</strong> &nbsp; Forecasts are probability estimates, not guarantees. '
@@ -1042,6 +1069,16 @@ elif page == "Competition & team intelligence":
     team_options = sorted(set(comp["home_team"].dropna().astype(str)) | set(comp["away_team"].dropna().astype(str)))
     with tab_team:
         selected_team = st.selectbox("Team", team_options, key="team_intel_profile_team")
+        team_identity_rows = comp[(comp["home_team"].astype(str) == selected_team) | (comp["away_team"].astype(str) == selected_team)].sort_values("date", ascending=False)
+        if not team_identity_rows.empty:
+            identity_match = team_identity_rows.iloc[0]
+            team_logo_col, team_name_col = st.columns([1, 5], vertical_alignment="center")
+            with team_logo_col:
+                team_logo = identity_match.get("home_logo") if str(identity_match.get("home_team")) == selected_team else identity_match.get("away_logo")
+                render_remote_logo(team_logo, width=76)
+            with team_name_col:
+                st.markdown(f"### {selected_team}")
+                st.caption(f"Latest available crest metadata · {chosen_competition}")
         team_history = build_team_match_history(comp, selected_team)
         if team_history.empty:
             st.info("No completed match history is available for this team.")
