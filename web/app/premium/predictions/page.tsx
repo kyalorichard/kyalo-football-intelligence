@@ -87,16 +87,21 @@ export default function PremiumPredictionsPage() {
     return () => { active = false; };
   }, []);
 
-  const filtered = useMemo(() => {
+  const matchingFixtures = useMemo(() => {
     const term = query.trim().toLowerCase();
     return items.filter((p) => {
       const identity = [p.home_team, p.away_team, p.competition].filter(Boolean).join(" ").toLowerCase();
-      if (term && !identity.includes(term)) return false;
+      return !term || identity.includes(term);
+    });
+  }, [items, query]);
+
+  const filtered = useMemo(() => {
+    return matchingFixtures.filter((p) => {
       if (market === "all") return true;
-      if (market === "score") return Boolean(p.top_scores || p.top_score);
+      if (market === "score") return Boolean(p.top_scores || p.top_score || p.top_score_candidates);
       return marketValues(p).some((x) => x.group === market);
     });
-  }, [items, market, query]);
+  }, [matchingFixtures, market]);
 
   return <main className="section pageSection">
     <WorkspaceNav />
@@ -114,7 +119,7 @@ export default function PremiumPredictionsPage() {
     </div>
     {loading ? <div className="empty"><h3>Loading subscriber forecasts…</h3></div> :
       error ? <div className="empty"><h3>Subscriber access unavailable</h3><p>{error}</p><a className="matchLink" href="/account">Review membership →</a></div> :
-      filtered.length === 0 ? <div className="empty"><h3>No forecasts match these filters</h3><p>Try another market or search term. Markets are shown only when the model has stored the required data.</p></div> :
+      filtered.length === 0 ? <div className="empty"><h3>{matchingFixtures.length === 0 ? "No fixtures match this search" : market === "all" ? "No forecasts are available" : "This market is unavailable for the selected fixtures"}</h3><p>{matchingFixtures.length === 0 ? "Try a different team or competition search." : market === "all" ? "There are no forecast records available for these fixtures yet." : "The model has not generated this market for the matching fixtures, usually because the required historical statistics are insufficient. Choose another market or clear the search to view other available forecasts."}</p></div> :
       <div className="premiumPredictionList">{filtered.map((p, i) => {
         const values = marketValues(p).filter((x) => market === "all" || x.group === market);
         return <article className="matchPanel" key={String(p.prediction_id ?? p.fixture_id ?? i)}>
