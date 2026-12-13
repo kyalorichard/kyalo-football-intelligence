@@ -17,6 +17,7 @@ type Message = { author_role: string; message: string; created_at: string };
 type Payment = { tx_ref: string; plan: string; amount_minor: number; currency: string; status: string; provider: string; payment_method?: string | null; created_at: string; paid_at?: string | null };
 type Subscription = { plan: string; status: string; currency?: string | null; amount_minor?: number | null; current_period_start?: string | null; current_period_end?: string | null; created_at: string };
 type Billing = { subscription: Subscription; subscriptions: Subscription[]; payments: Payment[] };
+type Notification = { id: string; notification_type: string; title: string; message: string; href: string; is_read: boolean; created_at: string };
 
 const API = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 
@@ -24,6 +25,8 @@ export default function AccountPage() {
   const [email, setEmail] = useState("");
   const [token, setToken] = useState("");
   const [billing, setBilling] = useState<Billing | null>(null);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [selected, setSelected] = useState<Ticket | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -56,6 +59,32 @@ export default function AccountPage() {
     setBilling({ subscription: body.subscription, subscriptions: body.subscriptions || [], payments: body.payments || [] });
   }, [request]);
 
+  const loadNotifications = useCallback(async () => {
+    const body = await request("/v1/notifications?limit=50");
+    setNotifications(body.items || []);
+    setUnreadCount(body.unread_count || 0);
+  }, [request]);
+
+  async function markNotificationRead(id: string) {
+    try {
+      await request(`/v1/notifications/${id}/read`, { method: "PATCH" });
+      setNotifications(items => items.map(item => item.id === id ? { ...item, is_read: true } : item));
+      setUnreadCount(count => Math.max(0, count - 1));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update notification.");
+    }
+  }
+
+  async function markAllNotificationsRead() {
+    try {
+      await request("/v1/notifications/read-all", { method: "POST" });
+      setNotifications(items => items.map(item => ({ ...item, is_read: true })));
+      setUnreadCount(0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update notifications.");
+    }
+  }
+
   const money = (minor: number, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format((minor || 0) / 100);
   const dateLabel = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "—";
 
@@ -80,7 +109,8 @@ export default function AccountPage() {
     if (!token) return;
     loadTickets().catch(e => setError(e instanceof Error ? e.message : "Could not load support tickets."));
     loadBilling().catch(e => setError(e instanceof Error ? e.message : "Could not load membership history."));
-  }, [token, loadTickets, loadBilling]);
+    loadNotifications().catch(e => setError(e instanceof Error ? e.message : "Could not load notifications."));
+  }, [token, loadTickets, loadBilling, loadNotifications]);
 
   async function openTicket(ticket: Ticket) {
     setSelected(ticket);
@@ -132,6 +162,17 @@ export default function AccountPage() {
       <p className="sectionLead">{email || "Signed-in member"} · Manage your membership and contact the KFI support team.</p>
       {error && <div className="error" role="alert">{error}</div>}
       {notice && <div className="success" role="status">{notice}</div>}
+
+      <section className="accountPanel notificationCentre" aria-label="Notifications">
+        <div className="accountHistoryHead">
+          <div><div className="eyebrow">ACCOUNT UPDATES</div><h3>Notifications {unreadCount > 0 && <span className="notificationCount">{unreadCount} unread</span>}</h3><p className="accountMuted">Payment confirmations and replies from KFI Support appear here.</p></div>
+          {unreadCount > 0 && <button type="button" className="accountPrintButton" onClick={markAllNotificationsRead}>Mark all as read</button>}
+        </div>
+        {notifications.length === 0 ? <p className="accountMuted">You have no notifications yet.</p> : <div className="notificationList">{notifications.map(item => <article className={item.is_read ? "notificationItem isRead" : "notificationItem isUnread"} key={item.id}>
+          <div className="notificationCopy"><strong>{item.title}</strong><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString()}</small></div>
+          <div className="notificationActions">{!item.is_read && <button type="button" onClick={() => markNotificationRead(item.id)}>Mark read</button>}<a href={item.href?.startsWith("/") ? item.href : "/account"}>Open</a></div>
+        </article>)}</div>}
+      </section>
 
       <section className="accountMembership">
         <div>
