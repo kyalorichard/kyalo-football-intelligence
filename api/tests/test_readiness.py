@@ -6,11 +6,17 @@ from app.main import app, readiness, settings
 
 REQUIRED_TABLES = {
     "kfi_fixtures", "kfi_prediction_ledger",
-    "kfi_subscriptions", "kfi_payment_orders", "kfi_admin_users",
-    "kfi_service_catalog", "kfi_notifications", "kfi_email_outbox",
-    "kfi_ad_campaigns", "kfi_ad_events", "kfi_marketing_campaigns",
-    "kfi_marketing_events", "kfi_marketing_preferences",
-    "kfi_referral_codes", "kfi_referral_redemptions",
+    "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
+    "kfi_payment_reconciliations", "kfi_api_keys",
+    "kfi_subscription_cancellation_requests", "kfi_refund_requests",
+    "kfi_admin_users", "kfi_admin_audit_log", "kfi_service_catalog",
+    "kfi_ad_campaigns", "kfi_ad_events", "kfi_advertiser_invoices",
+    "kfi_support_tickets", "kfi_support_messages", "kfi_platform_settings",
+    "kfi_notifications", "kfi_email_outbox",
+    "kfi_marketing_campaigns", "kfi_marketing_events",
+    "kfi_marketing_preferences", "kfi_marketing_unsubscribe_tokens",
+    "kfi_marketing_consent_events", "kfi_referral_codes",
+    "kfi_referral_redemptions",
 }
 
 
