@@ -439,10 +439,10 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
 @app.get("/v1/premium/matches/{fixture_id}")
 def premium_match_detail(
     fixture_id: str,
-    user: UserContext = Depends(require_paid_user),
+    user: UserContext = Depends(require_service_access("advanced_analysis")),
     conn=Depends(db_connection),
 ):
-    """Return detailed model output only to an authenticated active subscriber."""
+    """Return detailed model output only to users entitled to advanced analysis."""
     fixture_row = conn.execute(
         """SELECT payload FROM kfi_fixtures
            WHERE payload->>'fixture_id' = %s
