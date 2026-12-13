@@ -1,6 +1,8 @@
 import unittest
-import numpy as np
+import sys
+from pathlib import Path
 import pandas as pd
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kfi.models import predict_match, team_goal_rates, walk_forward_backtest
 
 
