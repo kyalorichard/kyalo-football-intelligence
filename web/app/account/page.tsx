@@ -14,12 +14,16 @@ type Ticket = {
   updated_at: string;
 };
 type Message = { author_role: string; message: string; created_at: string };
+type Payment = { tx_ref: string; plan: string; amount_minor: number; currency: string; status: string; provider: string; payment_method?: string | null; created_at: string; paid_at?: string | null };
+type Subscription = { plan: string; status: string; currency?: string | null; amount_minor?: number | null; current_period_start?: string | null; current_period_end?: string | null; created_at: string };
+type Billing = { subscription: Subscription; subscriptions: Subscription[]; payments: Payment[] };
 
 const API = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 
 export default function AccountPage() {
   const [email, setEmail] = useState("");
   const [token, setToken] = useState("");
+  const [billing, setBilling] = useState<Billing | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [selected, setSelected] = useState<Ticket | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -47,6 +51,14 @@ export default function AccountPage() {
     setTickets(body.items || []);
   }, [request]);
 
+  const loadBilling = useCallback(async () => {
+    const body = await request("/v1/account");
+    setBilling({ subscription: body.subscription, subscriptions: body.subscriptions || [], payments: body.payments || [] });
+  }, [request]);
+
+  const money = (minor: number, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format((minor || 0) / 100);
+  const dateLabel = (value?: string | null) => value ? new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "—";
+
   useEffect(() => {
     let active = true;
     async function initialise() {
@@ -67,7 +79,8 @@ export default function AccountPage() {
   useEffect(() => {
     if (!token) return;
     loadTickets().catch(e => setError(e instanceof Error ? e.message : "Could not load support tickets."));
-  }, [token, loadTickets]);
+    loadBilling().catch(e => setError(e instanceof Error ? e.message : "Could not load membership history."));
+  }, [token, loadTickets, loadBilling]);
 
   async function openTicket(ticket: Ticket) {
     setSelected(ticket);
@@ -121,9 +134,44 @@ export default function AccountPage() {
       {notice && <div className="success" role="status">{notice}</div>}
 
       <section className="accountMembership">
-        <div><div className="eyebrow">MEMBERSHIP</div><h3>Subscription management</h3><p>Review available plans and continue to the secure checkout when you are ready.</p></div>
+        <div>
+          <div className="eyebrow">CURRENT MEMBERSHIP</div>
+          <h3>{billing?.subscription?.plan ? `${billing.subscription.plan.charAt(0).toUpperCase()}${billing.subscription.plan.slice(1)} plan` : "Free plan"}</h3>
+          <p>Status: <strong className="accountStatus">{billing?.subscription?.status || "inactive"}</strong></p>
+          <p>Renewal / expiry: <strong>{dateLabel(billing?.subscription?.current_period_end)}</strong></p>
+        </div>
         <a className="checkoutButton" href="/subscribe">View membership plans</a>
       </section>
+
+      <section className="accountPanel paymentHistory">
+        <div className="accountHistoryHead">
+          <div><div className="eyebrow">BILLING</div><h3>Payment history and receipts</h3><p className="accountMuted">Your latest 50 payment transactions. Amounts are shown in the original transaction currency.</p></div>
+          <button type="button" className="accountPrintButton" onClick={() => window.print()}>Print history</button>
+        </div>
+        {billing?.payments.length ? <div className="accountPaymentList">
+          {billing.payments.map(payment => <article className="accountPayment" key={payment.tx_ref}>
+            <div className="accountPaymentMain">
+              <strong>{payment.plan.charAt(0).toUpperCase() + payment.plan.slice(1)} membership</strong>
+              <small>{payment.tx_ref} · {dateLabel(payment.created_at)}</small>
+              <small>{payment.provider}{payment.payment_method ? ` · ${payment.payment_method}` : ""}</small>
+            </div>
+            <div className="accountPaymentAmount"><strong>{money(payment.amount_minor, payment.currency)}</strong><span className={`paymentStatus paymentStatus-${payment.status}`}>{payment.status.replaceAll("_", " ")}</span></div>
+            <div className="accountPaymentReceipt">
+              <span>Paid date: {dateLabel(payment.paid_at)}</span>
+              {payment.status === "paid" && <button type="button" onClick={() => window.print()}>Print receipt</button>}
+            </div>
+          </article>)}
+        </div> : <p className="accountMuted">No payment transactions are recorded for this account yet.</p>}
+      </section>
+
+      {billing?.subscriptions && billing.subscriptions.length > 0 && <section className="accountPanel accountSubscriptionHistory">
+        <div className="eyebrow">MEMBERSHIP RECORDS</div><h3>Subscription history</h3>
+        <div className="accountSubscriptionList">{billing.subscriptions.map((sub, index) => <div key={`${sub.created_at}-${index}`}>
+          <strong>{sub.plan.charAt(0).toUpperCase() + sub.plan.slice(1)}</strong>
+          <span>{sub.status.replaceAll("_", " ")}</span>
+          <small>{dateLabel(sub.current_period_start || sub.created_at)} – {dateLabel(sub.current_period_end)}</small>
+        </div>)}</div>
+      </section>}
 
       <div className="accountGrid">
         <section className="accountPanel">
