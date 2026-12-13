@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import AdSlot from "@/components/AdSlot";
 
 type Prediction = {
   prediction_id?: string;
@@ -100,6 +101,7 @@ export default function PredictionsPage() {
         <option value="btts">Both teams to score</option>
       </select>
     </div>
+    <AdSlot placement="predictions" />
     <div className="predictionCount">{filtered.length} matches</div>
     {loading ? <div className="empty"><h3>Loading match intelligence…</h3><p>Connecting to the KFI prediction feed.</p></div> :
       error ? <div className="empty"><h3>Prediction feed unavailable</h3><p>{error}</p><p>The internal Streamlit analytics application remains separate.</p></div> :
