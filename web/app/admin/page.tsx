@@ -3,16 +3,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 
-type Tab = "overview" | "subscriptions" | "payments" | "adverts" | "services" | "audit";
+type Tab = "overview" | "customers" | "subscriptions" | "payments" | "adverts" | "services" | "audit";
 type Summary = { role: string; currency: string; metrics: Record<string, number> };
 type Subscription = { id: string; user_id: string; plan: string; status: string; provider: string; amount_minor: number | null; currency: string | null; current_period_end: string | null; created_at: string };
 type Payment = { id: string; user_id: string; tx_ref: string; plan: string; provider: string; amount_minor: number; currency: string; status: string; payment_method: string | null; created_at: string; paid_at: string | null };
 type Campaign = { id: string; name: string; advertiser: string | null; placement: string; format: string; headline: string; status: string; starts_at: string | null; ends_at: string | null; impressions: number; clicks: number; budget_minor: number | null; currency: string };
 type Service = { id: string; service_key: string; name: string; description: string | null; access_level: string; status: string; category: string };
+type Customer = { user_id: string; subscription_records: number; paid_orders: number; lifetime_paid_minor: number; currency: string | null; latest_plan: string | null; latest_subscription_status: string | null; first_seen_at: string; last_seen_at: string };
 type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };
 
 const tabs: { id: Tab; label: string }[] = [
-  { id: "overview", label: "Overview" }, { id: "subscriptions", label: "Subscriptions" },
+  { id: "overview", label: "Overview" }, { id: "customers", label: "Customers" }, { id: "subscriptions", label: "Subscriptions" },
   { id: "payments", label: "Payments" }, { id: "adverts", label: "Adverts" },
   { id: "services", label: "Services" }, { id: "audit", label: "Audit log" },
 ];
@@ -21,6 +22,7 @@ export default function AdminPage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [token, setToken] = useState("");
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -55,13 +57,24 @@ export default function AdminPage() {
     setLoading(true);
     setError("");
     try {
-      const [s, subs, pays, ads, svcs, logs] = await Promise.all([
-        request("/v1/admin/summary"), request("/v1/admin/subscriptions"),
-        request("/v1/admin/payments"), request("/v1/admin/ad-campaigns"),
-        request("/v1/admin/services"), request("/v1/admin/audit-log"),
-      ]);
-      setSummary(s); setSubscriptions(subs.items ?? []); setPayments(pays.items ?? []);
-      setCampaigns(ads.items ?? []); setServices(svcs.items ?? []); setAudit(logs.items ?? []);
+      const s = await request("/v1/admin/summary");
+      const role = s.role as string;
+      setSummary(s);
+      const jobs: Promise<any>[] = [];
+      const keys: string[] = [];
+      const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };
+      if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
+      if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
+      if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
+      if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
+        add("campaigns", "/v1/admin/ad-campaigns"); add("services", "/v1/admin/services");
+      }
+      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
+      const results = await Promise.all(jobs);
+      const mapped = Object.fromEntries(keys.map((key, index) => [key, results[index]]));
+      setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
+      setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
+      setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not load the administration centre."); }
     finally { setLoading(false); }
   }, [request, token]);
@@ -122,6 +135,15 @@ export default function AdminPage() {
     finally { setSaving(false); }
   }
 
+  const visibleTabs = tabs.filter(item =>
+    item.id === "overview" ||
+    (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "subscriptions" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "payments" && ["super_admin","finance_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (["adverts","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "audit" && ["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? ""))
+  );
+
   const money = (minor: number | null | undefined, currency = "KES") =>
     minor == null ? "—" : new Intl.NumberFormat("en-KE", { style: "currency", currency }).format(minor / 100);
 
@@ -133,7 +155,7 @@ export default function AdminPage() {
     {loading ? <div className="empty"><h3>Loading administration data…</h3></div> : error && !summary ? <div className="empty"><h3>Administrator access unavailable</h3><p>Your account must be provisioned in the KFI administrator registry. Contact the platform owner if you believe this is an error.</p></div> :
     <>
       <div className="adminIdentity"><span>Signed in with administrator permissions</span><strong>{summary?.role?.replaceAll("_", " ")}</strong></div>
-      <div className="adminTabs" role="tablist">{tabs.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)} role="tab" aria-selected={tab===item.id}>{item.label}</button>)}</div>
+      <div className="adminTabs" role="tablist">{visibleTabs.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)} role="tab" aria-selected={tab===item.id}>{item.label}</button>)}</div>
       {tab==="overview" && <section className="adminMetricGrid">
         {[
           ["Active subscriptions",summary?.metrics.active_subscriptions],["Paid orders",summary?.metrics.paid_orders],
@@ -143,6 +165,7 @@ export default function AdminPage() {
         ].map(([label,value])=><article className="adminMetric" key={String(label)}><small>{label}</small><strong>{value==null?"—":value}</strong></article>)}
         <div className="adminInfo"><strong>Operational safeguards</strong><p>Payment status is sourced from verified provider records. Administrators can update subscription entitlements, but this console does not initiate refunds or activate live payment processing.</p></div>
       </section>}
+      {tab==="customers" && <section className="adminPanel"><h3>Customer directory</h3><p className="sectionLead">Accounts are identified by Supabase Auth UUID. Email addresses are not exposed because this console does not use a privileged Auth service key.</p><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Customer account</th><th>Latest plan</th><th>Subscription status</th><th>Paid orders</th><th>Lifetime paid</th><th>First seen</th><th>Last activity</th></tr></thead><tbody>{customers.map(item=><tr key={item.user_id}><td title={item.user_id}>{item.user_id.slice(0,12)}…</td><td>{item.latest_plan??"Free / none"}</td><td>{item.latest_subscription_status??"—"}</td><td>{item.paid_orders}</td><td>{money(item.lifetime_paid_minor,item.currency??"KES")}</td><td>{new Date(item.first_seen_at).toLocaleDateString()}</td><td>{new Date(item.last_seen_at).toLocaleDateString()}</td></tr>)}</tbody></table>{customers.length===0&&<p className="empty">No customer payment or subscription records found.</p>}</div></section>}
       {tab==="subscriptions" && <section className="adminPanel"><h3>Subscription management</h3><p className="sectionLead">Review membership records and update access status. Customer identifiers are shown as account UUIDs.</p>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Account ID</th><th>Plan</th><th>Status</th><th>Provider</th><th>Period ends</th><th>Amount</th><th>Actions</th></tr></thead><tbody>
           {subscriptions.map(item=><tr key={item.id}><td title={item.user_id}>{item.user_id.slice(0,8)}…</td><td>{item.plan}</td><td><span className="adminStatus">{item.status}</span></td><td>{item.provider}</td><td>{item.current_period_end?new Date(item.current_period_end).toLocaleDateString():"—"}</td><td>{money(item.amount_minor,item.currency??"KES")}</td><td><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateSubscription(item,"active")}>Activate</button>}{item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateSubscription(item,"cancelled")}>Cancel</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateSubscription(item,"inactive")}>Suspend</button>}</div></td></tr>)}
