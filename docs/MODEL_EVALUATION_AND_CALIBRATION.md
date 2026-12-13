@@ -13,6 +13,10 @@ The performance endpoint evaluates only immutable prediction-ledger records reco
 ## Chronological holdout
 Settled 1X2 records are ordered by forecast generation timestamp. The first 70% form the development history; the final 30% form a chronological holdout. The holdout is reported separately and is not used to fit a calibration transform. This is a simple temporal split, not a competition-stratified cross-validation protocol. Small samples should be interpreted cautiously.
 
+## Model release governance
+
+The production forecast version is `kfi-poisson-elo-dc-v1`, using recency-weighted team goal rates, Elo adjustment and a Dixon–Coles low-score correction. It is a provisional research baseline, not a trained gradient-boosting model and not a calibrated probability service. A model change must receive a new version identifier; existing fixture/version ledger records are not overwritten by routine scheduler runs.
+
 ## Calibration policy
 No Platt, isotonic or other probability transform is currently applied. The API explicitly reports `diagnostic_only`. A calibrator is not enabled merely because a sample threshold is reached: it must be trained only on earlier settled forecasts, versioned, and evaluated on later unseen forecasts. The current readiness threshold is 200 settled observations; this is a minimum engineering gate, not proof of statistical adequacy. Market-specific and competition-specific calibration should be independently validated before release.
 
@@ -20,7 +24,7 @@ No Platt, isotonic or other probability transform is currently applied. The API 
 - Higher accuracy is not equivalent to better probability quality.
 - Lower Brier score and log loss are better on the same evaluation population.
 - Reliability bins can be sparse; empty bins are returned with null values.
-- The 70/30 holdout is not a guarantee of future performance and may be unstable with limited settled data.
+- The 70/30 holdout is not a guarantee of future performance and may be unstable with limited settled data. It is a ledger-time diagnostic, not a substitute for a season-based, competition-stratified walk-forward evaluation.
 - No performance metric is a promise of future outcomes.
 
 ## Walk-forward model research endpoint
