@@ -8,7 +8,7 @@
 5. Health check: `http://localhost:8000/health`.
 
 ## Kenya payments
-Apply migrations `001_commercial_platform.sql` through `007_marketing_growth.sql` in numeric order. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
+Apply migrations `001_commercial_platform.sql` through `009_marketing_unsubscribe.sql` in numeric order. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
 
 Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
 
@@ -22,4 +22,8 @@ Checkout amounts are selected from backend configuration; the browser never supp
 ## Marketing and growth
 - Apply `database/migrations/007_marketing_growth.sql` after migration 006.
 - See `docs/KFI_MARKETING_GROWTH_STRATEGY.md` for the growth funnel, campaign objectives, channel strategy, KPI definitions, consent safeguards and implementation roadmap.
-- Migration 007 creates the marketing campaign/event, preference and referral data foundations. It does not send bulk marketing messages or automatically issue referral rewards.
+- Apply migrations 007-009 in order to create marketing campaign/event preferences, email outbox campaign linkage and secure unsubscribe-token storage.
+- Users manage email, push and in-app marketing preferences through `/v1/account/marketing-preferences`. Email is opt-in only; absence of a preference row means no marketing email consent.
+- Operations administrators publish an email campaign explicitly through `/v1/admin/marketing/campaigns/{campaign_id}/publish`. Only opted-in users in supported segments are queued. Delivery re-checks consent and campaign status at send time.
+- Marketing emails include a single-use unsubscribe URL. The public confirmation page `/unsubscribe` posts the token to `/v1/marketing/unsubscribe`; the token is stored hashed and email consent is switched off.
+- The current delivery implementation supports email only. Push, social, search and in-app campaigns remain planning/tracking channels. Scheduled future dispatch, A/B testing and automatic referral rewards are not enabled.
