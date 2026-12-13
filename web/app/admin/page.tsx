@@ -8,7 +8,7 @@ type Tab = "overview" | "operations" | "analytics" | "customers" | "subscription
 type Summary = { role: string; currency: string; metrics: Record<string, number> };
 type Subscription = { id: string; user_id: string; plan: string; status: string; provider: string; amount_minor: number | null; currency: string | null; current_period_end: string | null; created_at: string };
 type Payment = { id: string; user_id: string; tx_ref: string; plan: string; provider: string; amount_minor: number; currency: string; status: string; payment_method: string | null; created_at: string; paid_at: string | null };
-type Campaign = { id: string; name: string; advertiser: string | null; placement: string; format: string; headline: string; status: string; starts_at: string | null; ends_at: string | null; impressions: number; clicks: number; budget_minor: number | null; currency: string };
+type Campaign = { id: string; name: string; advertiser: string | null; placement: string; format: string; headline: string; body?: string | null; creative_url?: string | null; destination_url?: string | null; status: string; starts_at: string | null; ends_at: string | null; impressions: number; clicks: number; budget_minor: number | null; currency: string };
 type Service = { id: string; service_key: string; name: string; description: string | null; access_level: string; status: string; category: string };
 type Customer = { user_id: string; subscription_records: number; paid_orders: number; lifetime_paid_minor: number; currency: string | null; latest_plan: string | null; latest_subscription_status: string | null; first_seen_at: string; last_seen_at: string };
 type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };
@@ -43,6 +43,9 @@ export default function AdminPage() {
   const [advertiser, setAdvertiser] = useState("");
   const [placement, setPlacement] = useState("homepage");
   const [headline, setHeadline] = useState("");
+  const [campaignBody, setCampaignBody] = useState("");
+  const [creativeUrl, setCreativeUrl] = useState("");
+  const [campaignFormat, setCampaignFormat] = useState("banner");
   const [destinationUrl, setDestinationUrl] = useState("");
   const [campaignStatus, setCampaignStatus] = useState("draft");
   const [campaignStarts, setCampaignStarts] = useState("");
@@ -155,13 +158,13 @@ export default function AdminPage() {
     e.preventDefault(); setSaving(true); setNotice(""); setError("");
     try {
       await request("/v1/admin/ad-campaigns", { method: "POST", body: JSON.stringify({
-        name: campaignName, advertiser: advertiser || null, placement, format: "banner",
-        headline, destination_url: destinationUrl || null, status: campaignStatus, currency: "KES",
+        name: campaignName, advertiser: advertiser || null, placement, format: campaignFormat,
+        headline, body: campaignBody || null, creative_url: creativeUrl || null, destination_url: destinationUrl || null, status: campaignStatus, currency: "KES",
         starts_at: campaignStarts ? new Date(campaignStarts).toISOString() : null,
         ends_at: campaignEnds ? new Date(campaignEnds).toISOString() : null,
         budget_minor: campaignBudget ? Math.round(Number(campaignBudget) * 100) : null,
       }) });
-      setCampaignName(""); setAdvertiser(""); setHeadline(""); setDestinationUrl(""); setCampaignStarts(""); setCampaignEnds(""); setCampaignBudget("");
+      setCampaignName(""); setAdvertiser(""); setHeadline(""); setCampaignBody(""); setCreativeUrl(""); setCampaignFormat("banner"); setDestinationUrl(""); setCampaignStarts(""); setCampaignEnds(""); setCampaignBudget("");
       setNotice("Advert campaign created."); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Campaign could not be created."); }
     finally { setSaving(false); }
@@ -415,22 +418,39 @@ export default function AdminPage() {
           {payments.map(item=><tr key={item.id}><td>{item.tx_ref}</td><td title={item.user_id}>{item.user_id.slice(0,8)}…</td><td>{item.plan}</td><td>{money(item.amount_minor,item.currency)}</td><td>{item.provider}</td><td>{item.payment_method??"—"}</td><td><span className="adminStatus">{item.status}</span></td><td>{new Date(item.created_at).toLocaleDateString()}</td></tr>)}
         </tbody></table>{payments.length===0&&<p className="empty">No payment transactions found.</p>}</div>
       </section>}
-      {tab==="adverts" && <section className="adminPanel"><h3>Advertising campaigns</h3><p className="sectionLead">Create and schedule campaigns. Active campaigns are delivered in supported placements, with impression and click counters feeding the campaign performance report.</p>
-        <form className="adminCampaignForm" onSubmit={createCampaign}>
-          <label>Campaign name<input required value={campaignName} onChange={e=>setCampaignName(e.target.value)} placeholder="e.g. Season launch campaign"/></label>
-          <label>Advertiser<input value={advertiser} onChange={e=>setAdvertiser(e.target.value)} placeholder="Advertiser / partner"/></label>
-          <label>Headline<input required value={headline} onChange={e=>setHeadline(e.target.value)} placeholder="Sponsored message"/></label>
-          <label>Destination URL<input type="url" value={destinationUrl} onChange={e=>setDestinationUrl(e.target.value)} placeholder="https://example.com"/></label>
-          <label>Placement<select value={placement} onChange={e=>setPlacement(e.target.value)}><option value="homepage">Homepage</option><option value="dashboard">Dashboard</option><option value="fixtures">Fixtures</option><option value="predictions">Predictions</option><option value="performance">Performance</option><option value="sidebar">Sidebar</option></select></label>
+      {tab==="adverts" && <section className="adminPanel adminAdverts">
+        <div className="adminAdvertsIntro"><div><div className="eyebrow">MONETISATION</div><h3>Advertising inventory & campaigns</h3><p className="sectionLead">Create sponsor campaigns, allocate placements, schedule delivery and monitor recorded engagement across KFI.</p></div><span className="adminAdInventoryCount">{campaigns.length} campaigns</span></div>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Total campaigns</small><strong>{campaigns.length}</strong></article>
+          <article className="adminMetric"><small>Active campaigns</small><strong>{campaigns.filter(x=>x.status==="active").length}</strong></article>
+          <article className="adminMetric"><small>Recorded impressions</small><strong>{campaigns.reduce((n,x)=>n+(x.impressions||0),0).toLocaleString()}</strong></article>
+          <article className="adminMetric"><small>Recorded clicks</small><strong>{campaigns.reduce((n,x)=>n+(x.clicks||0),0).toLocaleString()}</strong></article>
+        </div>
+        <form className="adminCampaignForm adminAdCampaignForm" onSubmit={createCampaign}>
+          <h4>Create advertising campaign</h4>
+          <label>Campaign name<input required maxLength={160} value={campaignName} onChange={e=>setCampaignName(e.target.value)} placeholder="e.g. Season launch campaign"/></label>
+          <label>Advertiser / brand<input value={advertiser} onChange={e=>setAdvertiser(e.target.value)} placeholder="Advertiser / partner"/></label>
+          <label>Creative headline<input required maxLength={180} value={headline} onChange={e=>setHeadline(e.target.value)} placeholder="Sponsored message"/></label>
+          <label>Ad description<textarea maxLength={1000} value={campaignBody} onChange={e=>setCampaignBody(e.target.value)} placeholder="Short supporting message for the advert"/></label>
+          <label>Creative image URL<input type="url" value={creativeUrl} onChange={e=>setCreativeUrl(e.target.value)} placeholder="https://.../creative.jpg"/></label>
+          <label>Destination URL<input type="url" value={destinationUrl} onChange={e=>setDestinationUrl(e.target.value)} placeholder="https://advertiser.example"/></label>
+          <label>Placement<select value={placement} onChange={e=>setPlacement(e.target.value)}><option value="homepage">Homepage</option><option value="dashboard">Dashboard</option><option value="fixtures">Fixtures</option><option value="predictions">Predictions</option><option value="performance">Performance</option><option value="coverage">Coverage</option><option value="premium">Premium workspace</option><option value="sidebar">Sidebar</option></select></label>
+          <label>Creative format<select value={campaignFormat} onChange={e=>setCampaignFormat(e.target.value)}><option value="banner">Banner</option><option value="native">Native card</option><option value="square">Square creative</option><option value="text">Text advert</option></select></label>
           <label>Initial status<select value={campaignStatus} onChange={e=>setCampaignStatus(e.target.value)}><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="active">Active</option><option value="paused">Paused</option></select></label>
           <label>Start date/time<input type="datetime-local" value={campaignStarts} onChange={e=>setCampaignStarts(e.target.value)}/></label>
           <label>End date/time<input type="datetime-local" value={campaignEnds} onChange={e=>setCampaignEnds(e.target.value)}/></label>
           <label>Campaign budget (KES)<input type="number" min="0" step="0.01" value={campaignBudget} onChange={e=>setCampaignBudget(e.target.value)} placeholder="Optional"/></label>
           <button className="checkoutButton" disabled={saving}>{saving?"Saving…":"Create campaign"}</button>
         </form>
-        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Advertiser</th><th>Placement</th><th>Status</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>Actions</th></tr></thead><tbody>
-          {campaigns.map(item=><tr key={item.id}><td>{item.name}<small>{item.headline}</small></td><td>{item.advertiser??"—"}</td><td>{item.placement}</td><td><span className="adminStatus">{item.status}</span></td><td>{item.impressions.toLocaleString()}</td><td>{item.clicks.toLocaleString()}</td><td>{item.impressions ? (item.clicks / item.impressions * 100).toFixed(2) + "%" : "—"}</td><td><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"active")}>Activate</button>}{item.status!=="paused"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"paused")}>Pause</button>}{item.status!=="archived"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"archived")}>Archive</button>}</div></td></tr>)}
+        <h4>Campaign delivery & engagement</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign / creative</th><th>Advertiser</th><th>Placement / format</th><th>Schedule</th><th>Status</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>Actions</th></tr></thead><tbody>
+          {campaigns.map(item=><tr key={item.id}><td>{item.name}<small>{item.headline}</small></td><td>{item.advertiser??"—"}</td><td>{item.placement}<small>{item.format}</small></td><td>{item.starts_at?new Date(item.starts_at).toLocaleDateString():"—"}<small>{item.ends_at?"to "+new Date(item.ends_at).toLocaleDateString():"No end date"}</small></td><td><span className="adminStatus">{item.status}</span></td><td>{(item.impressions||0).toLocaleString()}</td><td>{(item.clicks||0).toLocaleString()}</td><td>{item.impressions ? (item.clicks / item.impressions * 100).toFixed(2) + "%" : "—"}</td><td><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"active")}>Activate</button>}{item.status!=="paused"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"paused")}>Pause</button>}{item.status!=="archived"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"archived")}>Archive</button>}</div></td></tr>)}
         </tbody></table>{campaigns.length===0&&<p className="empty">No campaigns created yet.</p>}</div>
+        <h4>Advertiser performance summary</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Advertiser</th><th>Campaigns</th><th>Impressions</th><th>Clicks</th><th>Average CTR</th></tr></thead><tbody>
+          {Array.from(campaigns.reduce((map,item)=>{const key=item.advertiser||"Unassigned advertiser";const row=map.get(key)||{name:key,count:0,impressions:0,clicks:0};row.count++;row.impressions+=item.impressions||0;row.clicks+=item.clicks||0;map.set(key,row);return map;},new Map<string,{name:string;count:number;impressions:number;clicks:number}>()).values()).map(row=><tr key={row.name}><td>{row.name}</td><td>{row.count}</td><td>{row.impressions.toLocaleString()}</td><td>{row.clicks.toLocaleString()}</td><td>{row.impressions?(row.clicks/row.impressions*100).toFixed(2)+"%":"—"}</td></tr>)}
+        </tbody></table>{campaigns.length===0&&<p className="empty">Advertiser summaries will appear when campaigns are recorded.</p>}</div>
+        <p className="fine">Impressions, clicks and CTR reflect events recorded by the advertising service. The frontend does not estimate unreported delivery or billing totals.</p>
       </section>}
       {tab==="marketing" && <section className="adminPanel">
         <h3>Marketing growth centre</h3>
