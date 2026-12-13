@@ -230,3 +230,14 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 @media(max-width:600px){.adminHeading{align-items:flex-start;flex-direction:column}.adminCampaignForm{grid-template-columns:1fr}.adminMetricGrid,.adminServiceGrid{grid-template-columns:1fr}.adminPanel{padding:15px}.adminIdentity{align-items:flex-start;flex-direction:column;gap:7px}}
 
 .adminTierControl{display:flex;flex-direction:column;gap:6px;margin-top:14px;color:var(--muted);font-size:11px}.adminTierControl select{padding:8px;border:1px solid var(--line);border-radius:7px;background:#07131d;color:var(--text);font:inherit}
+
+
+.kfiAdSlot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:18px 9vw;background:#091923;border-block:1px solid var(--line)}
+.kfiAdCard{min-width:0;border:1px solid #29424e;background:#0d202c;border-radius:10px;overflow:hidden}
+.kfiAdCard>a{display:block;color:inherit;text-decoration:none;padding:14px}
+.kfiAdCard>strong,.kfiAdCard>a>strong{display:block;font:700 15px Manrope;color:var(--text);margin-top:7px}
+.kfiAdCard p{font-size:12px;line-height:1.5;color:var(--muted);margin:7px 0 0}
+.kfiAdLabel{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--green);font-weight:700}
+.kfiAdCard img{display:block;width:100%;max-height:150px;object-fit:cover;border-radius:6px;margin:10px 0}
+.kfiAdCard a:hover{border-color:var(--green)}
+@media(max-width:650px){.kfiAdSlot{grid-template-columns:1fr;padding:14px 6vw}}
