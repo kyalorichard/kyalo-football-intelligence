@@ -110,7 +110,8 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         openfootball_row = client._rows(payload, "https://example.test/2026-27/en.1.json")[0]
         football_data_row = FootballDataClient._normalise({
             "id": 9001, "utcDate": "2026-12-13T15:00:00Z", "status": "FINISHED",
-            "competition": {"id": 2021, "code": "PL", "name": "Premier League"},
+            "competition": {"id": 2021, "code": "PL", "name": "Premier League",
+                            "area": {"name": "England"}},
             "homeTeam": {"id": 10, "name": "Arsenal"},
             "awayTeam": {"id": 20, "name": "Chelsea"},
             "score": {"fullTime": {"home": 2, "away": 1}},
