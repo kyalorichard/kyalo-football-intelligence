@@ -101,6 +101,25 @@ hr{border-color:var(--kfi-line)}
 .kfi-fixture-teams{color:var(--kfi-navy);font:800 1rem var(--kfi-display);margin-top:13px;line-height:1.4}
 .kfi-fixture-teams span{color:#94A3B8;font-size:.75rem;font-weight:650;padding:0 4px}
 .kfi-fixture-time{color:var(--kfi-muted);font-size:.75rem;margin-top:9px}
+
+.kfi-overview-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;background:linear-gradient(120deg,#fff 0%,#F0F6FA 100%);border:1px solid var(--kfi-line);border-radius:13px;padding:25px 28px;margin:0 0 1.35rem;box-shadow:0 5px 18px rgba(11,48,69,.045)}
+.kfi-overview-heading{font:800 clamp(1.45rem,2.5vw,2.05rem) var(--kfi-display);letter-spacing:-.045em;color:var(--kfi-navy);line-height:1.2}
+.kfi-overview-description{color:var(--kfi-muted);font-size:.93rem;line-height:1.6;max-width:720px;margin-top:8px}
+.kfi-overview-status{white-space:nowrap;display:flex;align-items:center;gap:8px;color:#17633A;background:#E8F4EC;border:1px solid #CDE5D5;border-radius:30px;padding:7px 11px;font:700 .62rem var(--kfi-mono);letter-spacing:.07em}
+.kfi-status-dot{width:7px;height:7px;border-radius:50%;background:#16803C;box-shadow:0 0 0 3px rgba(22,128,60,.12)}
+.kfi-shortcut-card{background:#fff;border:1px solid var(--kfi-line);border-radius:10px;padding:16px 16px 12px;min-height:132px;box-shadow:0 3px 12px rgba(11,48,69,.035)}
+.kfi-shortcut-kicker{color:var(--kfi-green);font:700 .61rem var(--kfi-mono);letter-spacing:.12em}
+.kfi-shortcut-title{color:var(--kfi-navy);font:800 1rem var(--kfi-display);margin-top:9px}
+.kfi-shortcut-copy{color:var(--kfi-muted);font-size:.78rem;line-height:1.45;margin-top:6px;min-height:34px}
+.kfi-result-row{background:#fff;border:1px solid var(--kfi-line);border-radius:8px;padding:11px 12px;margin-bottom:8px}
+.kfi-result-meta{font:600 .62rem var(--kfi-mono);letter-spacing:.04em;color:var(--kfi-muted);text-transform:uppercase;margin-bottom:7px}
+.kfi-result-score{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;color:var(--kfi-navy);font-size:.78rem;font-weight:650}
+.kfi-result-score strong{font:800 .95rem var(--kfi-display);white-space:nowrap}
+.kfi-result-score span:last-child{text-align:right}
+.kfi-method-note{background:#F0F5F8;border-left:3px solid var(--kfi-blue);border-radius:4px;padding:13px 16px;color:#536579;font-size:.78rem;line-height:1.55;margin-top:1rem}
+.kfi-method-note strong{color:var(--kfi-navy)}
+@media(max-width:768px){.kfi-overview-intro{display:block;padding:20px}.kfi-overview-status{display:inline-flex;margin-top:15px}.kfi-result-score{font-size:.69rem}}
+
 @media(max-width:768px){.block-container{padding-top:1rem;padding-left:1rem;padding-right:1rem}.kfi-value{font-size:1.4rem}.kfi-hero{padding:23px 20px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 </style>
@@ -216,6 +235,7 @@ with st.sidebar:
         "WORKSPACE",
         list(workspace_navigation.keys()),
         index=list(workspace_navigation.keys()).index(current_label),
+        key="kfi_workspace_selector",
         help="Choose a workspace. Modules are grouped by their primary task.",
     )
     page = workspace_navigation[selected_label]
@@ -619,31 +639,51 @@ elif page == "Prediction tracking":
             st.caption("Prototype storage uses a local CSV file. Streamlit Community Cloud storage is ephemeral; a production release must use PostgreSQL or Supabase for durable, multi-user forecast tracking.")
 
 elif page == "Executive overview":
-    st.markdown("""
-    <div class="kfi-hero">
-      <div class="kfi-hero-kicker">INTELLIGENCE OVERVIEW</div>
-      <div class="kfi-hero-title">See the game beyond the score.</div>
-      <div class="kfi-hero-copy">A central view of global fixtures, competition coverage and the forecasting workspace — built on transparent statistical methods.</div>
-      <div class="kfi-hero-foot">MATCH INTELLIGENCE&nbsp;&nbsp; • &nbsp;&nbsp;PROBABILITY MODELLING&nbsp;&nbsp; • &nbsp;&nbsp;MODEL VALIDATION</div>
-    </div>
-    """, unsafe_allow_html=True)
-    st.subheader("Global match pulse")
-    k1,k2,k3,k4 = st.columns(4)
-    with k1: metric_card("Fixtures indexed", f"{len(fixtures):,}", "All competitions in local store")
-    with k2: metric_card("Completed matches", f"{len(completed):,}", "Available for historical analysis")
-    with k3: metric_card("Competitions", f"{leagues:,}", f"{countries:,} countries represented")
-    with k4: metric_card("Upcoming fixtures", f"{len(upcoming):,}", "In currently synchronised dataset")
+    st.markdown(
+        '<div class="kfi-overview-intro"><div><div class="kfi-eyebrow">YOUR FOOTBALL INTELLIGENCE WORKSPACE</div>'
+        '<div class="kfi-overview-heading">The global game, interpreted through data.</div>'
+        '<div class="kfi-overview-description">Explore fixtures, understand team performance and evaluate probability forecasts — all in one research-led workspace.</div></div>'
+        '<div class="kfi-overview-status"><span class="kfi-status-dot"></span> PLATFORM ONLINE</div></div>',
+        unsafe_allow_html=True,
+    )
 
-    st.markdown("### Competition landscape")
-    if not fixtures.empty and "league" in fixtures:
-        comp = fixtures.groupby(["league","country"], dropna=False).size().reset_index(name="fixtures").sort_values("fixtures", ascending=False).head(15)
-        fig = px.bar(comp, x="fixtures", y="league", color="country", orientation="h", title="Competitions represented in the data store")
-        fig.update_layout(template="plotly_white", height=440, margin=dict(l=10,r=10,t=55,b=10), legend_title="Country")
-        st.plotly_chart(fig, use_container_width=True)
-    st.markdown("### Next fixtures on the schedule")
+    st.markdown("### Platform at a glance")
+    k1,k2,k3,k4 = st.columns(4)
+    with k1: metric_card("Fixtures indexed", f"{len(fixtures):,}", "Records in the current data store")
+    with k2: metric_card("Completed matches", f"{len(completed):,}", "Scored results available for analysis")
+    with k3: metric_card("Competitions", f"{leagues:,}", f"Across {countries:,} represented countries")
+    with k4: metric_card("Upcoming fixtures", f"{len(upcoming):,}", "Fixtures currently in the catalogue")
+
+    st.markdown("### Explore the platform")
+    shortcuts = [
+        ("Daily predictions", "Browse upcoming fixtures and probability estimates.", "Daily predictions"),
+        ("Match intelligence", "Inspect team form, head-to-head and match context.", "Match intelligence"),
+        ("Competition intelligence", "Compare leagues, teams and home-away performance.", "Competition & team intelligence"),
+        ("Model performance", "Review benchmark results and probability calibration.", "Model performance"),
+    ]
+    shortcut_cols = st.columns(4)
+    for col, (title, detail, target) in zip(shortcut_cols, shortcuts):
+        with col:
+            st.markdown(
+                f'<div class="kfi-shortcut-card"><div class="kfi-shortcut-kicker">WORKSPACE</div>'
+                f'<div class="kfi-shortcut-title">{title}</div><div class="kfi-shortcut-copy">{detail}</div></div>',
+                unsafe_allow_html=True,
+            )
+            if st.button(f"Open {title}  →", key=f"overview_open_{target}", use_container_width=True):
+                nav_labels = {
+                    "Daily predictions": "PREDICTION  ·  Daily predictions",
+                    "Match intelligence": "INTELLIGENCE  ·  Match intelligence",
+                    "Competition & team intelligence": "INTELLIGENCE  ·  Competition & team intelligence",
+                    "Model performance": "RESEARCH  ·  Model performance",
+                }
+                st.session_state["kfi_active_workspace"] = target
+                st.session_state["kfi_workspace_selector"] = nav_labels[target]
+                st.rerun()
+
+    st.markdown("### Upcoming fixtures")
     upcoming_cards = upcoming.sort_values("date").head(6)
     if upcoming_cards.empty:
-        st.info("No upcoming fixtures are currently available in the local data store.")
+        st.info("No upcoming fixtures are currently available. Use Data operations in the sidebar to synchronise the fixture catalogue.")
     else:
         card_cols = st.columns(3)
         for idx, (_, match) in enumerate(upcoming_cards.iterrows()):
@@ -658,26 +698,35 @@ elif page == "Executive overview":
                     f'<div class="kfi-fixture-time">{kick}</div></div>',
                     unsafe_allow_html=True,
                 )
-    left,right = st.columns(2)
-    with left:
-        st.markdown("### Recent completed matches")
-        recent = completed.sort_values("date", ascending=False).head(12)
+
+    lower_left, lower_right = st.columns([1.15, 1])
+    with lower_left:
+        st.markdown("### Competition landscape")
+        if not fixtures.empty and "league" in fixtures:
+            comp = fixtures.groupby(["league","country"], dropna=False).size().reset_index(name="fixtures").sort_values("fixtures", ascending=False).head(12)
+            fig = px.bar(comp, x="fixtures", y="league", color="country", orientation="h", title="Fixture records by competition")
+            fig.update_layout(template="plotly_white", height=390, margin=dict(l=8,r=8,t=48,b=8), legend_title="Country", yaxis_title=None, xaxis_title="Fixtures")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.caption("Competition metadata will appear after fixture ingestion.")
+    with lower_right:
+        st.markdown("### Recent results")
+        recent = completed.sort_values("date", ascending=False).head(8)
         if recent.empty:
             st.caption("No completed matches have been collected yet.")
         else:
-            display = recent[["date","league","home_team","home_goals","away_goals","away_team"]].copy()
-            display["date"] = display["date"].dt.strftime("%d %b %Y")
-            st.dataframe(display, hide_index=True, use_container_width=True)
-    with right:
-        st.markdown("### Upcoming fixtures")
-        next_matches = upcoming.sort_values("date").head(12)
-        if next_matches.empty:
-            st.caption("No upcoming fixtures in the current local store.")
-        else:
-            display = next_matches[["date","league","home_team","away_team"]].copy()
-            display["date"] = next_matches.apply(format_fixture_kickoff, axis=1)
-            st.dataframe(display, hide_index=True, use_container_width=True)
-    st.caption("Coverage is determined by the competitions and dates actually ingested. This page does not imply complete worldwide coverage.")
+            for _, match in recent.iterrows():
+                st.markdown(
+                    f'<div class="kfi-result-row"><div class="kfi-result-meta">{match.get("league", "Competition")} · {match["date"].strftime("%d %b %Y") if pd.notna(match.get("date")) else "Date unavailable"}</div>'
+                    f'<div class="kfi-result-score"><span>{match.get("home_team", "Home")}</span><strong>{int(match["home_goals"])} – {int(match["away_goals"])}</strong><span>{match.get("away_team", "Away")}</span></div></div>',
+                    unsafe_allow_html=True,
+                )
+
+    st.markdown(
+        '<div class="kfi-method-note"><strong>Analytical integrity</strong> &nbsp; Forecasts are probability estimates, not guarantees. '
+        'Historical evaluation uses chronological information sets, and coverage reflects only the competitions and records actually ingested.</div>',
+        unsafe_allow_html=True,
+    )
 
 elif page == "Match intelligence":
     st.subheader("Match intelligence centre")
