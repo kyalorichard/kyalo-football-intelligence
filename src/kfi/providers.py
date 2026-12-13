@@ -217,6 +217,13 @@ class FootballDataClient:
             "SUSPENDED": "SUSP", "CANCELLED": "CANC",
         }.get(match.get("status"), match.get("status"))
         code = comp.get("code") or str(comp.get("id") or "unknown")
+        season_meta = match.get("season") or {}
+        season_start = str(season_meta.get("startDate") or "")[:4]
+        season_end = str(season_meta.get("endDate") or "")[:4]
+        if season_start.isdigit() and season_end.isdigit() and season_start != season_end:
+            season_label = f"{season_start}-{season_end[-2:]}"
+        else:
+            season_label = season_start or None
         return {
             "fixture_id": _stable_id(f"football-data.org|{match.get('id')}|{code}"),
             "source_fixture_id": match.get("id"), "match_key": _match_key(day, hn, an),
@@ -225,7 +232,7 @@ class FootballDataClient:
             "date": match.get("utcDate"), "kickoff_precision": "datetime", "status": status,
             "league_id": comp.get("id"), "league": comp.get("name"),
             "country": (comp.get("area") or {}).get("name"),
-            "season": (match.get("season") or {}).get("startDate", "")[:4] or None,
+            "season": season_label,
             "home_id": home.get("id"), "home_team": hn,
             "away_id": away.get("id"), "away_team": an,
             "home_goals": score.get("home"), "away_goals": score.get("away"),
