@@ -1,7 +1,7 @@
 type Prediction = {
   prediction_id?: string; fixture_id?: string | number; home_team?: string; away_team?: string;
-  league?: string; date?: string; prediction_1x2?: string; generated_at_utc?: string;
-  over_2_5_probability?: number; btts_yes_probability?: number;
+  competition?: string; fixture_date?: string; prediction_1x2?: string; generated_at_utc?: string;
+  p_home?: number; p_draw?: number; p_away?: number; p_over_2_5?: number; p_btts_yes?: number;
 };
 
 async function getPredictions(): Promise<Prediction[]> {
@@ -23,7 +23,7 @@ export default async function PredictionsPage() {
     <p className="sectionLead">Public match summaries from the KFI prediction ledger. Premium model details require an active subscription.</p>
     {items.length===0?<div className="empty"><h3>Prediction feed is being connected</h3><p>The commercial API is not yet configured or no predictions have been published. The internal Streamlit dashboard remains available separately.</p></div>:
       <div className="predictionList">{items.map((p,i)=><article className="prediction" key={p.prediction_id??i}>
-        <div><small>{p.league??"Football"} · {p.date??"Fixture date pending"}</small><h3>{p.home_team??"Home"} <span>vs</span> {p.away_team??"Away"}</h3></div>
+        <div><small>{p.competition??"Football"} · {p.fixture_date??"Fixture date pending"}</small><h3>{p.home_team??"Home"} <span>vs</span> {p.away_team??"Away"}</h3></div>
         <div className="predictionPick"><small>1X2 outlook</small><strong>{p.prediction_1x2??"Analysis pending"}</strong></div>
       </article>)}</div>}
     <p className="fine">Predictions are statistical estimates, not guarantees. Always assess risk responsibly.</p>
