@@ -97,20 +97,97 @@ def health():
 
 @app.get("/v1/fixtures")
 def fixtures(
-    days: int = Query(default=7, ge=1, le=30),
+    days: int = Query(default=7, ge=1, le=365),
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    competition: str | None = Query(default=None, max_length=120),
+    country: str | None = Query(default=None, max_length=100),
+    status: str | None = Query(default=None, max_length=20),
+    q: str | None = Query(default=None, max_length=100),
     conn=Depends(db_connection),
 ):
+    """Search the shared fixture catalogue with bounded, parameterized filters."""
     today = datetime.now(timezone.utc).date()
-    upper = today + timedelta(days=days)
+    start_date = date_from or today.isoformat()
+    end_date = date_to or (today + timedelta(days=days)).isoformat()
+    if end_date < start_date:
+        raise HTTPException(status_code=422, detail="date_to must be on or after date_from.")
+    pattern = f"%{q.strip()}%" if q and q.strip() else None
+    competition_pattern = f"%{competition.strip()}%" if competition and competition.strip() else None
+    country_pattern = f"%{country.strip()}%" if country and country.strip() else None
+    status_value = status.strip().upper() if status and status.strip() else None
+    where = """
+        COALESCE(payload->>'date', payload->>'fixture_date', '') >= %s
+        AND COALESCE(payload->>'date', payload->>'fixture_date', '') <= %s
+        AND (%s IS NULL OR COALESCE(payload->>'league', payload->>'competition', '') ILIKE %s)
+        AND (%s IS NULL OR COALESCE(payload->>'country', '') ILIKE %s)
+        AND (%s IS NULL OR UPPER(COALESCE(payload->>'status', '')) = %s)
+        AND (%s IS NULL OR
+             COALESCE(payload->>'home_team', '') ILIKE %s OR
+             COALESCE(payload->>'away_team', '') ILIKE %s)
+    """
+    params = (start_date, end_date, competition_pattern, competition_pattern,
+              country_pattern, country_pattern, status_value, status_value,
+              pattern, pattern, pattern)
+    count_row = conn.execute(f"SELECT COUNT(*) AS total FROM kfi_fixtures WHERE {where}", params).fetchone()
     rows = conn.execute(
-        """SELECT payload FROM kfi_fixtures
-           WHERE COALESCE(payload->>'date', '') >= %s
-             AND COALESCE(payload->>'date', '') < %s
-           ORDER BY payload->>'date' ASC LIMIT %s""",
-        (today.isoformat(), upper.isoformat(), limit),
+        f"""SELECT payload FROM kfi_fixtures WHERE {where}
+            ORDER BY COALESCE(payload->>'date', payload->>'fixture_date', '') ASC,
+                     COALESCE(payload->>'kickoff_time_local', '') ASC
+            LIMIT %s OFFSET %s""",
+        (*params, limit, offset),
     ).fetchall()
-    return {"items": [row["payload"] for row in rows], "count": len(rows), "window_days": days}
+    return {
+        "items": [row["payload"] for row in rows],
+        "count": int(count_row["total"]),
+        "limit": limit,
+        "offset": offset,
+        "date_from": start_date,
+        "date_to": end_date,
+    }
+
+
+@app.get("/v1/competitions")
+def competitions(conn=Depends(db_connection)):
+    """Return competition and country facets represented in the stored catalogue."""
+    rows = conn.execute(
+        """SELECT DISTINCT
+               COALESCE(NULLIF(payload->>'league', ''), NULLIF(payload->>'competition', '')) AS competition,
+               NULLIF(payload->>'country', '') AS country
+           FROM kfi_fixtures
+           WHERE COALESCE(payload->>'league', payload->>'competition', '') <> ''
+           ORDER BY competition, country"""
+    ).fetchall()
+    return {"items": [{"competition": row["competition"], "country": row["country"]}
+                      for row in rows]}
+
+
+@app.get("/v1/overview")
+def overview(conn=Depends(db_connection)):
+    """Compact dashboard metrics derived from the shared KFI fixture and forecast ledgers."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    fixture_stats = conn.execute(
+        """SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'date', '') >= %s
+                    AND UPPER(COALESCE(payload->>'status', '')) IN ('NS', 'TBD', 'SCHEDULED', 'TIMED')) AS upcoming,
+                  COUNT(*) FILTER (WHERE UPPER(COALESCE(payload->>'status', '')) IN ('LIVE', 'IN_PLAY', '1H', '2H', 'HT', 'ET', 'P')) AS live,
+                  COUNT(DISTINCT COALESCE(payload->>'league', payload->>'competition', '')) AS competitions
+           FROM kfi_fixtures""",
+        (today,),
+    ).fetchone()
+    prediction_stats = conn.execute(
+        "SELECT COUNT(*) AS total FROM kfi_prediction_ledger"
+    ).fetchone()
+    return {
+        "fixtures": int(fixture_stats["total"]),
+        "upcoming": int(fixture_stats["upcoming"]),
+        "live": int(fixture_stats["live"]),
+        "competitions": int(fixture_stats["competitions"]),
+        "predictions": int(prediction_stats["total"]),
+        "as_of_utc": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 @app.get("/v1/predictions")
