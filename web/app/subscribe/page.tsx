@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 
 const plans=[
@@ -13,6 +13,14 @@ export default function SubscribePage(){
   const [plan,setPlan]=useState("professional");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [prices,setPrices]=useState<Record<string,number>>({});
+  useEffect(()=>{
+    const api=process.env.NEXT_PUBLIC_KFI_API_URL;
+    if(!api)return;
+    fetch(`${api.replace(/\\/$/,"")}/v1/plans`).then(r=>r.ok?r.json():null)
+      .then(data=>{if(data?.items){const next:Record<string,number>={};for(const item of data.items)next[item.id]=item.amount;setPrices(next);}})
+      .catch(()=>undefined);
+  },[]);
   async function checkout(){
     setBusy(true);setError("");
     try{
@@ -36,7 +44,7 @@ export default function SubscribePage(){
     <div className="eyebrow">KFI MEMBERSHIP</div><h2>Choose your intelligence plan.</h2>
     <p className="sectionLead">Secure checkout powered by Flutterwave. Pay using Kenyan M-Pesa or an eligible debit/credit card.</p>
     <div className="planChooser">{plans.map(p=><button key={p.id} className={plan===p.id?"planChoice selected":"planChoice"} onClick={()=>setPlan(p.id)}>
-      <span>{p.name}</span><small>{p.detail}</small><b>{plan===p.id?"Selected":"Select plan"}</b>
+      <span>{p.name}</span><small>{p.detail}</small><strong>{prices[p.id]!==undefined?`KES ${prices[p.id].toLocaleString()}/month`:"Price configured at checkout"}</strong><b>{plan===p.id?"Selected":"Select plan"}</b>
     </button>)}</div>
     <div className="paymentMethods"><strong>Available payment methods</strong><span>M-Pesa · Visa · Mastercard · Eligible international cards</span></div>
     {error&&<div className="error">{error}</div>}
