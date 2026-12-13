@@ -412,3 +412,21 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .workspaceToolGrid span{font-size:10px;color:var(--muted);line-height:1.6}
 @media(max-width:900px){.workspaceMetricGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.workspaceToolGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.workspaceWelcome{align-items:stretch;flex-direction:column}.workspacePlan{min-width:0}.workspaceSectionHead{align-items:flex-start;flex-direction:column;gap:10px}.workspaceFixtureGrid,.workspacePredictionGrid{grid-template-columns:1fr}.workspaceToolGrid{grid-template-columns:1fr}.workspaceMetricGrid{gap:9px}.workspaceMetric{padding:15px}.workspaceMetric strong{font-size:25px}.workspaceFixtureTeams strong{font-size:12px}}
+
+
+/* Advertising inventory and reserved sponsor placements */
+.kfiAdSlot{align-items:stretch;min-height:112px}
+.kfiAdSlot.isAvailable{grid-template-columns:minmax(0,1fr);background:linear-gradient(90deg,#091923,#0b1e28);padding-block:14px}
+.kfiAdPlaceholder{min-height:82px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;padding:16px;border:1px dashed #35515d;border-radius:10px;text-align:center}
+.kfiAdPlaceholder .kfiAdLabel{font-size:9px;letter-spacing:1.6px;color:#8da6ae}
+.kfiAdPlaceholder strong{font:700 13px Manrope;color:#c7d8dc}
+.kfiAdPlaceholder>span:last-child{font-size:10px;color:#8299a2}
+.kfiAdCard{height:100%;min-height:82px;transition:border-color .18s,transform .18s}
+.kfiAdCard:hover{border-color:var(--green);transform:translateY(-1px)}
+.kfiAdCard>a,.kfiAdContent{height:100%;display:block;padding:14px}
+.kfiAdCard>a:hover{background:#102a34}
+.kfiAdCard.adFormat-banner img{max-height:100px;object-fit:cover}
+.kfiAdCard.adFormat-square img{max-height:180px;max-width:240px;margin-inline:auto}
+.kfiAdCard.adFormat-text{background:#10252f}
+.kfiAdSlot:not(.isAvailable) .kfiAdLabel{margin-bottom:7px}
+@media(max-width:650px){.kfiAdSlot{min-height:90px}.kfiAdSlot.isAvailable{padding-block:12px}.kfiAdPlaceholder{min-height:70px}}
