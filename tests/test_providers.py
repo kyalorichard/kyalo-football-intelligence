@@ -1,0 +1,75 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from kfi.providers import OpenFootballClient, FootballDataClient
+
+
+class MultiProviderNormalizationTests(unittest.TestCase):
+    def test_openfootball_preserves_completed_score_and_date_precision(self):
+        client = OpenFootballClient()
+        payload = {
+            "name": "Premier League 2026/27",
+            "matches": [{
+                "date": "2026-12-13", "team1": "Arsenal", "team2": "Chelsea",
+                "round": "Matchday 16", "score": {"ft": [2, 1]},
+            }],
+        }
+        rows = client._rows(payload, "https://example.test/2026-27/en.1.json")
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["status"], "FT")
+        self.assertEqual((row["home_goals"], row["away_goals"]), (2, 1))
+        self.assertEqual(row["kickoff_precision"], "date")
+        self.assertEqual(row["data_source"], "openfootball")
+        self.assertIsNone(row["venue"])
+
+    def test_openfootball_does_not_invent_scores_for_unplayed_match(self):
+        client = OpenFootballClient()
+        rows = client._rows(
+            {"matches": [{"date": "2026-12-14", "team1": "A", "team2": "B"}]},
+            "https://example.test/2026-27/en.1.json",
+        )
+        self.assertEqual(rows[0]["status"], "NS")
+        self.assertIsNone(rows[0]["home_goals"])
+        self.assertIsNone(rows[0]["away_goals"])
+
+    def test_football_data_normalizes_status_and_utc_kickoff(self):
+        match = {
+            "id": 9001, "utcDate": "2026-12-13T15:00:00Z", "status": "FINISHED",
+            "competition": {"id": 2021, "code": "PL", "name": "Premier League",
+                            "area": {"name": "England"}},
+            "season": {"startDate": "2026-08-01"},
+            "homeTeam": {"id": 10, "name": "Arsenal", "crest": "home.png"},
+            "awayTeam": {"id": 20, "name": "Chelsea", "crest": "away.png"},
+            "score": {"fullTime": {"home": 2, "away": 1}},
+            "matchday": 16, "venue": "Emirates Stadium",
+        }
+        row = FootballDataClient._normalise(match)
+        self.assertEqual(row["status"], "FT")
+        self.assertEqual(row["date"], "2026-12-13T15:00:00Z")
+        self.assertEqual(row["kickoff_precision"], "datetime")
+        self.assertEqual(row["home_goals"], 2)
+        self.assertEqual(row["data_source"], "football-data.org")
+        self.assertEqual(row["home_logo"], "home.png")
+
+    def test_provider_match_key_is_stable_for_same_teams_and_date(self):
+        client = OpenFootballClient()
+        payload = {"matches": [{
+            "date": "2026-12-13", "team1": "Arsenal", "team2": "Chelsea",
+            "score": {"ft": [2, 1]},
+        }]}
+        openfootball_row = client._rows(payload, "https://example.test/2026-27/en.1.json")[0]
+        football_data_row = FootballDataClient._normalise({
+            "id": 9001, "utcDate": "2026-12-13T15:00:00Z", "status": "FINISHED",
+            "competition": {"id": 2021, "code": "PL", "name": "Premier League"},
+            "homeTeam": {"id": 10, "name": "Arsenal"},
+            "awayTeam": {"id": 20, "name": "Chelsea"},
+            "score": {"fullTime": {"home": 2, "away": 1}},
+        })
+        self.assertEqual(openfootball_row["match_key"], football_data_row["match_key"])
+
+
+if __name__ == "__main__":
+    unittest.main()
