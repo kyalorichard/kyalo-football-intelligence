@@ -111,6 +111,15 @@ class ModelTests(unittest.TestCase):
         self.assertNotAlmostEqual(float(adjusted[0, 0]), float(base[0, 0]))
         self.assertNotAlmostEqual(float(adjusted[1, 1]), float(base[1, 1]))
 
+    def test_prediction_exposes_version_and_evidence_metadata(self):
+        result = predict_match(self.fixture, self.history)
+        self.assertEqual(result["model_version"], "kfi-poisson-elo-dc-v1")
+        self.assertIn("Elo", result["model_family"])
+        self.assertEqual(result["calibration_status"], "uncalibrated_research_baseline")
+        self.assertIsNotNone(result["training_cutoff"])
+        self.assertEqual(result["market_availability"]["1x2"], True)
+        self.assertEqual(result["market_availability"]["corners"], False)
+
     def test_prediction_records_dixon_coles_parameter(self):
         result = predict_match(self.fixture, self.history)
         self.assertAlmostEqual(result["dixon_coles_rho"], -0.05)
