@@ -46,8 +46,11 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     if not clients:
         raise RuntimeError("No football data provider is configured.")
     today = date.today()
-    date_from = (today - timedelta(days=days_back)).isoformat()
-    date_to = (today + timedelta(days=days_forward)).isoformat()
+    # football-data.org's match-list endpoint rejects broad catalogue windows
+    # on some plans. OpenFootball supplies the season catalogue; use FD only
+    # as a short recent/upcoming enrichment window here.
+    date_from = (today - timedelta(days=5)).isoformat()
+    date_to = (today + timedelta(days=5)).isoformat()
     combined, errors, successful_sources = {}, [], []
     for client in clients:
         try:
@@ -154,7 +157,9 @@ def sync_team_history(
                     _add_fixture(combined, row)
             elif isinstance(client, FootballDataClient):
                 end = date.today()
-                start = end - timedelta(days=365)
+                # Keep this optional API request inside a compact window;
+                # OpenFootball provides the broader season history.
+                start = end - timedelta(days=5)
                 retrieved_at = datetime.now(timezone.utc).isoformat()
                 for row in client.historical_fixtures(start.isoformat(), end.isoformat()):
                     row.setdefault("retrieved_at_utc", retrieved_at)
