@@ -65,6 +65,19 @@ class IngestionOrchestrationTests(unittest.TestCase):
         report = get_last_catalog_report()
         self.assertEqual(report["providers"][0]["status"], "partial")
         self.assertIn("one competition file unavailable", report["providers"][0]["errors"])
+
+    def test_sync_date_can_skip_catalogue_provider_after_full_refresh(self):
+        class OpenFootballOnly:
+            source_name = "openfootball"
+            def fixtures(self, day, timezone):
+                raise AssertionError("Catalogue source should not be downloaded again")
+
+        with patch("kfi.ingest.get_configured_providers", return_value=[OpenFootballOnly()]), \
+             patch("kfi.ingest.save_fixtures") as save:
+            count = sync_date("2026-12-13", "UTC", skip_sources={"openfootball"})
+        self.assertEqual(count, 0)
+        save.assert_not_called()
+
     def test_sync_date_reports_error_when_all_sources_fail(self):
         class BrokenProvider(FakeProvider):
             def fixtures(self, day, timezone):
