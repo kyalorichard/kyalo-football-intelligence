@@ -15,6 +15,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 
 from .ingest import sync_date, sync_team_history, sync_fixture_catalog, get_last_catalog_report
 from .storage import load_fixtures
+from .prediction_pipeline import run_prediction_cycle
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("kfi.scheduler")
@@ -82,7 +83,19 @@ def daily_pipeline():
             LOG.info("Updated recent history: %s fixtures across %s teams", n, len(team_ids))
         except Exception:
             LOG.exception("Team history sync failed")
-    LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
+    try:
+        prediction_report = run_prediction_cycle()
+        LOG.info(
+            "Prediction cycle complete: reconciled=%s generated=%s skipped_existing=%s skipped_history=%s skipped_invalid=%s",
+            prediction_report.get("reconciled", 0),
+            prediction_report.get("predictions", {}).get("generated", 0),
+            prediction_report.get("predictions", {}).get("skipped_existing", 0),
+            prediction_report.get("predictions", {}).get("skipped_history", 0),
+            prediction_report.get("predictions", {}).get("skipped_invalid", 0),
+        )
+    except Exception:
+        LOG.exception("Automated prediction cycle failed; fixture refresh remains available")
+        LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
 
 
 def main():
