@@ -40,3 +40,9 @@ No model guarantees a match outcome. Do not label model probabilities as certain
 
 ## Performance history persistence
 Each completed model-comparison run can append model/fixture probability records to a local CSV history, deduplicated by model, fixture and date. The app exposes the stored records for inspection and export. This local file is not durable on Streamlit Community Cloud, where the app filesystem may be recreated; production use requires managed persistent storage such as PostgreSQL.
+
+
+## Team strength diagnostics
+The Competition & Team Intelligence workspace includes chronological Elo ratings and recency-weighted team scoring/concession estimates. Goal-rate estimates use a Gamma-Poisson-style league prior to shrink small-sample estimates toward the selected competition baseline. Attack and defensive indices are expressed relative to that baseline (100 = average); the composite strength index is the geometric mean of the two indices.
+
+Elo uses a provisional 1500 initial rating, K-factor 20 and 60-point home-advantage term. Recency half-life and prior strength are user-adjustable diagnostics. Approximate 95% intervals use a normal approximation around the shrunk rate and are not calibrated forecast intervals. These indicators use completed scorelines only; they do not incorporate xG, shots, possession, line-ups, injuries or odds. Validate any use as a forecast feature with chronological out-of-sample tests before production deployment.
