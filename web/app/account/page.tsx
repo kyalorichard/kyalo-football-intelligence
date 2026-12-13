@@ -27,6 +27,7 @@ export default function AccountPage() {
   const [token, setToken] = useState("");
   const [billing, setBilling] = useState<Billing | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [requestHistory, setRequestHistory] = useState<{ cancellations: any[]; refunds: any[] }>({ cancellations: [], refunds: [] });
   const [unreadCount, setUnreadCount] = useState(0);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [selected, setSelected] = useState<Ticket | null>(null);
@@ -67,6 +68,11 @@ export default function AccountPage() {
     const body = await request("/v1/notifications?limit=50");
     setNotifications(body.items || []);
     setUnreadCount(body.unread_count || 0);
+  }, [request]);
+
+  const loadRequestHistory = useCallback(async () => {
+    const body = await request("/v1/account/requests");
+    setRequestHistory({ cancellations: body.cancellations || [], refunds: body.refunds || [] });
   }, [request]);
 
   async function markNotificationRead(id: string) {
@@ -112,7 +118,7 @@ export default function AccountPage() {
       });
       setCancellationReason("");
       setNotice("Your cancellation request has been submitted. Your current access remains active while it is reviewed.");
-      await loadNotifications();
+      await loadNotifications();\n      await loadRequestHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not submit the cancellation request.");
     } finally { setBusy(false); }
@@ -127,7 +133,7 @@ export default function AccountPage() {
         method: "POST", body: JSON.stringify({ payment_order_id: refundPaymentId, reason: refundReason }),
       });
       setRefundPaymentId(""); setRefundReason("");
-      setNotice("Your refund request has been submitted for review. No refund is issued automatically.");
+      setNotice("Your refund request has been submitted for review. No refund is issued automatically.");\n      await loadRequestHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not submit the refund request.");
     } finally { setBusy(false); }
@@ -159,7 +165,8 @@ export default function AccountPage() {
     loadTickets().catch(e => setError(e instanceof Error ? e.message : "Could not load support tickets."));
     loadBilling().catch(e => setError(e instanceof Error ? e.message : "Could not load membership history."));
     loadNotifications().catch(e => setError(e instanceof Error ? e.message : "Could not load notifications."));
-  }, [token, loadTickets, loadBilling, loadNotifications]);
+    loadRequestHistory().catch(e => setError(e instanceof Error ? e.message : "Could not load request history."));
+  }, [token, loadTickets, loadBilling, loadNotifications, loadRequestHistory]);
 
   async function openTicket(ticket: Ticket) {
     setSelected(ticket);
@@ -286,6 +293,21 @@ export default function AccountPage() {
           <span>{sub.status.replaceAll("_", " ")}</span>
           <small>{dateLabel(sub.current_period_start || sub.created_at)} – {dateLabel(sub.current_period_end)}</small>
         </div>)}</div>
+      </section>}
+
+      {(requestHistory.cancellations.length > 0 || requestHistory.refunds.length > 0) && <section className="accountPanel">
+        <div className="eyebrow">REQUEST TRACKING</div><h3>Cancellation and refund requests</h3>
+        {requestHistory.cancellations.map(item => <article className="accountPayment" key={item.id}>
+          <div className="accountPaymentMain"><strong>Membership cancellation</strong><small>{new Date(item.created_at).toLocaleDateString()} · {item.reason}</small></div>
+          <span className="paymentStatus">{item.status.replaceAll("_"," ")}</span>
+          {item.review_note && <small>{item.review_note}</small>}
+        </article>)}
+        {requestHistory.refunds.map(item => <article className="accountPayment" key={item.id}>
+          <div className="accountPaymentMain"><strong>Refund request · {item.tx_ref}</strong><small>{new Date(item.created_at).toLocaleDateString()} · {item.reason}</small></div>
+          <span className="paymentStatus">{item.status.replaceAll("_"," ")}</span>
+          {item.provider_refund_reference && <small>Provider reference: {item.provider_refund_reference}</small>}
+          {item.review_note && <small>{item.review_note}</small>}
+        </article>)}
       </section>}
 
       <div className="accountGrid">
