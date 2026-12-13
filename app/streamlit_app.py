@@ -40,7 +40,14 @@ px.defaults.color_discrete_sequence = ["#0B3045", "#16803C", "#3478D1", "#72B8DC
 
 from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history
 import kfi.ingest as ingest_module
-from kfi.providers import configured_provider_names, fetch_team_crest_registry
+from kfi.providers import configured_provider_names
+# Keep the dashboard compatible with cached deployments where the optional
+# crest-enrichment helper has not yet been loaded from the latest provider module.
+try:
+    from kfi.providers import fetch_team_crest_registry
+except ImportError:
+    def fetch_team_crest_registry(competition_seasons):
+        return []
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout, prior_fixture_mask,
