@@ -45,7 +45,7 @@ export default function DashboardPage() {
   }, []);
 
   return <main className="section pageSection dashboardPage">
-    <nav className="dashboardNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/premium/predictions">Advanced analysis</a><a href="/performance">Performance</a><a href="/account">Membership</a></div></nav>
+    <nav className="dashboardNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/coverage">Coverage</a><a href="/predictions">Predictions</a><a href="/premium/predictions">Advanced analysis</a><a href="/performance">Performance</a><a href="/account">Membership</a></div></nav>
     <div className="eyebrow">YOUR KFI WORKSPACE</div>
     <h2>Football intelligence dashboard</h2>
     <p className="sectionLead">{account?.email ? `Welcome back, ${account.email}.` : "Your match intelligence at a glance."}</p>
