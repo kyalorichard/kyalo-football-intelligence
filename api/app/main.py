@@ -1335,7 +1335,7 @@ def get_marketing_preferences(user: UserContext = Depends(current_user), conn=De
     ).fetchone()
     if not row:
         return {"email_marketing_opt_in": False, "push_marketing_opt_in": False,
-                "in_app_marketing_opt_in": True, "consent_source": None,
+                "in_app_marketing_opt_in": False, "consent_source": None,
                 "consent_recorded_at": None}
     return dict(row)
 
@@ -1352,7 +1352,7 @@ def update_marketing_preferences(
         """INSERT INTO kfi_marketing_preferences
            (user_id,email_marketing_opt_in,push_marketing_opt_in,in_app_marketing_opt_in,
             consent_source,consent_recorded_at)
-           VALUES (%s,COALESCE(%s,FALSE),COALESCE(%s,FALSE),COALESCE(%s,TRUE),'account_settings',NOW())
+           VALUES (%s,COALESCE(%s,FALSE),COALESCE(%s,FALSE),COALESCE(%s,FALSE),'account_settings',NOW())
            ON CONFLICT(user_id) DO UPDATE SET
              email_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.email_marketing_opt_in),
              push_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.push_marketing_opt_in),
