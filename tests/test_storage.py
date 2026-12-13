@@ -35,5 +35,11 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
             self.assertIn("football-data.org", saved.iloc[0]["data_sources"])
 
 
+    def test_empty_fixture_import_does_not_write(self):
+        with patch("kfi.storage._write_table") as writer:
+            self.assertEqual(save_fixtures([]), 0)
+            writer.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
