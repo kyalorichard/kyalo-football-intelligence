@@ -65,7 +65,7 @@ class OpenFootballClient:
         today = date.today()
         start = today.year if today.month >= 7 else today.year - 1
         seasons = [f"{start}-{str(start + 1)[-2:]}", f"{start - 1}-{str(start)[-2:]}"]
-        leagues = ("en.1", "de.1", "es.1", "it.1", "fr.1")
+        leagues = ("en.1", "en.2", "de.1", "es.1", "fr.1", "it.1", "nl.1", "pt.1")
         return [f"{OpenFootballClient.base_url}/{season}/{league}.json"
                 for season in seasons for league in leagues]
 
@@ -94,7 +94,7 @@ class OpenFootballClient:
             rows.append({
                 "fixture_id": _stable_id(identity), "source_fixture_id": None,
                 "match_key": _match_key(day, home, away), "data_source": self.source_name,
-                "source_url": url, "date": day, "kickoff_precision": "date",
+                "source_url": url, "date": day, "kickoff_time_local": match.get("time"),\n                "kickoff_timezone": None,\n                "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
                 "status": "FT" if hg is not None and ag is not None else "NS",
                 "league_id": _stable_id(f"openfootball|{code}"), "league": competition,
                 "country": None, "season": season,
