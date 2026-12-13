@@ -137,8 +137,13 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     return len(combined)
 
 
-def sync_date(day: str, timezone: str = "Africa/Nairobi"):
-    """Synchronise one date from every configured provider.
+def sync_date(day: str, timezone: str = "Africa/Nairobi", *, skip_sources=None):
+    """Synchronise one date from configured providers, optionally skipping sources.
+
+    After a full catalogue refresh, skip OpenFootball: its date adapter downloads
+    every configured season file, so repeating it for each date multiplies
+    network traffic without adding new records.
+    
 
     Provider failures are isolated: a healthy source can still update KFI if
     another provider is temporarily unavailable. Exact team/date matches from
@@ -150,6 +155,13 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi"):
             "No football data provider is configured. OpenFootball is enabled by default; "
             "add FOOTBALL_DATA_TOKEN for football-data.org or configure KFI_DATA_PROVIDERS."
         )
+    skipped = {str(source).strip().lower() for source in (skip_sources or set())}
+    clients = [
+        client for client in clients
+        if str(getattr(client, "source_name", "")).strip().lower() not in skipped
+    ]
+    if not clients:
+        return 0
     combined, errors = {}, []
     successful_sources = []
     for client in clients:
