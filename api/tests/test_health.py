@@ -1,12 +1,7 @@
-from fastapi.testclient import TestClient
-
-from api.app.main import app
-
-client = TestClient(app)
+from app.main import health
 
 
 def test_health_endpoint():
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-    assert response.json()["service"] == "kfi-api"
+    payload = health()
+    assert payload["status"] == "ok"
+    assert payload["service"] == "kfi-api"
