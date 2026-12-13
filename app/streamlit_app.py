@@ -71,7 +71,7 @@ with st.sidebar:
     st.caption("Football analytics platform")
     page = st.radio(
         "WORKSPACE",
-        ["Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Data quality"],
+        ["Prediction centre", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Data quality"],
         label_visibility="visible",
     )
     st.divider()
@@ -133,7 +133,85 @@ upcoming = fixtures[fixtures["status"].astype(str).str.upper().isin(["NS", "TBD"
 countries = fixtures["country"].dropna().nunique() if "country" in fixtures else 0
 leagues = fixtures["league"].dropna().nunique() if "league" in fixtures else 0
 
-if page == "Executive overview":
+
+if page == "Prediction centre":
+    st.subheader("Match prediction centre")
+    st.write("Choose a date, competition and fixture to view estimated probabilities. No statistical expertise is required.")
+    prediction_date = st.date_input("1. Match date", value=date.today(), key="prediction_date")
+    day_matches = fixtures[fixtures["date"].dt.date == prediction_date].copy()
+    if day_matches.empty:
+        st.info("No matches are stored for this date. Retrieve fixtures below.")
+        chosen_sync_day = st.date_input("Date to retrieve", value=prediction_date, key="prediction_sync_date")
+        if st.button("Load fixtures for this date", type="primary"):
+            try:
+                with st.spinner("Retrieving fixtures…"):
+                    retrieved = sync_date(chosen_sync_day.isoformat(), "Africa/Nairobi")
+                get_data.clear()
+                if retrieved:
+                    st.success(f"Retrieved {retrieved} fixtures. Refreshing…")
+                    st.rerun()
+                else:
+                    st.warning("No fixtures were returned for that date. Try another date.")
+            except Exception as exc:
+                st.error(f"Fixture retrieval failed: {exc}")
+    else:
+        competition_names = ["All competitions"] + sorted(day_matches["league"].dropna().unique().tolist())
+        competition = st.selectbox("2. Competition", competition_names, key="prediction_competition")
+        if competition != "All competitions":
+            day_matches = day_matches[day_matches["league"] == competition]
+        fixture_options = {int(row.fixture_id): f"{row.home_team} vs {row.away_team} · {row.league}" for row in day_matches.itertuples()}
+        selected_fixture_id = st.selectbox("3. Select match", list(fixture_options), format_func=lambda value: fixture_options[value], key="prediction_fixture")
+        selected_match = day_matches[day_matches["fixture_id"] == selected_fixture_id].iloc[0].to_dict()
+        prior_matches = completed[(completed["league_id"] == selected_match.get("league_id")) & (completed["date"] < selected_match["date"]) & (completed["fixture_id"] != selected_fixture_id)].copy()
+        if not stat_history.empty and "fixture_id" in stat_history.columns:
+            prediction_stats = stat_history.merge(fixtures[["fixture_id", "date", "league_id"]].drop_duplicates("fixture_id"), on="fixture_id", how="left")
+            prediction_stats = prediction_stats[(prediction_stats["date"] < selected_match["date"]) & (prediction_stats["league_id"] == selected_match.get("league_id"))].drop(columns=["date", "league_id"], errors="ignore")
+        else:
+            prediction_stats = stat_history
+        try:
+            forecast = predict_match(selected_match, prior_matches, prediction_stats)
+        except Exception as exc:
+            st.error(f"This match could not be modelled: {exc}")
+            st.stop()
+        st.markdown(f"### {selected_match['home_team']} vs {selected_match['away_team']}")
+        st.caption(f"{selected_match.get('league', 'Competition')} · {selected_match.get('country', '')} · {selected_match['date']}")
+        if len(prior_matches) < 30:
+            st.warning(f"Limited historical sample: {len(prior_matches)} earlier matches from this competition. Treat estimates as exploratory.")
+        elif len(prior_matches) < 100:
+            st.info(f"Moderate historical sample: {len(prior_matches)} earlier competition matches. Forecasts are not calibrated.")
+        else:
+            st.success(f"{len(prior_matches)} earlier competition matches are available. This does not guarantee predictive accuracy.")
+        st.markdown("#### Match result probabilities")
+        p1, pdraw, p2 = st.columns(3)
+        p1.metric("Home win", f"{forecast['home_win']:.1%}")
+        pdraw.metric("Draw", f"{forecast['draw']:.1%}")
+        p2.metric("Away win", f"{forecast['away_win']:.1%}")
+        left, right = st.columns(2)
+        with left:
+            st.markdown("#### Goals markets")
+            goals_table = pd.DataFrame({"Market": ["Over 1.5 goals", "Over 2.5 goals", "Over 3.5 goals", "Under 2.5 goals", "Both teams to score — Yes", "Both teams to score — No"], "Estimated probability": [forecast["over_1_5"], forecast["over_2_5"], forecast["over_3_5"], forecast["under_2_5"], forecast["btts_yes"], forecast["btts_no"]]})
+            st.dataframe(goals_table.style.format({"Estimated probability": "{:.1%}"}), hide_index=True, use_container_width=True)
+        with right:
+            st.markdown("#### Double chance")
+            dc_table = pd.DataFrame({"Market": ["Home or draw (1X)", "Away or draw (X2)", "Either team wins (12)"], "Estimated probability": [forecast["home_or_draw"], forecast["away_or_draw"], forecast["home_or_away"]]})
+            st.dataframe(dc_table.style.format({"Estimated probability": "{:.1%}"}), hide_index=True, use_container_width=True)
+        st.markdown("#### Expected goals and likely scorelines")
+        x1, x2 = st.columns(2)
+        x1.metric("Home expected goals", f"{forecast['home_xg_model']:.2f}")
+        x2.metric("Away expected goals", f"{forecast['away_xg_model']:.2f}")
+        st.write(f"**Most likely scorelines:** {forecast['top_scores']}")
+        st.markdown("#### Additional markets")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Expected total corners", "Not enough data" if forecast["expected_corners"] is None else f"{forecast['expected_corners']:.1f}")
+        c2.metric("Expected yellow cards", "Not enough data" if forecast["expected_yellow_cards"] is None else f"{forecast['expected_yellow_cards']:.1f}")
+        c3.metric("Expected red cards", "Not enough data" if forecast["expected_red_cards"] is None else f"{forecast['expected_red_cards']:.2f}")
+        st.download_button("Download this match prediction", pd.DataFrame([forecast]).drop(columns=["score_matrix"], errors="ignore").to_csv(index=False), file_name=f"kfi_prediction_{selected_fixture_id}.csv", mime="text/csv", use_container_width=True)
+        with st.expander("How should I interpret these predictions?"):
+            st.write("Each percentage is an estimated probability based on earlier matches in the same competition. A 60% estimate is not a guarantee; it represents the model probability under its assumptions.")
+            st.write("The current goal model is a research baseline and is not yet calibrated against a sufficiently large independent test set. Corners and cards appear only when enough historical statistics are available. Missing provider data is not treated as zero.")
+            st.write("The highest probability is not a guaranteed selection or proof of bookmaker value. Value assessment requires current odds and a validated probability model.")
+
+elif page == "Executive overview":
     st.subheader("Global match pulse")
     k1,k2,k3,k4 = st.columns(4)
     with k1: metric_card("Fixtures indexed", f"{len(fixtures):,}", "All competitions in local store")
