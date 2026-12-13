@@ -975,6 +975,8 @@ elif page == "Data quality":
     source_field = "data_sources" if "data_sources" in fixtures.columns else "data_source"
     if source_field in fixtures.columns:
         source_view = fixtures[["fixture_id", source_field]].copy()
+        if source_field == "data_sources" and "data_source" in fixtures.columns:
+            source_view[source_field] = source_view[source_field].replace("", np.nan).fillna(fixtures["data_source"])
         source_view["Provider"] = source_view[source_field].fillna("unknown").astype(str).str.split(";")
         source_view = source_view.explode("Provider")
         provider_coverage = source_view.groupby("Provider").agg(
