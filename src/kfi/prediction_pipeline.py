@@ -6,7 +6,7 @@ import hashlib
 
 import pandas as pd
 
-from .models import predict_match
+from .models import predict_match, prior_fixture_mask
 from .storage import (
     load_fixtures, load_stats, load_prediction_records,
     save_prediction_records, reconcile_prediction_records,
@@ -115,10 +115,20 @@ def generate_fixture_predictions(
         & pd.to_numeric(data["away_goals"], errors="coerce").notna()
         & data["_date"].notna()
     ].copy()
+    precision = data.get("kickoff_precision", pd.Series("", index=data.index)).fillna("").astype(str)
+    exact_kickoff = precision.eq("datetime")
+    if "kickoff_precision" not in data:
+        exact_kickoff = (
+            data["_date"].dt.hour.ne(0)
+            | data["_date"].dt.minute.ne(0)
+            | data["_date"].dt.second.ne(0)
+        )
+    eligible_date = data["_date"].dt.date >= cutoff.date()
+    eligible_exact = data["_date"] >= cutoff
     upcoming = data[
         data["status"].isin(UPCOMING_STATUSES)
         & data["_date"].notna()
-        & (data["_date"] >= cutoff)
+        & eligible_exact.where(exact_kickoff, eligible_date)
     ].sort_values("_date").head(max_fixtures)
 
     existing = load_prediction_records()
@@ -145,9 +155,10 @@ def generate_fixture_predictions(
                 or int(row["home_id"]) == int(row["away_id"])):
             skipped_invalid += 1
             continue
+        prior_mask = prior_fixture_mask(completed, row.to_dict())
         league_history = completed[
             completed["league_id"].astype(str).eq(str(row["league_id"]))
-            & (completed["_date"] < row["_date"])
+            & prior_mask
         ].copy()
         if len(league_history) < minimum_history:
             skipped_history += 1
