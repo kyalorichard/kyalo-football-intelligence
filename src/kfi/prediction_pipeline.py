@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import math
 
 import pandas as pd
 
@@ -23,9 +24,71 @@ def _valid_id(value):
         return False
 
 
+def _validate_forecast_probabilities(forecast: dict) -> None:
+    """Reject malformed model output before it can enter the immutable ledger."""
+    required = ("home_win", "draw", "away_win")
+    try:
+        outcomes = [float(forecast[key]) for key in required]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Forecast is missing valid 1X2 probabilities.") from exc
+    if any(not math.isfinite(value) or value < 0 or value > 1 for value in outcomes):
+        raise ValueError("1X2 probabilities must be finite values between zero and one.")
+    if not math.isclose(sum(outcomes), 1.0, rel_tol=0.0, abs_tol=1e-6):
+        raise ValueError("1X2 probabilities must sum to one.")
+
+    probability_keys = (
+        "over_0_5", "under_0_5", "over_1_5", "under_1_5",
+        "over_2_5", "under_2_5", "over_3_5", "under_3_5",
+        "over_4_5", "under_4_5", "over_5_5", "under_5_5",
+        "btts_yes", "btts_no", "home_or_draw", "away_or_draw",
+        "home_or_away", "corners_over_7_5", "corners_over_8_5",
+        "corners_over_9_5", "corners_over_10_5", "corners_over_11_5",
+        "corners_under_8_5", "corners_under_9_5", "yellow_over_1_5",
+        "yellow_over_2_5", "yellow_over_3_5", "yellow_over_4_5",
+        "yellow_over_5_5", "yellow_under_3_5", "yellow_under_4_5",
+        "red_over_0_5", "red_over_1_5",
+    )
+    for key in probability_keys:
+        value = forecast.get(key)
+        if value is None:
+            continue
+        try:
+            probability = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key} is not a numeric probability.") from exc
+        if not math.isfinite(probability) or not 0 <= probability <= 1:
+            raise ValueError(f"{key} must be a finite probability between zero and one.")
+
+    for over_key, under_key in (
+        ("over_0_5", "under_0_5"), ("over_1_5", "under_1_5"),
+        ("over_2_5", "under_2_5"), ("over_3_5", "under_3_5"),
+        ("over_4_5", "under_4_5"), ("over_5_5", "under_5_5"),
+        ("btts_yes", "btts_no"),
+    ):
+        over, under = forecast.get(over_key), forecast.get(under_key)
+        if over is not None and under is not None and not math.isclose(
+            float(over) + float(under), 1.0, rel_tol=0.0, abs_tol=1e-6
+        ):
+            raise ValueError(f"{over_key} and {under_key} must be complementary.")
+
+    matrix = forecast.get("score_matrix")
+    if matrix is None:
+        raise ValueError("Forecast score matrix is missing.")
+    try:
+        import numpy as np
+        values = np.asarray(matrix, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Forecast score matrix is invalid.") from exc
+    if (values.ndim != 2 or values.size == 0 or not np.isfinite(values).all()
+            or (values < 0).any()
+            or not math.isclose(float(values.sum()), 1.0, rel_tol=0.0, abs_tol=1e-6)):
+        raise ValueError("Forecast score matrix must be finite, non-negative and sum to one.")
+
+
 def _prediction_record(fixture: dict, history: pd.DataFrame,
                        stats: pd.DataFrame, generated_at: str) -> dict:
     forecast = predict_match(fixture, history, stats)
+    _validate_forecast_probabilities(forecast)
     fixture_id = str(fixture["fixture_id"])
     model_version = str(forecast.get("model_version") or MODEL_VERSION)
     prediction_id = hashlib.sha256(
