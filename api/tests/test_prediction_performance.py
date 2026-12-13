@@ -152,3 +152,66 @@ def test_backtest_endpoint_handles_empty_or_unusable_completed_catalogue():
     assert result["available"] is False
     assert result["usable_completed_fixtures"] == 0
     assert "identifiers required" in result["message"]
+
+
+
+def _expanded_market_forecast():
+    return {
+        **forecast(1),
+        "competition": "Test League",
+        "model_version": "kfi-test-v1",
+        "actual_over_0_5": True, "p_over_0_5": 0.95,
+        "actual_under_0_5": False, "p_under_0_5": 0.05,
+        "actual_over_1_5": True, "p_over_1_5": 0.80,
+        "actual_under_1_5": False, "p_under_1_5": 0.20,
+        "actual_over_3_5": False, "p_over_3_5": 0.30,
+        "actual_under_3_5": True, "p_under_3_5": 0.70,
+        "actual_over_4_5": False, "p_over_4_5": 0.10,
+        "actual_under_4_5": True, "p_under_4_5": 0.90,
+        "actual_over_5_5": False, "p_over_5_5": 0.03,
+        "actual_under_5_5": True, "p_under_5_5": 0.97,
+        "actual_btts_no": True, "p_btts_no": 0.70,
+        "actual_double_chance_1x": True, "p_home_or_draw": 0.90,
+        "actual_double_chance_x2": False, "p_away_or_draw": 0.30,
+        "actual_double_chance_12": True, "p_home_or_away": 0.80,
+        "actual_correct_score": "2-1",
+        "top_score_candidates": [
+            {"home_goals": 2, "away_goals": 1, "probability": 0.2}
+        ],
+        "actual_total_corners": 11, "expected_corners": 10.0,
+        "actual_total_yellow_cards": 4, "expected_yellow_cards": 3.0,
+        "actual_total_red_cards": 1, "expected_red_cards": 0.5,
+    }
+
+
+def test_performance_scores_expanded_goal_btts_and_double_chance_markets():
+    result = prediction_performance(conn=FakeConnection([_expanded_market_forecast()]))
+    markets = result["markets"]
+
+    assert markets["over_1_5"]["accuracy"] == 1.0
+    assert markets["under_3_5"]["accuracy"] == 1.0
+    assert markets["btts_no"]["accuracy"] == 1.0
+    assert markets["double_chance_1x"]["accuracy"] == 1.0
+    assert markets["double_chance_x2"]["accuracy"] == 1.0
+    assert markets["double_chance_12"]["accuracy"] == 1.0
+
+
+def test_performance_reports_score_candidate_hit_rate_and_count_errors():
+    result = prediction_performance(conn=FakeConnection([_expanded_market_forecast()]))
+    markets = result["markets"]
+
+    assert markets["correct_score_top_candidates"]["top_candidate_hit_rate"] == 1.0
+    assert markets["total_corners"]["mae"] == 1.0
+    assert markets["total_corners"]["rmse"] == 1.0
+    assert markets["total_yellow_cards"]["mae"] == 1.0
+    assert markets["total_red_cards"]["mae"] == 0.5
+
+
+def test_count_market_metrics_skip_missing_actual_statistics():
+    item = _expanded_market_forecast()
+    item.pop("actual_total_corners")
+    item.pop("expected_corners")
+    result = prediction_performance(conn=FakeConnection([item]))
+
+    assert result["markets"]["total_corners"]["evaluated"] == 0
+    assert result["markets"]["total_corners"]["mae"] is None
