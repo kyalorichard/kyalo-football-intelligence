@@ -61,13 +61,14 @@ def _weighted_shrunk_mean(values, weights, prior: float, strength: float = 5.0) 
 def calculate_elo_ratings(history: pd.DataFrame, k_factor: float = 20.0,
                           home_advantage: float = 60.0,
                           initial_rating: float = 1500.0) -> dict:
-    """Chronological competition-sample Elo ratings using completed scores only."""
+    """Chronological Elo ratings; input row order does not affect chronology."""
     required = {"home_id", "away_id", "home_goals", "away_goals", "date"}
     if history.empty or not required.issubset(history.columns):
         return {}
     data = history.dropna(subset=list(required)).copy()
     data["date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
-    data = data.dropna(subset=["date"]).sort_values(["date", "fixture_id"] if "fixture_id" in data else ["date"])
+    sort_columns = ["date"] + (["fixture_id"] if "fixture_id" in data else [])
+    data = data.dropna(subset=["date"]).sort_values(sort_columns, kind="stable")
     ratings = {}
     for row in data.itertuples(index=False):
         home_id, away_id = int(row.home_id), int(row.away_id)
@@ -92,15 +93,6 @@ def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
         return 1.35, 1.15
 
     weights = _date_weights(h, as_of=as_of, half_life_days=half_life_days)
-    home_mask = h["home_id"].to_numpy() == home_id
-    away_mask = h["away_id"].to_numpy() == home_id
-    scored = np.concatenate([h.loc[home_mask, "home_goals"].to_numpy(dtype=float),
-                             h.loc[away_mask, "away_goals"].to_numpy(dtype=float)])
-    conceded = np.concatenate([h.loc[home_mask, "away_goals"].to_numpy(dtype=float),
-                               h.loc[away_mask, "home_goals"].to_numpy(dtype=float)])
-    scored_w = np.concatenate([weights[home_mask], weights[away_mask]])
-    conceded_w = np.concatenate([weights[home_mask], weights[away_mask]])
-
     league_home = _weighted_shrunk_mean(h["home_goals"], weights, 1.35, strength=2.0)
     league_away = _weighted_shrunk_mean(h["away_goals"], weights, 1.15, strength=2.0)
     baseline = max(0.1, (league_home + league_away) / 2.0)
@@ -125,13 +117,32 @@ def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
     if use_elo:
         ratings = calculate_elo_ratings(h)
         rating_difference = ratings.get(home_id, 1500.0) - ratings.get(away_id, 1500.0)
-        # Modest Elo adjustment to goal intensity; deliberately conservative.
         elo_multiplier = math.exp(math.log(1.08) * rating_difference / 400.0)
         home_rate *= elo_multiplier
         away_rate /= elo_multiplier
 
     return (float(np.clip(home_rate, 0.15, 4.5)),
             float(np.clip(away_rate, 0.15, 4.5)))
+
+
+def apply_dixon_coles(matrix: np.ndarray, home_rate: float,
+                      away_rate: float, rho: float = -0.05) -> np.ndarray:
+    """Apply Dixon-Coles low-score tau factors and renormalise."""
+    adjusted = np.asarray(matrix, dtype=float).copy()
+    rho = float(np.clip(rho, -0.10, 0.10))
+    corrections = {
+        (0, 0): 1.0 - home_rate * away_rate * rho,
+        (0, 1): 1.0 + home_rate * rho,
+        (1, 0): 1.0 + away_rate * rho,
+        (1, 1): 1.0 - rho,
+    }
+    for (home_goals, away_goals), tau in corrections.items():
+        if home_goals < adjusted.shape[0] and away_goals < adjusted.shape[1]:
+            adjusted[home_goals, away_goals] *= max(float(tau), 1e-8)
+    total = adjusted.sum()
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError("Dixon-Coles adjustment produced an invalid score matrix.")
+    return adjusted / total
 
 
 def _fit_count_distribution(values, minimum_n=20):
@@ -156,7 +167,9 @@ def _count_markets(stat_history, stat_column, minimum_n=20):
     return _fit_count_distribution(per_match, minimum_n)
 
 
-def predict_match(fixture: dict, history: pd.DataFrame, stat_history: pd.DataFrame | None = None):
+def predict_match(fixture: dict, history: pd.DataFrame,
+                  stat_history: pd.DataFrame | None = None,
+                  dixon_coles_rho: float = -0.05):
     home_id, away_id = int(fixture["home_id"]), int(fixture["away_id"])
     as_of = fixture.get("date")
     home_rate, away_rate = team_goal_rates(history, home_id, away_id, as_of=as_of)
@@ -164,6 +177,8 @@ def predict_match(fixture: dict, history: pd.DataFrame, stat_history: pd.DataFra
     matrix = np.outer([_poisson_pmf(int(k), home_rate) for k in goals],
                       [_poisson_pmf(int(k), away_rate) for k in goals])
     matrix /= matrix.sum()
+    matrix = apply_dixon_coles(matrix, home_rate, away_rate, rho=dixon_coles_rho)
+
     home_win, draw, away_win = (float(np.tril(matrix, -1).sum()),
                                 float(np.trace(matrix)), float(np.triu(matrix, 1).sum()))
     total_goals = np.add.outer(goals, goals)
@@ -182,7 +197,8 @@ def predict_match(fixture: dict, history: pd.DataFrame, stat_history: pd.DataFra
         "top_scores": ", ".join(f"{i}-{j} ({p:.1%})" for i,j,p in score_candidates),
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
         "score_matrix": matrix.tolist(), "history_n": int(len(history)),
-        "model_status": "Time-decayed team goal rates with conservative Elo adjustment; independent Poisson; not calibrated",
+        "dixon_coles_rho": float(dixon_coles_rho),
+        "model_status": "Time-decayed team strengths + Elo + Dixon-Coles low-score correction; rho provisional; not calibrated",
     }
     corners, yellows, reds = (_count_markets(stat_history, name)
                                for name in ("corners", "yellow_cards", "red_cards"))
@@ -236,6 +252,6 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
         "n_test": int(len(predictions)), "brier": float(predictions.brier.mean()),
         "log_loss": float(predictions.log_loss.mean()), "accuracy": float(predictions.correct.mean()),
         "period_start": str(predictions.date.min()), "period_end": str(predictions.date.max()),
-        "method": "Chronological expanding-window; competition-specific training; time-decayed rates and Elo",
+        "method": "Chronological expanding-window; competition-specific training; time-decayed rates, Elo and Dixon-Coles",
     }
     return report, predictions
