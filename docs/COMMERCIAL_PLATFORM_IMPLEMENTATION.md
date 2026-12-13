@@ -71,7 +71,7 @@ Prices are initial commercial hypotheses. Display local currency and taxes only 
 2. Validate DB connectivity using the Supabase Session Pooler where direct connections are unavailable.
 3. Add fixture/prediction API integration tests against a staging database.
 4. Build customer frontend pages and Supabase Auth.
-5. Implement subscription checkout and verified callbacks for one M-Pesa and one card provider.
+5. Enable Pesapal checkout only after merchant approval, credentials, IPN registration and sandbox verification.
 6. Add entitlement management, API keys and usage metering.
 7. Deploy staging, perform security and payment sandbox tests, then launch.
 
@@ -88,3 +88,10 @@ Never put service-role keys or payment secrets in `NEXT_PUBLIC_*` variables.
 - Added `kfi_payment_orders` migration and a Next.js subscription checkout and payment-return experience.
 - Initial payment grants 30 days. Renewals are manual in the first release; recurring card subscriptions require explicit customer opt-in and merchant sandbox testing.
 - See `docs/KFI_PAYMENT_INTEGRATION.md` for merchant onboarding, settlement, fees and launch gates.
+
+
+## Development without payment credentials
+- `PAYMENTS_ENABLED=false` is the default. The customer-facing site, authentication, fixture/prediction APIs and membership catalogue can be developed and tested without connecting a merchant account.
+- Checkout returns HTTP 503 while the feature flag is false; it does not create payment orders or call Pesapal.
+- Enable `PAYMENTS_ENABLED=true` only after sandbox credentials, IPN registration, approved KES pricing and end-to-end verification are complete. Keep secrets in the API host environment, never in GitHub or the browser.
+- Pesapal remains an integration boundary; customer account, prediction access and membership UX should not depend on having a live payment provider during development.
