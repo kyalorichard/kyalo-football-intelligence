@@ -632,3 +632,52 @@ def calibrate_multiclass_holdout(predictions: pd.DataFrame, method: str = "platt
         "calibrated_log_loss": float(holdout["calibrated_log_loss"].mean()),
     }
     return report, holdout, calibrators
+
+
+def paired_model_comparison(forecasts: pd.DataFrame) -> pd.DataFrame:
+    """Compare model variants on the exact intersection of evaluated fixtures."""
+    required = {"model", "fixture_id", "brier", "log_loss", "correct"}
+    if forecasts is None or forecasts.empty or not required.issubset(forecasts.columns):
+        return pd.DataFrame()
+    data = forecasts[list(required)].copy()
+    data["model"] = data["model"].astype(str)
+    data = data.dropna(subset=["model", "fixture_id", "brier", "log_loss", "correct"])
+    if data.empty:
+        return pd.DataFrame()
+    if data.duplicated(["model", "fixture_id"]).any():
+        raise ValueError("Each model must have at most one forecast per fixture.")
+    models = sorted(data["model"].unique())
+    if len(models) < 2:
+        return pd.DataFrame()
+    fixture_sets = [
+        set(data.loc[data["model"] == model, "fixture_id"].tolist())
+        for model in models
+    ]
+    common_fixtures = set.intersection(*fixture_sets) if fixture_sets else set()
+    if not common_fixtures:
+        return pd.DataFrame()
+    paired = data[data["fixture_id"].isin(common_fixtures)]
+    wide = paired.pivot(
+        index="fixture_id",
+        columns="model",
+        values=["brier", "log_loss", "correct"],
+    )
+    records = []
+    for i, model_a in enumerate(models):
+        for model_b in models[i + 1:]:
+            delta_brier = wide["brier"][model_a] - wide["brier"][model_b]
+            delta_log_loss = wide["log_loss"][model_a] - wide["log_loss"][model_b]
+            delta_accuracy = wide["correct"][model_a] - wide["correct"][model_b]
+            records.append({
+                "model_a": model_a,
+                "model_b": model_b,
+                "n_paired": int(len(common_fixtures)),
+                "mean_delta_brier_a_minus_b": float(delta_brier.mean()),
+                "mean_delta_log_loss_a_minus_b": float(delta_log_loss.mean()),
+                "mean_delta_accuracy_a_minus_b": float(delta_accuracy.mean()),
+                "fixtures_a_lower_brier": int((delta_brier < 0).sum()),
+                "fixtures_b_lower_brier": int((delta_brier > 0).sum()),
+                "fixtures_equal_brier": int((delta_brier == 0).sum()),
+                "comparison_scope": "identical fixture intersection; descriptive paired comparison",
+            })
+    return pd.DataFrame(records)
