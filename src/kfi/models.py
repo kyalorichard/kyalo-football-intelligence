@@ -322,9 +322,10 @@ def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
         return pd.DataFrame(), pd.DataFrame(), f"Need more than {minimum_train} completed matches."
 
     variants = [
-        ("Independent Poisson baseline", False, 0.0),
-        ("Elo + time-decayed strengths", True, 0.0),
-        ("Elo + time decay + Dixon-Coles", True, -0.05),
+        ("Independent Poisson baseline", False, 0.0, 5.0),
+        ("Elo + time-decayed strengths", True, 0.0, 5.0),
+        ("Elo + time decay + Dixon-Coles", True, -0.05, 5.0),
+        ("Elo + stronger team-strength shrinkage", True, -0.05, 10.0),
     ]
     records = []
     for row in data.tail(max_test).itertuples(index=False):
@@ -336,13 +337,14 @@ def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
             continue
         actual = 0 if row.home_goals > row.away_goals else (1 if row.home_goals == row.away_goals else 2)
         onehot = np.eye(3)[actual]
-        for model_name, use_elo, rho in variants:
+        for model_name, use_elo, rho, strength_prior in variants:
             pred = predict_match(row._asdict(), train, None,
-                                 dixon_coles_rho=rho, use_elo=use_elo)
+                                 dixon_coles_rho=rho, use_elo=use_elo, strength_prior=strength_prior)
             probs = np.clip(np.array([pred["home_win"], pred["draw"], pred["away_win"]]), 1e-12, 1.0)
             probs /= probs.sum()
             records.append({
-                "model": model_name, "date": row.date, "fixture_id": row.fixture_id,
+                "model": model_name, "strength_prior": strength_prior,
+                "date": row.date, "fixture_id": row.fixture_id,
                 "league_id": row.league_id,
                 "home_team": getattr(row, "home_team", ""),
                 "away_team": getattr(row, "away_team", ""),
