@@ -1128,6 +1128,68 @@ def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_c
     return {"role": admin.plan, "metrics": dict(counts), "currency": "KES"}
 
 
+@app.get("/v1/admin/operations")
+def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
+    """Read-only operational snapshot for platform administrators."""
+    db = conn.execute(
+        """SELECT current_database() AS database_name,
+                  current_setting('server_version') AS postgres_version,
+                  NOW() AS checked_at"""
+    ).fetchone()
+    fixtures = conn.execute(
+        """SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'date', payload->>'fixture_date', '') >= CURRENT_DATE::text
+                    AND UPPER(COALESCE(payload->>'status', '')) IN ('NS','TBD','SCHEDULED','TIMED')) AS upcoming,
+                  MAX(updated_at) AS last_updated
+           FROM kfi_fixtures"""
+    ).fetchone()
+    predictions = conn.execute(
+        """SELECT COUNT(*) AS total, MAX(updated_at) AS last_updated
+           FROM kfi_prediction_ledger"""
+    ).fetchone()
+    providers = conn.execute(
+        """SELECT COALESCE(payload->>'data_sources', payload->>'data_source', 'unknown') AS source,
+                  COUNT(*) AS fixture_count,
+                  MAX(updated_at) AS last_updated
+           FROM kfi_fixtures
+           GROUP BY 1 ORDER BY fixture_count DESC LIMIT 20"""
+    ).fetchall()
+    return {
+        "checked_at": db["checked_at"].isoformat(),
+        "database": {
+            "status": "ok",
+            "name": db["database_name"],
+            "postgres_version": db["postgres_version"],
+        },
+        "fixtures": {
+            "status": "ok",
+            "total": int(fixtures["total"]),
+            "upcoming": int(fixtures["upcoming"]),
+            "last_updated": fixtures["last_updated"].isoformat() if fixtures["last_updated"] else None,
+        },
+        "predictions": {
+            "status": "ok",
+            "total": int(predictions["total"]),
+            "last_updated": predictions["last_updated"].isoformat() if predictions["last_updated"] else None,
+        },
+        "providers": [
+            {"source": row["source"], "fixture_count": int(row["fixture_count"]),
+             "last_updated": row["last_updated"].isoformat() if row["last_updated"] else None}
+            for row in providers
+        ],
+        "automation": {
+            "scheduler": "not_instrumented",
+            "worker": "not_instrumented",
+            "note": "Execution heartbeats are not yet persisted; workflow status is available in GitHub Actions.",
+        },
+        "integrations": {
+            "authentication": "configured" if settings.supabase_url and settings.supabase_anon_key else "not_configured",
+            "payments": "enabled" if settings.payments_enabled else "disabled",
+            "pesapal_credentials": "configured" if settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id else "not_configured",
+        },
+    }
+
+
 @app.get("/v1/admin/customers")
 def admin_customers(
     limit: int = Query(default=100, ge=1, le=500),
