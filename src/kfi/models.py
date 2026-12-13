@@ -8,6 +8,48 @@ import pandas as pd
 def _numeric(series):
     return pd.to_numeric(series, errors="coerce").dropna()
 
+def prior_fixture_mask(history: pd.DataFrame, target) -> pd.Series:
+    """Leakage-safe cutoff respecting source kickoff precision."""
+    if history.empty or "date" not in history.columns:
+        return pd.Series(False, index=history.index)
+    target_date = pd.to_datetime(target.get("date"), errors="coerce", utc=True)
+    if pd.isna(target_date):
+        return pd.Series(False, index=history.index)
+
+    target_precision = target.get("kickoff_precision")
+    if not target_precision:
+        target_precision = "datetime" if (
+            target_date.hour or target_date.minute or target_date.second
+        ) else "date"
+    target_exact = target_precision == "datetime"
+
+    history_dates = pd.to_datetime(history["date"], errors="coerce", utc=True)
+    earlier_day = history_dates.dt.date < target_date.date()
+    same_day = history_dates.dt.date == target_date.date()
+
+    if "kickoff_precision" in history.columns:
+        precision = history["kickoff_precision"].fillna("").astype(str)
+        exact_rows = precision.eq("datetime")
+        missing = precision.eq("")
+        exact_rows = exact_rows | (
+            missing & (
+                history_dates.dt.hour.ne(0)
+                | history_dates.dt.minute.ne(0)
+                | history_dates.dt.second.ne(0)
+            )
+        )
+    else:
+        exact_rows = (
+            history_dates.dt.hour.ne(0)
+            | history_dates.dt.minute.ne(0)
+            | history_dates.dt.second.ne(0)
+        )
+
+    if not target_exact:
+        return earlier_day.fillna(False)
+    before_same_day = exact_rows & same_day & (history_dates < target_date)
+    return (earlier_day | before_same_day).fillna(False)
+
 
 def _poisson_pmf(k: int, mean: float) -> float:
     if k < 0:
@@ -228,7 +270,9 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
         return {"n_test": 0, "message": f"Need more than {minimum_train} completed matches."}, pd.DataFrame()
     records = []
     for row in data.tail(max_test).itertuples(index=False):
-        train = data[(data.league_id == row.league_id) & (data.date < row.date)
+        row_data = row._asdict()
+        train = data[(data.league_id == row.league_id)
+                     & prior_fixture_mask(data, row_data)
                      & (data.fixture_id != row.fixture_id)]
         if len(train) < minimum_train:
             continue
@@ -278,7 +322,9 @@ def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
     ]
     records = []
     for row in data.tail(max_test).itertuples(index=False):
-        train = data[(data.league_id == row.league_id) & (data.date < row.date)
+        row_data = row._asdict()
+        train = data[(data.league_id == row.league_id)
+                     & prior_fixture_mask(data, row_data)
                      & (data.fixture_id != row.fixture_id)]
         if len(train) < minimum_train:
             continue
