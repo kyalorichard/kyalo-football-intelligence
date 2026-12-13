@@ -33,21 +33,21 @@ def _html(subject: str, payload: dict, *, marketing: bool = False) -> str:
     unsubscribe_link = ""
     if marketing and unsubscribe_url.startswith(("https://", "http://")):
         unsubscribe_link = (
-            f'<p style="font-size:12px;color:#667">To stop receiving marketing emails, '
-            f'<a href="{escape(unsubscribe_url, quote=True)}">unsubscribe here</a>.</p>'
+            '<p style="font-size:12px;color:#667">To stop receiving marketing emails, '
+            + f'<a href="{escape(unsubscribe_url, quote=True)}">unsubscribe here</a>.</p>'
         )
-    return (
-        '<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">'
-        '<h2>Kyalo Football Intelligence</h2>'
-        f'<h3>{escape(subject)}</h3><p>{message}</p>'
-        f'<p><a href="{escape(action_url, quote=True)}">Open your KFI account</a></p>'
-        + ('<p style="color:#667">You are receiving this marketing email because you opted in to KFI updates.</p>'
-           if marketing else
-           '<p style="color:#667">You received this message because of activity on your KFI account.</p>')
-        + unsubscribe_link
-        + '</div>'
+    footer = (
+        '<p style="color:#667">You are receiving this marketing email because you opted in to KFI updates.</p>'
+        if marketing else
+        '<p style="color:#667">You received this message because of activity on your KFI account.</p>'
     )
-
+    return (
+        '<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto>'
+        + '<h2>Kyalo Football Intelligence</h2>'
+        + f'<h3>{escape(subject)}</h3><p>{message}</p>'
+        + f'<p><a href="{escape(action_url, quote=True)}">Open your KFI account</a></p>'
+        + footer + unsubscribe_link + '</div>'
+    )
 
 def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
                   supabase_url: str, service_role_key: str, limit: int = 25) -> dict:
