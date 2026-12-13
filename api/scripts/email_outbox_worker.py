@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 MAX_ATTEMPTS = 5
 
 
-def _html(subject: str, payload: dict) -> str:
+def _html(subject: str, payload: dict, *, marketing: bool = False) -> str:
     # Escape all untrusted content before including it in an email.
     from html import escape
     message = escape(str(payload.get("message", ""))).replace("\n", "<br>")
@@ -31,7 +31,7 @@ def _html(subject: str, payload: dict) -> str:
         action_url = "https://kfi.example/account"
     unsubscribe_url = str(payload.get("unsubscribe_url", ""))
     unsubscribe_link = ""
-    if unsubscribe_url.startswith(("https://", "http://")):
+    if marketing and unsubscribe_url.startswith(("https://", "http://")):
         unsubscribe_link = (
             f'<p style="font-size:12px;color:#667">To stop receiving marketing emails, '
             f'<a href="{escape(unsubscribe_url, quote=True)}">unsubscribe here</a>.</p>'
@@ -41,7 +41,9 @@ def _html(subject: str, payload: dict) -> str:
         '<h2>Kyalo Football Intelligence</h2>'
         f'<h3>{escape(subject)}</h3><p>{message}</p>'
         f'<p><a href="{escape(action_url, quote=True)}">Open your KFI account</a></p>'
-        '<p style="color:#667">You are receiving this marketing email because you opted in to KFI updates.</p>'
+        ('<p style="color:#667">You are receiving this marketing email because you opted in to KFI updates.</p>'
+         if marketing else
+         '<p style="color:#667">You received this message because of activity on your KFI account.</p>')
         f'{unsubscribe_link}'
         '</div>'
     )
@@ -93,7 +95,7 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
                 "https://api.resend.com/emails",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={"from": sender, "to": [recipient], "subject": row["subject"],
-                      "html": _html(row["subject"], payload)},
+                      "html": _html(row["subject"], payload, marketing=row["template_key"] == "marketing_campaign")},
             )
             if response.status_code >= 300:
                 raise RuntimeError(f"Resend returned HTTP {response.status_code}")
