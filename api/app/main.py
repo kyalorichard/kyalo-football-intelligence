@@ -105,15 +105,25 @@ async def current_user(authorization: str | None = Header(default=None)) -> User
     if not settings.supabase_url or not settings.supabase_anon_key:
         raise HTTPException(status_code=503, detail="Authentication is not configured.")
     token = authorization.split(" ", 1)[1].strip()
-    async with httpx.AsyncClient(timeout=8) as client:
-        response = await client.get(
-            f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
-            headers={"Authorization": f"Bearer {token}", "apikey": settings.supabase_anon_key},
-        )
-    if response.status_code != 200:
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(
+                f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
+                headers={"Authorization": f"Bearer {token}", "apikey": settings.supabase_anon_key},
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Authentication service is temporarily unavailable.") from exc
+    if response.status_code in {401, 403}:
         raise HTTPException(status_code=401, detail="Your session is invalid or expired.")
-    user = response.json()
-    return UserContext(id=user["id"], email=user.get("email"))
+    if response.status_code != 200:
+        raise HTTPException(status_code=503, detail="Authentication service is temporarily unavailable.")
+    try:
+        user = response.json()
+        user_id = user["id"]
+        email = user.get("email")
+    except (ValueError, KeyError, AttributeError, TypeError) as exc:
+        raise HTTPException(status_code=503, detail="Authentication service returned an invalid response.") from exc
+    return UserContext(id=str(user_id), email=email)
 
 
 def require_paid_user(user: UserContext = Depends(current_user),
