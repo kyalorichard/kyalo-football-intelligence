@@ -32,6 +32,7 @@ def test_football_integrity_reports_missing_and_orphaned_records():
     assert result["upcoming_without_prediction"] == 2
     assert result["completed_not_settled"] == 1
     assert "kfi_prediction_ledger" in conn.query
+    assert "GROUP BY fixture_id, model_version" in conn.query
 
 
 def test_football_integrity_returns_ok_when_ledgers_are_consistent():
