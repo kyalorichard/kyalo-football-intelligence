@@ -40,3 +40,20 @@ Campaign reporting uses delivery counters and event records for impressions and 
 - Refund approval is not equivalent to a completed refund.
 - Payment automation remains disabled until merchant sandbox/live verification and settlement reconciliation have passed.
 - Apply migrations in order in staging first; run API tests and verify all new flows before production.
+
+## Staging deployment smoke checks
+
+Before enabling checkout or scheduled workers in staging:
+
+1. Apply database migrations 001-006 in order and verify each migration completed successfully.
+2. Deploy the API and confirm `GET /health` returns HTTP 200. This is a liveness check only.
+3. Confirm `GET /ready` returns HTTP 200 with `checks.database = "ok"`. It reports whether Supabase authentication is configured and whether Pesapal is disabled/configured; it never returns credentials.
+4. Verify sign-up, sign-in, sign-out and expired-token handling against the staging Supabase project.
+5. Keep `PAYMENTS_ENABLED=false` until Pesapal sandbox credentials and IPN registration are in place. Then test a sandbox checkout, successful IPN, duplicate IPN delivery, failed payment and payment-status lookup.
+6. Create a test subscription and verify customer account access, 7/3/1-day reminder idempotency, expiry deactivation and queued email delivery. Use a verified staging sender/domain in Resend.
+7. Verify customer cancellation/refund requests, role-scoped admin review, audit records and manual refund-reference completion.
+8. Run a test settlement reconciliation with a deliberately matching and mismatching amount/currency.
+9. Confirm ad impressions/clicks and campaign CTR with test traffic; do not use real customer data for synthetic checks.
+10. Review application logs, database policies, CORS origins, rate limits, backups and rollback procedure before production approval.
+
+Do not treat a successful liveness/readiness response as proof that payment, email or admin workflows are fully operational. Those integrations require the end-to-end checks above.
