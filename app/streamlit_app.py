@@ -106,6 +106,25 @@ hr { border-color: var(--kfi-line); }
   .block-container { padding-top: 1rem; padding-left: 1rem; padding-right: 1rem; }
   .kfi-value { font-size: 1.4rem; }
 }
+
+.kfi-hero {
+  background: linear-gradient(115deg, #17324F 0%, #145A68 62%, #087F8C 100%);
+  border-radius: 20px; padding: 30px 34px; margin: 0 0 1.5rem;
+  color: #FFFFFF; box-shadow: 0 10px 26px rgba(23,50,79,.13);
+}
+.kfi-hero-kicker { color: #A7E1DD; font-size: .7rem; font-weight: 800; letter-spacing: .18em; }
+.kfi-hero-title { color: #FFFFFF; font-size: clamp(1.7rem, 3vw, 2.5rem); font-weight: 850; letter-spacing: -.045em; margin-top: .65rem; }
+.kfi-hero-copy { color: #E3F0F3; font-size: .98rem; max-width: 720px; margin-top: .55rem; line-height: 1.6; }
+.kfi-hero-foot { color: #C4E6E6; font-size: .67rem; font-weight: 750; letter-spacing: .08em; margin-top: 1.25rem; }
+.kfi-fixture-card {
+  background: #FFFFFF; border: 1px solid #DCE4ED; border-radius: 14px;
+  padding: 16px 17px; min-height: 118px; margin-bottom: 12px;
+  box-shadow: 0 3px 12px rgba(23,43,77,.045);
+}
+.kfi-fixture-meta { color: #087F8C; font-size: .68rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.kfi-fixture-teams { color: #172B4D; font-size: 1rem; font-weight: 800; margin-top: 13px; line-height: 1.35; }
+.kfi-fixture-teams span { color: #94A3B8; font-size: .75rem; font-weight: 650; padding: 0 4px; }
+.kfi-fixture-time { color: #64748B; font-size: .75rem; margin-top: 9px; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -407,6 +426,14 @@ elif page == "Prediction centre":
             st.write("The highest probability is not a guaranteed selection or proof of bookmaker value. Value assessment requires current odds and a validated probability model.")
 
 elif page == "Executive overview":
+    st.markdown("""
+    <div class="kfi-hero">
+      <div class="kfi-hero-kicker">INTELLIGENCE OVERVIEW</div>
+      <div class="kfi-hero-title">See the game beyond the score.</div>
+      <div class="kfi-hero-copy">A central view of global fixtures, competition coverage and the forecasting workspace — built on transparent statistical methods.</div>
+      <div class="kfi-hero-foot">MATCH INTELLIGENCE&nbsp;&nbsp; • &nbsp;&nbsp;PROBABILITY MODELLING&nbsp;&nbsp; • &nbsp;&nbsp;MODEL VALIDATION</div>
+    </div>
+    """, unsafe_allow_html=True)
     st.subheader("Global match pulse")
     k1,k2,k3,k4 = st.columns(4)
     with k1: metric_card("Fixtures indexed", f"{len(fixtures):,}", "All competitions in local store")
@@ -420,6 +447,24 @@ elif page == "Executive overview":
         fig = px.bar(comp, x="fixtures", y="league", color="country", orientation="h", title="Competitions represented in the data store")
         fig.update_layout(template="plotly_white", height=440, margin=dict(l=10,r=10,t=55,b=10), legend_title="Country")
         st.plotly_chart(fig, use_container_width=True)
+    st.markdown("### Next fixtures on the schedule")
+    upcoming_cards = upcoming.sort_values("date").head(6)
+    if upcoming_cards.empty:
+        st.info("No upcoming fixtures are currently available in the local data store.")
+    else:
+        card_cols = st.columns(3)
+        for idx, (_, match) in enumerate(upcoming_cards.iterrows()):
+            with card_cols[idx % 3]:
+                kick = match["date"].strftime("%d %b · %H:%M UTC") if pd.notna(match["date"]) else "Kick-off TBC"
+                home = str(match.get("home_team", "Home"))
+                away = str(match.get("away_team", "Away"))
+                league = str(match.get("league", "Competition"))
+                st.markdown(
+                    f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{league}</div>'
+                    f'<div class="kfi-fixture-teams">{home} <span>vs</span> {away}</div>'
+                    f'<div class="kfi-fixture-time">{kick}</div></div>',
+                    unsafe_allow_html=True,
+                )
     left,right = st.columns(2)
     with left:
         st.markdown("### Recent completed matches")
