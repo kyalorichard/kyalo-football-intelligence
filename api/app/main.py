@@ -739,7 +739,7 @@ def admin_customers(
            LEFT JOIN payment_totals p USING (user_id)
            ORDER BY a.last_seen_at DESC LIMIT %s OFFSET %s""",
         (limit, offset),
-fetchall()
+    ).fetchall()
     return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
 
 
