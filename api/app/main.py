@@ -1442,6 +1442,22 @@ def admin_referral_overview(
     return {"items":[dict(row) for row in codes]}
 
 
+@app.get("/v1/admin/referral-redemptions")
+def admin_referral_redemptions(
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT rr.id,rr.referred_user_id,rr.status,rr.created_at,
+                  rc.code,rc.reward_type,rc.reward_value,rc.owner_user_id
+           FROM kfi_referral_redemptions rr
+           JOIN kfi_referral_codes rc ON rc.id=rr.referral_code_id
+           WHERE rr.status='qualified' AND rc.reward_type <> 'none'
+           ORDER BY rr.created_at ASC LIMIT 300"""
+    ).fetchall()
+    return {"items":[dict(row) for row in rows]}
+
+
 @app.patch("/v1/admin/referrals/{referral_code_id}")
 def admin_update_referral_code(
     referral_code_id: uuid.UUID, request: ReferralCodeAdminUpdate,
