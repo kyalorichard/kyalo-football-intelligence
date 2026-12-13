@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 import AdminCommercialPanels from "@/components/AdminCommercialPanels";
 
-type Tab = "overview" | "analytics" | "customers" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "services" | "audit";
+type Tab = "overview" | "analytics" | "customers" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
 type Summary = { role: string; currency: string; metrics: Record<string, number> };
 type Subscription = { id: string; user_id: string; plan: string; status: string; provider: string; amount_minor: number | null; currency: string | null; current_period_end: string | null; created_at: string };
 type Payment = { id: string; user_id: string; tx_ref: string; plan: string; provider: string; amount_minor: number; currency: string; status: string; payment_method: string | null; created_at: string; paid_at: string | null };
@@ -16,7 +16,7 @@ type Audit = { actor_user_id: string; action: string; entity_type: string; entit
 const tabs: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "subscriptions", label: "Subscriptions" },
   { id: "payments", label: "Payments" }, { id: "requests", label: "Requests" }, { id: "reconciliation", label: "Reconciliation" }, { id: "adverts", label: "Adverts" },
-  { id: "services", label: "Services" }, { id: "audit", label: "Audit log" },
+  { id: "marketing", label: "Marketing" }, { id: "services", label: "Services" }, { id: "audit", label: "Audit log" },
 ];
 
 export default function AdminPage() {
@@ -47,6 +47,14 @@ export default function AdminPage() {
   const [campaignStarts, setCampaignStarts] = useState("");
   const [campaignEnds, setCampaignEnds] = useState("");
   const [campaignBudget, setCampaignBudget] = useState("");
+  const [marketingCampaigns, setMarketingCampaigns] = useState<any[]>([]);
+  const [marketingAnalytics, setMarketingAnalytics] = useState<any>(null);
+  const [marketingName, setMarketingName] = useState("");
+  const [marketingObjective, setMarketingObjective] = useState("conversion");
+  const [marketingChannel, setMarketingChannel] = useState("email");
+  const [marketingAudience, setMarketingAudience] = useState("all_opted_in");
+  const [marketingMessage, setMarketingMessage] = useState("");
+  const [marketingLandingUrl, setMarketingLandingUrl] = useState("");
 
   const api = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 
@@ -77,7 +85,10 @@ export default function AdminPage() {
       if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
       if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
         add("campaigns", "/v1/admin/ad-campaigns"); add("services", "/v1/admin/services");
+        add("marketingCampaigns", "/v1/admin/marketing/campaigns");
       }
+      if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role))
+        add("marketingAnalytics", "/v1/admin/marketing/analytics");
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("analytics", "/v1/admin/analytics");
       if (["super_admin", "operations_admin", "finance_admin", "support_admin"].includes(role)) add("cancellations", "/v1/admin/cancellation-requests");
@@ -88,6 +99,8 @@ export default function AdminPage() {
       setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
+      setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
+      setMarketingAnalytics(mapped.marketingAnalytics ?? null);
       setAnalytics(mapped.analytics ?? null); setCancellations(mapped.cancellations?.items ?? []);
       setRefunds(mapped.refunds?.items ?? []); setReconciliation(mapped.reconciliation?.items ?? []);
       setUnmatchedOrders(mapped.reconciliation?.unmatched_orders ?? 0);
@@ -145,6 +158,29 @@ export default function AdminPage() {
     finally { setSaving(false); }
   }
 
+  async function createMarketingCampaign(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/marketing/campaigns", { method: "POST", body: JSON.stringify({
+        name: marketingName, objective: marketingObjective, channel: marketingChannel,
+        audience_segment: marketingAudience, message: marketingMessage || null,
+        landing_url: marketingLandingUrl || null, currency: "KES",
+      }) });
+      setMarketingName(""); setMarketingMessage(""); setMarketingLandingUrl("");
+      setNotice("Marketing campaign saved as a draft. No messages have been sent."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Marketing campaign could not be saved."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateMarketingCampaign(item: any, status: string) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/marketing/campaigns/" + item.id, { method: "PATCH", body: JSON.stringify({ status }) });
+      setNotice("Marketing campaign status updated. No messages have been sent."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Marketing campaign update failed."); }
+    finally { setSaving(false); }
+  }
+
   async function updateService(item: Service, status: string) {
     setSaving(true); setNotice(""); setError("");
     try {
@@ -171,7 +207,7 @@ export default function AdminPage() {
     (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "subscriptions" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "payments" && ["super_admin","finance_admin","support_admin"].includes(summary?.role ?? "")) ||
-    (["adverts","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
+    (["adverts","marketing","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "audit" && ["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? ""))
   );
 
@@ -300,6 +336,35 @@ export default function AdminPage() {
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Advertiser</th><th>Placement</th><th>Status</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>Actions</th></tr></thead><tbody>
           {campaigns.map(item=><tr key={item.id}><td>{item.name}<small>{item.headline}</small></td><td>{item.advertiser??"—"}</td><td>{item.placement}</td><td><span className="adminStatus">{item.status}</span></td><td>{item.impressions.toLocaleString()}</td><td>{item.clicks.toLocaleString()}</td><td>{item.impressions ? (item.clicks / item.impressions * 100).toFixed(2) + "%" : "—"}</td><td><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"active")}>Activate</button>}{item.status!=="paused"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"paused")}>Pause</button>}{item.status!=="archived"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"archived")}>Archive</button>}</div></td></tr>)}
         </tbody></table>{campaigns.length===0&&<p className="empty">No campaigns created yet.</p>}</div>
+      </section>}
+      {tab==="marketing" && <section className="adminPanel">
+        <h3>Marketing growth centre</h3>
+        <p className="sectionLead">Plan acquisition, conversion, retention and referral campaigns. Campaigns are saved as drafts; this workspace does not send bulk messages or spend advertising budget.</p>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Campaigns</small><strong>{marketingAnalytics?.campaigns?.total ?? 0}</strong></article>
+          <article className="adminMetric"><small>Drafts</small><strong>{marketingAnalytics?.campaigns?.drafts ?? 0}</strong></article>
+          <article className="adminMetric"><small>Scheduled / active</small><strong>{marketingAnalytics?.campaigns?.planned_or_active ?? 0}</strong></article>
+          <article className="adminMetric"><small>Email opt-ins</small><strong>{marketingAnalytics?.consented_audiences?.email_opted_in ?? 0}</strong></article>
+          <article className="adminMetric"><small>In-app opt-ins</small><strong>{marketingAnalytics?.consented_audiences?.in_app_opted_in ?? 0}</strong></article>
+        </div>
+        <form className="adminCampaignForm" onSubmit={createMarketingCampaign}>
+          <h4>Campaign planner</h4>
+          <label>Campaign name<input required maxLength={160} value={marketingName} onChange={e=>setMarketingName(e.target.value)} placeholder="e.g. New season subscriber offer"/></label>
+          <label>Objective<select value={marketingObjective} onChange={e=>setMarketingObjective(e.target.value)}><option value="acquisition">Acquisition</option><option value="activation">Activation</option><option value="conversion">Paid conversion</option><option value="retention">Retention</option><option value="referral">Referral</option><option value="brand_awareness">Brand awareness</option></select></label>
+          <label>Channel<select value={marketingChannel} onChange={e=>setMarketingChannel(e.target.value)}><option value="email">Email</option><option value="in_app">In-app</option><option value="push">Push notification</option><option value="social">Social media</option><option value="search">Search</option><option value="affiliate">Affiliate</option><option value="content">Content marketing</option><option value="cross_channel">Cross-channel</option></select></label>
+          <label>Audience segment<select value={marketingAudience} onChange={e=>setMarketingAudience(e.target.value)}><option value="all_opted_in">All opted-in contacts</option><option value="free_users">Free users</option><option value="active_subscribers">Active subscribers</option><option value="expired_subscribers">Expired subscribers</option><option value="inactive_users">Inactive users</option><option value="new_registrations">New registrations</option><option value="referral_participants">Referral participants</option></select></label>
+          <label>Campaign message<textarea maxLength={5000} value={marketingMessage} onChange={e=>setMarketingMessage(e.target.value)} placeholder="Campaign concept or message (max 5,000 characters)"/></label>
+          <label>Landing page URL<input type="url" value={marketingLandingUrl} onChange={e=>setMarketingLandingUrl(e.target.value)} placeholder="https://..."/></label>
+          <button className="checkoutButton" disabled={saving || !marketingName.trim()}>{saving?"Saving…":"Save marketing draft"}</button>
+        </form>
+        <h4>Campaign performance (recorded events)</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Channel</th><th>Event</th><th>Count</th><th>Attributed value</th><th>Currency</th></tr></thead><tbody>
+          {(marketingAnalytics?.events ?? []).map((event:any,i:number)=><tr key={i}><td>{event.channel}</td><td>{event.event_type}</td><td>{event.total}</td><td>{event.value_minor ? money(event.value_minor,event.currency ?? "KES") : "—"}</td><td>{event.currency ?? "—"}</td></tr>)}
+        </tbody></table>{(marketingAnalytics?.events ?? []).length===0&&<p className="empty">No marketing events recorded yet. Performance metrics will populate as campaign tracking is integrated.</p>}</div>
+        <h4>Campaign register</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Objective</th><th>Channel / audience</th><th>Status</th><th>Sent</th><th>Opens</th><th>Clicks</th><th>Signups</th><th>Purchases</th><th>Actions</th></tr></thead><tbody>
+          {marketingCampaigns.map(item=><tr key={item.id}><td>{item.name}</td><td>{item.objective}</td><td>{item.channel}<small>{item.audience_segment}</small></td><td>{item.status}</td><td>{item.sent}</td><td>{item.opened}</td><td>{item.clicked}</td><td>{item.signups}</td><td>{item.purchases}</td><td><div className="adminActions">{item.status!=="paused"&&item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"paused")}>Pause</button>}{item.status==="paused"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"draft")}>Return to draft</button>}{item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"completed")}>Complete</button>}</div></td></tr>)}
+        </tbody></table>{marketingCampaigns.length===0&&<p className="empty">No marketing campaigns created yet.</p>}</div>
       </section>}
       {tab==="services" && <section className="adminPanel"><h3>Platform services</h3><p className="sectionLead">Control service availability and membership access tiers. These settings are the service catalogue; enforcement must be connected to each service endpoint before commercial launch.</p>
         <div className="adminServiceGrid">{services.map(item=><article className="adminService" key={item.id}><div><span className="adminStatus">{item.status}</span><span className="adminAccess">{item.access_level}</span></div><h4>{item.name}</h4><p>{item.description??item.service_key}</p><small>{item.category} · {item.service_key}</small><label className="adminTierControl">Access tier<select value={item.access_level} disabled={saving} onChange={e=>void updateServiceAccess(item,e.target.value)}><option value="public">Public</option><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option><option value="admin">Admin</option></select></label><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateService(item,"active")}>Enable</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateService(item,"inactive")}>Disable</button>}{item.status!=="maintenance"&&<button disabled={saving} onClick={()=>void updateService(item,"maintenance")}>Maintenance</button>}</div></article>)}</div>
