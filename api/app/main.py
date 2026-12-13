@@ -80,6 +80,14 @@ def _create_notification(conn, user_id: str, notification_type: str, title: str,
         )
 
 
+def serialize_fixture_payload(payload: dict) -> dict:
+    """Return fixture data with provider IDs preserved exactly for browser clients."""
+    result = dict(payload)
+    if result.get("fixture_id") is not None:
+        result["fixture_id"] = str(result["fixture_id"])
+    return result
+
+
 def db_connection():
     if not settings.database_url:
         raise HTTPException(status_code=503, detail="Database is not configured.")
@@ -218,12 +226,7 @@ def fixtures(
     ).fetchall()
     # Fixture IDs can be 64-bit provider identifiers. Emit them as strings so
     # JavaScript clients do not round values beyond Number.MAX_SAFE_INTEGER.
-    items = []
-    for row in rows:
-        payload = dict(row["payload"])
-        if payload.get("fixture_id") is not None:
-            payload["fixture_id"] = str(payload["fixture_id"])
-        items.append(payload)
+    items = [serialize_fixture_payload(row["payload"]) for row in rows]
     return {
         "items": items,
         "count": int(count_row["total"]),
