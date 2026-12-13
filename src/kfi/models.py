@@ -100,6 +100,7 @@ def predict_match(fixture: dict, history: pd.DataFrame, stat_history: pd.DataFra
         "home_or_away": home_win+away_win,
         "top_scores": ", ".join(f"{i}-{j} ({p:.1%})" for i,j,p in score_candidates),
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
+        "score_matrix": matrix.tolist(),
         "history_n": int(len(history)),
         "model_status": "Independent Poisson baseline; not yet calibrated",
     }
