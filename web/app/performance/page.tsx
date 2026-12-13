@@ -50,7 +50,7 @@ export default function PerformancePage() {
   }, []);
 
   return <main className="section pageSection">
-    <a className="brand" href="/">KFI<span>●</span></a>
+    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="/coverage">Coverage</a><a href="/premium/predictions">Advanced</a><a href="/dashboard">Dashboard</a></div></nav>
     <div className="eyebrow">MODEL TRANSPARENCY</div>
     <h2>Prediction performance</h2>
     <p className="sectionLead">Evaluation is calculated from stored forecasts matched to completed fixture results. Unsettled matches are excluded.</p>
