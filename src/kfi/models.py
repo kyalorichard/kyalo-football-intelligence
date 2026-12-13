@@ -9,11 +9,6 @@ def _numeric(series):
     return pd.to_numeric(series, errors="coerce").dropna()
 
 
-def _mean_shrunk(values, prior: float, strength: float = 5.0) -> float:
-    x = _numeric(values)
-    return float((x.sum() + strength * prior) / (len(x) + strength))
-
-
 def _poisson_pmf(k: int, mean: float) -> float:
     if k < 0:
         return 0.0
@@ -40,27 +35,103 @@ def _count_survival(model: dict, threshold: int) -> float:
     return float(np.clip(1.0 - cdf, 0.0, 1.0))
 
 
-def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int):
+def _date_weights(history: pd.DataFrame, as_of=None, half_life_days: float = 365.0):
+    """Exponential recency weights; rows without usable dates receive neutral weight."""
+    if "date" not in history or as_of is None or half_life_days <= 0:
+        return np.ones(len(history), dtype=float)
+    dates = pd.to_datetime(history["date"], errors="coerce", utc=True)
+    cutoff = pd.to_datetime(as_of, errors="coerce", utc=True)
+    if pd.isna(cutoff):
+        return np.ones(len(history), dtype=float)
+    age = (cutoff - dates).dt.total_seconds().to_numpy() / 86400.0
+    age = np.where(np.isfinite(age), np.maximum(age, 0.0), 0.0)
+    return np.power(0.5, age / float(half_life_days))
+
+
+def _weighted_shrunk_mean(values, weights, prior: float, strength: float = 5.0) -> float:
+    x = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=float)
+    w = np.asarray(weights, dtype=float)
+    valid = np.isfinite(x) & np.isfinite(w) & (w > 0)
+    if not valid.any():
+        return float(prior)
+    return float((np.sum(x[valid] * w[valid]) + strength * prior)
+                 / (np.sum(w[valid]) + strength))
+
+
+def calculate_elo_ratings(history: pd.DataFrame, k_factor: float = 20.0,
+                          home_advantage: float = 60.0,
+                          initial_rating: float = 1500.0) -> dict:
+    """Chronological competition-sample Elo ratings using completed scores only."""
+    required = {"home_id", "away_id", "home_goals", "away_goals", "date"}
+    if history.empty or not required.issubset(history.columns):
+        return {}
+    data = history.dropna(subset=list(required)).copy()
+    data["date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
+    data = data.dropna(subset=["date"]).sort_values(["date", "fixture_id"] if "fixture_id" in data else ["date"])
+    ratings = {}
+    for row in data.itertuples(index=False):
+        home_id, away_id = int(row.home_id), int(row.away_id)
+        rh = ratings.get(home_id, float(initial_rating))
+        ra = ratings.get(away_id, float(initial_rating))
+        expected_home = 1.0 / (1.0 + 10.0 ** (-(rh + home_advantage - ra) / 400.0))
+        actual_home = 1.0 if row.home_goals > row.away_goals else (0.5 if row.home_goals == row.away_goals else 0.0)
+        delta = float(k_factor) * (actual_home - expected_home)
+        ratings[home_id] = rh + delta
+        ratings[away_id] = ra - delta
+    return ratings
+
+
+def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
+                    as_of=None, half_life_days: float = 365.0,
+                    use_elo: bool = True):
     required = {"home_id", "away_id", "home_goals", "away_goals"}
     if history.empty or not required.issubset(history.columns):
         return 1.35, 1.15
     h = history.dropna(subset=["home_goals", "away_goals"]).copy()
     if h.empty:
         return 1.35, 1.15
-    league_home = max(0.1, float(h.home_goals.mean()))
-    league_away = max(0.1, float(h.away_goals.mean()))
-    baseline = max(0.1, (league_home + league_away) / 2)
+
+    weights = _date_weights(h, as_of=as_of, half_life_days=half_life_days)
+    home_mask = h["home_id"].to_numpy() == home_id
+    away_mask = h["away_id"].to_numpy() == home_id
+    scored = np.concatenate([h.loc[home_mask, "home_goals"].to_numpy(dtype=float),
+                             h.loc[away_mask, "away_goals"].to_numpy(dtype=float)])
+    conceded = np.concatenate([h.loc[home_mask, "away_goals"].to_numpy(dtype=float),
+                               h.loc[away_mask, "home_goals"].to_numpy(dtype=float)])
+    scored_w = np.concatenate([weights[home_mask], weights[away_mask]])
+    conceded_w = np.concatenate([weights[home_mask], weights[away_mask]])
+
+    league_home = _weighted_shrunk_mean(h["home_goals"], weights, 1.35, strength=2.0)
+    league_away = _weighted_shrunk_mean(h["away_goals"], weights, 1.15, strength=2.0)
+    baseline = max(0.1, (league_home + league_away) / 2.0)
 
     def team_rates(team_id):
-        home_rows, away_rows = h[h.home_id == team_id], h[h.away_id == team_id]
-        scored = pd.concat([home_rows.home_goals, away_rows.away_goals])
-        conceded = pd.concat([home_rows.away_goals, away_rows.home_goals])
-        return _mean_shrunk(scored, baseline) / baseline, _mean_shrunk(conceded, baseline) / baseline
+        hm = h["home_id"].to_numpy() == team_id
+        aw = h["away_id"].to_numpy() == team_id
+        team_scored = np.concatenate([h.loc[hm, "home_goals"].to_numpy(dtype=float),
+                                      h.loc[aw, "away_goals"].to_numpy(dtype=float)])
+        team_conceded = np.concatenate([h.loc[hm, "away_goals"].to_numpy(dtype=float),
+                                        h.loc[aw, "home_goals"].to_numpy(dtype=float)])
+        team_weights = np.concatenate([weights[hm], weights[aw]])
+        attack = _weighted_shrunk_mean(team_scored, team_weights, baseline) / baseline
+        defence = _weighted_shrunk_mean(team_conceded, team_weights, baseline) / baseline
+        return attack, defence
 
     home_attack, home_defence = team_rates(home_id)
     away_attack, away_defence = team_rates(away_id)
-    return (float(np.clip(league_home * home_attack * away_defence, 0.15, 4.5)),
-            float(np.clip(league_away * away_attack * home_defence, 0.15, 4.5)))
+    home_rate = league_home * home_attack * away_defence
+    away_rate = league_away * away_attack * home_defence
+
+    if use_elo:
+        ratings = calculate_elo_ratings(h)
+        rating_difference = ratings.get(home_id, 1500.0) - ratings.get(away_id, 1500.0)
+        # Modest Elo adjustment to goal intensity; deliberately conservative.
+        elo_multiplier = math.exp(math.log(1.08) * rating_difference / 400.0)
+        home_rate *= elo_multiplier
+        away_rate /= elo_multiplier
+
+    return (float(np.clip(home_rate, 0.15, 4.5)),
+            float(np.clip(away_rate, 0.15, 4.5)))
 
 
 def _fit_count_distribution(values, minimum_n=20):
@@ -87,7 +158,8 @@ def _count_markets(stat_history, stat_column, minimum_n=20):
 
 def predict_match(fixture: dict, history: pd.DataFrame, stat_history: pd.DataFrame | None = None):
     home_id, away_id = int(fixture["home_id"]), int(fixture["away_id"])
-    home_rate, away_rate = team_goal_rates(history, home_id, away_id)
+    as_of = fixture.get("date")
+    home_rate, away_rate = team_goal_rates(history, home_id, away_id, as_of=as_of)
     goals = np.arange(12)
     matrix = np.outer([_poisson_pmf(int(k), home_rate) for k in goals],
                       [_poisson_pmf(int(k), away_rate) for k in goals])
@@ -110,7 +182,7 @@ def predict_match(fixture: dict, history: pd.DataFrame, stat_history: pd.DataFra
         "top_scores": ", ".join(f"{i}-{j} ({p:.1%})" for i,j,p in score_candidates),
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
         "score_matrix": matrix.tolist(), "history_n": int(len(history)),
-        "model_status": "Independent Poisson baseline; not yet calibrated",
+        "model_status": "Time-decayed team goal rates with conservative Elo adjustment; independent Poisson; not calibrated",
     }
     corners, yellows, reds = (_count_markets(stat_history, name)
                                for name in ("corners", "yellow_cards", "red_cards"))
@@ -164,6 +236,6 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
         "n_test": int(len(predictions)), "brier": float(predictions.brier.mean()),
         "log_loss": float(predictions.log_loss.mean()), "accuracy": float(predictions.correct.mean()),
         "period_start": str(predictions.date.min()), "period_end": str(predictions.date.max()),
-        "method": "Chronological expanding-window; competition-specific training",
+        "method": "Chronological expanding-window; competition-specific training; time-decayed rates and Elo",
     }
     return report, predictions
