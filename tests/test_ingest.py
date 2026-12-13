@@ -59,8 +59,7 @@ class IngestionOrchestrationTests(unittest.TestCase):
                     "home_team": "Home", "away_team": "Away",
                 }]
 
-        with patch("kfi.ingest.get_configured_providers", return_value=[PartialOpenFootball()]), \\
-             patch("kfi.ingest.save_fixtures", return_value=1):
+        with patch("kfi.ingest.get_configured_providers", return_value=[PartialOpenFootball()]), patch("kfi.ingest.save_fixtures", return_value=1):
             self.assertEqual(sync_fixture_catalog(), 1)
         from kfi.ingest import get_last_catalog_report
         report = get_last_catalog_report()
