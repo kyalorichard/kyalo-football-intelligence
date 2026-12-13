@@ -137,17 +137,58 @@ def _merge_fixture_frames(old, incoming):
 
             rank = {"datetime": 3, "local_time_timezone_unknown": 2, "date": 1}
             keyed = merged.loc[keyed_mask].copy()
-            keyed["_precision_rank"] = keyed.get(
-                "kickoff_precision", pd.Series("", index=keyed.index)
-            ).map(rank).fillna(0)
-            keyed = keyed.sort_values("_precision_rank", kind="stable").drop_duplicates(
-                "match_key", keep="last"
-            )
-            keyed["data_sources"] = keyed["match_key"].map(lambda key: provenance[key][0])
-            keyed["source_urls"] = keyed["match_key"].map(lambda key: provenance[key][1])
-            keyed["retrieved_at_utc"] = keyed["match_key"].map(lambda key: provenance[key][2])
+            merged_rows = []
+            for match_key, group in keyed.groupby("match_key", sort=False):
+                group = group.copy()
+                group["_precision_rank"] = group.get(
+                    "kickoff_precision", pd.Series("", index=group.index)
+                ).map(rank).fillna(0)
+                group = group.sort_values("_precision_rank", kind="stable")
+                records = group.drop(columns="_precision_rank").to_dict(orient="records")
+                best = dict(records[-1])
+                secondary = records[-2::-1]
+
+                # Enrich the selected row with non-empty metadata from every
+                # provider record, rather than losing country/season on a
+                # higher-precision but metadata-poor record.
+                metadata_fields = (
+                    "country", "season", "league", "round", "venue",
+                    "kickoff_time_local", "kickoff_timezone", "home_logo",
+                    "away_logo", "league_logo", "country_flag",
+                )
+                for field in metadata_fields:
+                    if best.get(field) in (None, ""):
+                        for candidate in secondary:
+                            if candidate.get(field) not in (None, ""):
+                                best[field] = candidate[field]
+                                break
+
+                finished_statuses = {"FT", "AET", "PEN"}
+                finished = next((
+                    row for row in reversed(records)
+                    if str(row.get("status") or "").upper() in finished_statuses
+                    and row.get("home_goals") is not None
+                    and row.get("away_goals") is not None
+                ), None)
+                if finished is not None:
+                    best["status"] = finished["status"]
+                    best["home_goals"] = finished["home_goals"]
+                    best["away_goals"] = finished["away_goals"]
+                else:
+                    for field in ("home_goals", "away_goals"):
+                        if best.get(field) is None:
+                            for candidate in secondary:
+                                if candidate.get(field) is not None:
+                                    best[field] = candidate[field]
+                                    break
+
+                best["data_sources"] = provenance[match_key][0]
+                best["source_urls"] = provenance[match_key][1]
+                best["retrieved_at_utc"] = provenance[match_key][2]
+                merged_rows.append(best)
+            keyed = pd.DataFrame(merged_rows)
             merged = pd.concat(
-                [merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
+                [merged.loc[~keyed_mask], keyed],
                 ignore_index=True,
             )
     return merged
