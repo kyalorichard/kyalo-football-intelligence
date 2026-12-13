@@ -1,6 +1,62 @@
 from pathlib import Path
 import pandas as pd
 
+import json
+import os
+
+
+def _database_url():
+    return os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
+
+
+def _read_table(path, table):
+    url = _database_url()
+    if url:
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise RuntimeError("DATABASE_URL is set but psycopg is not installed.") from exc
+        with psycopg.connect(url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
+                    record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+                cur.execute(f"SELECT payload FROM {table}")
+                rows = [row[0] for row in cur.fetchall()]
+        return pd.DataFrame(rows)
+    return pd.read_csv(path) if path.exists() else pd.DataFrame()
+
+
+def _write_table(frame, path, table, key_columns):
+    url = _database_url()
+    if not url:
+        frame.to_csv(path, index=False)
+        return
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise RuntimeError("DATABASE_URL is set but psycopg is not installed.") from exc
+    records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
+    with psycopg.connect(url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
+                record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+            for record in records:
+                missing = [key for key in key_columns if record.get(key) is None]
+                if missing:
+                    raise ValueError(f"{table} record missing key fields: {missing}")
+                record_key = "|".join(str(record[key]) for key in key_columns)
+                cur.execute(
+                    f"""INSERT INTO {table} (record_key, payload, updated_at)
+                    VALUES (%s, %s::jsonb, NOW())
+                    ON CONFLICT (record_key) DO UPDATE
+                    SET payload = EXCLUDED.payload, updated_at = NOW()""",
+                    (record_key, json.dumps(record, default=str)),
+                )
+
+
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 DATA.mkdir(exist_ok=True)
@@ -12,7 +68,7 @@ def save_fixtures(rows):
     incoming = pd.DataFrame(rows)
     if incoming.empty:
         return 0
-    old = pd.read_csv(FIXTURES) if FIXTURES.exists() else pd.DataFrame()
+    old = _read_table(FIXTURES, "kfi_fixtures")
     merged = pd.concat([old, incoming], ignore_index=True).drop_duplicates("fixture_id", keep="last")
 
     # Reconcile exact cross-provider match keys. Prefer the row with the most
@@ -58,7 +114,7 @@ def save_fixtures(rows):
             merged = pd.concat([merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
                                ignore_index=True)
 
-    merged.to_csv(FIXTURES, index=False)
+    _write_table(merged, FIXTURES, "kfi_fixtures", ["fixture_id"])
     return len(incoming)
 
 
@@ -67,23 +123,23 @@ def load_fixtures():
         "fixture_id", "date", "status", "league_id", "league", "country", "season",
         "home_id", "home_team", "away_id", "away_team", "home_goals", "away_goals",
     ]
-    return pd.read_csv(FIXTURES) if FIXTURES.exists() else pd.DataFrame(columns=columns)
+    return _read_table(FIXTURES, "kfi_fixtures") if _database_url() else (pd.read_csv(FIXTURES) if FIXTURES.exists() else pd.DataFrame(columns=columns))
 
 
 def save_stats(rows):
     incoming = pd.DataFrame(rows)
     if incoming.empty:
         return 0
-    old = pd.read_csv(STATS) if STATS.exists() else pd.DataFrame()
+    old = _read_table(STATS, "kfi_team_match_stats")
     merged = pd.concat([old, incoming], ignore_index=True).drop_duplicates(
         ["fixture_id", "team_id"], keep="last"
     )
-    merged.to_csv(STATS, index=False)
+    _write_table(merged, STATS, "kfi_team_match_stats", ["fixture_id", "team_id"])
     return len(incoming)
 
 
 def load_stats():
-    return pd.read_csv(STATS) if STATS.exists() else pd.DataFrame()
+    return _read_table(STATS, "kfi_team_match_stats")
 
 
 # Backtest history is stored locally for convenience. Streamlit Community Cloud
@@ -95,17 +151,17 @@ def save_performance_records(records):
     incoming = pd.DataFrame(records)
     if incoming.empty:
         return 0
-    old = pd.read_csv(PERFORMANCE) if PERFORMANCE.exists() else pd.DataFrame()
+    old = _read_table(PERFORMANCE, "kfi_model_performance")
     merged = pd.concat([old, incoming], ignore_index=True)
     keys = [c for c in ["model", "fixture_id", "date"] if c in merged.columns]
     if keys:
         merged = merged.drop_duplicates(keys, keep="last")
-    merged.to_csv(PERFORMANCE, index=False)
+    _write_table(merged, PERFORMANCE, "kfi_model_performance", keys or ["model", "fixture_id", "date"])
     return len(incoming)
 
 
 def load_performance_records():
-    return pd.read_csv(PERFORMANCE) if PERFORMANCE.exists() else pd.DataFrame()
+    return _read_table(PERFORMANCE, "kfi_model_performance")
 
 
 # User-generated forecast snapshots. CSV is convenient for the prototype; it is
@@ -121,15 +177,15 @@ def save_prediction_records(records):
     missing = required - set(incoming.columns)
     if missing:
         raise ValueError(f"Prediction records are missing required fields: {sorted(missing)}")
-    old = pd.read_csv(PREDICTIONS) if PREDICTIONS.exists() else pd.DataFrame()
+    old = _read_table(PREDICTIONS, "kfi_prediction_ledger")
     merged = pd.concat([old, incoming], ignore_index=True)
     merged = merged.drop_duplicates("prediction_id", keep="last")
-    merged.to_csv(PREDICTIONS, index=False)
+    _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
     return len(incoming)
 
 
 def load_prediction_records():
-    return pd.read_csv(PREDICTIONS) if PREDICTIONS.exists() else pd.DataFrame()
+    return _read_table(PREDICTIONS, "kfi_prediction_ledger")
 
 
 def reconcile_prediction_records(fixtures):
