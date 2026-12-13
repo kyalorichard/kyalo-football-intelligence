@@ -23,6 +23,7 @@ const API = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 
 export default function AccountPage() {
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
   const [token, setToken] = useState("");
   const [billing, setBilling] = useState<Billing | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -88,6 +89,20 @@ export default function AccountPage() {
     }
   }
 
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const { error: updateError } = await supabaseBrowser().auth.updateUser({
+        data: { full_name: fullName.trim() },
+      });
+      if (updateError) throw updateError;
+      setNotice("Your account profile has been updated.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update your profile.");
+    } finally { setBusy(false); }
+  }
+
   async function requestCancellation(event: FormEvent) {
     event.preventDefault();
     setBusy(true); setError(""); setNotice("");
@@ -130,6 +145,7 @@ export default function AccountPage() {
         if (!active) return;
         setToken(data.session.access_token);
         setEmail(data.session.user.email || "");
+        setFullName(String(data.session.user.user_metadata?.full_name || ""));
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : "Could not load your account.");
       }
@@ -195,6 +211,16 @@ export default function AccountPage() {
       <p className="sectionLead">{email || "Signed-in member"} · Manage your membership and contact the KFI support team.</p>
       {error && <div className="error" role="alert">{error}</div>}
       {notice && <div className="success" role="status">{notice}</div>}
+
+      <section className="accountPanel">
+        <div className="eyebrow">ACCOUNT PROFILE</div><h3>Personal details</h3>
+        <form className="accountForm" onSubmit={saveProfile}>
+          <label>Full name<input maxLength={120} value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your name" /></label>
+          <label>Email address<input value={email} readOnly aria-readonly="true" /></label>
+          <button className="checkoutButton" disabled={busy}>Save profile</button>
+          <small className="accountMuted">Email address changes require a separate verified email-change process.</small>
+        </form>
+      </section>
 
       <section className="accountPanel notificationCentre" aria-label="Notifications">
         <div className="accountHistoryHead">
