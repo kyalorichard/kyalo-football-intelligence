@@ -215,7 +215,7 @@ if not fixtures.empty:
         fixtures["kickoff_time_local"] = None
     if "data_source" not in fixtures.columns:
         fixtures["data_source"] = "legacy-or-unknown"
-    fixtures["date"] = pd.to_datetime(fixtures["date"], errors="coerce", utc=True)
+    fixtures["date"] = pd.to_datetime(fixtures["date"], format="mixed", errors="coerce", utc=True)
     for col in ["fixture_id", "league_id", "home_id", "away_id", "home_goals", "away_goals"]:
         if col in fixtures:
             fixtures[col] = safe_num(fixtures[col])
