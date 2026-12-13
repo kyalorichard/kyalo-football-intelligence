@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { supabaseBrowser } from "@/lib/supabase";
 
 const links = [
   { href: "/fixtures", label: "Fixtures" },
@@ -15,6 +17,47 @@ const links = [
 
 export default function WorkspaceNav() {
   const pathname = usePathname();
+  const router = useRouter();
+  const [signedIn, setSignedIn] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let client: ReturnType<typeof supabaseBrowser> | null = null;
+    try {
+      client = supabaseBrowser();
+      client.auth.getSession().then(({ data }) => {
+        if (active) setSignedIn(Boolean(data.session));
+      }).catch(() => {
+        if (active) setSignedIn(false);
+      });
+      const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+        if (active) setSignedIn(Boolean(session));
+      });
+      return () => {
+        active = false;
+        listener.subscription.unsubscribe();
+      };
+    } catch {
+      setSignedIn(false);
+    }
+    return () => { active = false; };
+  }, []);
+
+  async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const { error } = await supabaseBrowser().auth.signOut();
+      if (error) throw error;
+      setSignedIn(false);
+      router.push("/");
+      router.refresh();
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
   return (
     <nav className="kfiNav" aria-label="Main navigation">
       <Link className="brand" href="/">KFI<span>●</span></Link>
@@ -25,8 +68,14 @@ export default function WorkspaceNav() {
         })}
       </div>
       <div className="kfiNavActions">
-        <Link className="kfiNavLogin" href="/login">Sign in</Link>
-        <Link className="kfiNavCta" href="/subscribe">Go premium</Link>
+        {signedIn ? (
+          <button type="button" className="kfiNavLogin" onClick={() => void signOut()} disabled={signingOut}>
+            {signingOut ? "Signing out…" : "Sign out"}
+          </button>
+        ) : (
+          <Link className="kfiNavLogin" href="/login">Sign in</Link>
+        )}
+        <Link className="kfiNavCta" href={signedIn ? "/account" : "/subscribe"}>{signedIn ? "My account" : "Go premium"}</Link>
       </div>
     </nav>
   );
