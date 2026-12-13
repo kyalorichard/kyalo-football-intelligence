@@ -22,3 +22,19 @@ No Platt, isotonic or other probability transform is currently applied. The API 
 - Reliability bins can be sparse; empty bins are returned with null values.
 - The 70/30 holdout is not a guarantee of future performance and may be unstable with limited settled data.
 - No performance metric is a promise of future outcomes.
+
+## Walk-forward model research endpoint
+
+The API exposes `GET /v1/backtest` for an on-demand expanding-window comparison of the existing model variants.
+
+Optional query parameters:
+
+- `competition`: partial competition-name filter.
+- `max_test`: number of most recent completed fixtures to consider (25–500; default 100).
+- `minimum_train`: minimum prior same-competition matches required per test fixture (10–200; default 30).
+
+The endpoint reads completed fixtures from the fixture catalogue, normalizes known score/date/competition aliases, and passes the historical rows to `walk_forward_model_comparison`. The model function enforces a strictly prior same-competition training set for each test fixture. Model variants are compared on the same available fixture intersection through `paired_model_comparison`.
+
+The response includes model-level accuracy, Brier score, log loss, test period, paired deltas, catalogue counts and up to 20 example forecast rows. An unavailable response is returned when the catalogue lacks the required team/competition identifiers or sufficient prior history. It does not manufacture metrics for missing data.
+
+This is a research endpoint, not a live prediction endpoint. It does not alter the prediction ledger, fit or apply a calibrator, or change production model selection. Paired deltas are descriptive; they are not statistical significance tests. Restrict access or add rate limiting before exposing repeated computational backtests to a broad public audience.
