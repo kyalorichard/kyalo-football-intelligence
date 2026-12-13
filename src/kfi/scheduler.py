@@ -64,7 +64,9 @@ def daily_pipeline():
     for offset in range(days_ahead + 1):
         target = (date.today() + timedelta(days=offset)).isoformat()
         try:
-            count = sync_date(target, timezone)
+            # The full catalogue refresh above already imported OpenFootball.
+            # Avoid downloading every season file again for each date in this loop.
+            count = sync_date(target, timezone, skip_sources={"openfootball"})
             date_sync_succeeded = count > 0 or date_sync_succeeded
             total += count
             LOG.info("Synced %s fixtures for %s", count, target)
