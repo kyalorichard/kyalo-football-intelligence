@@ -50,5 +50,52 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
             self.assertEqual(_save_fixture_rows_postgres(incoming), 1)
         self.assertEqual(writer.call_count, 2)
 
+    def test_storage_merge_preserves_country_and_season_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 101, "match_key": "same-meta",
+                    "data_source": "openfootball", "kickoff_precision": "date",
+                    "date": "2026-12-13", "status": "NS",
+                    "country": "Italy", "season": "2026-27",
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                save_fixtures([{
+                    "fixture_id": 202, "match_key": "same-meta",
+                    "data_source": "football-data.org", "kickoff_precision": "datetime",
+                    "date": "2026-12-13T15:00:00Z", "status": "NS",
+                    "country": None, "season": None,
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved.iloc[0]["country"], "Italy")
+            self.assertEqual(saved.iloc[0]["season"], "2026-27")
+
+    def test_storage_merge_never_regresses_completed_score(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 101, "match_key": "same-result",
+                    "data_source": "openfootball", "kickoff_precision": "date",
+                    "date": "2026-12-13", "status": "FT",
+                    "home_goals": 2, "away_goals": 1,
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                save_fixtures([{
+                    "fixture_id": 202, "match_key": "same-result",
+                    "data_source": "football-data.org", "kickoff_precision": "datetime",
+                    "date": "2026-12-13T15:00:00Z", "status": "NS",
+                    "home_goals": None, "away_goals": None,
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved.iloc[0]["status"], "FT")
+            self.assertEqual(int(saved.iloc[0]["home_goals"]), 2)
+            self.assertEqual(int(saved.iloc[0]["away_goals"]), 1)
+
 if __name__ == "__main__":
     unittest.main()
