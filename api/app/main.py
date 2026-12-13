@@ -55,6 +55,17 @@ class UserContext(BaseModel):
     plan: str = "free"
 
 
+def _create_notification(conn, user_id: str, notification_type: str, title: str, message: str, href: str, event_key: str):
+    """Create one durable in-app notification; event_key makes webhook/retry delivery idempotent."""
+    conn.execute(
+        """INSERT INTO kfi_notifications
+           (user_id, notification_type, title, message, href, event_key)
+           VALUES (%s, %s, %s, %s, %s, %s)
+           ON CONFLICT (event_key) DO NOTHING""",
+        (user_id, notification_type, title, message, href, event_key),
+    )
+
+
 def db_connection():
     if not settings.database_url:
         raise HTTPException(status_code=503, detail="Database is not configured.")
@@ -1063,6 +1074,51 @@ def account(user: UserContext = Depends(current_user), conn=Depends(db_connectio
     }
 
 
+@app.get("/v1/notifications")
+def list_my_notifications(
+    limit: int = Query(default=50, ge=1, le=100),
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT id, notification_type, title, message, href, is_read, created_at, read_at
+           FROM kfi_notifications WHERE user_id = %s
+           ORDER BY created_at DESC LIMIT %s""",
+        (user.id, limit),
+    ).fetchall()
+    unread = conn.execute(
+        "SELECT COUNT(*) AS total FROM kfi_notifications WHERE user_id = %s AND is_read = FALSE",
+        (user.id,),
+    ).fetchone()
+    return {"items": [dict(row) for row in rows], "unread_count": int(unread["total"] or 0)}
+
+
+@app.patch("/v1/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: uuid.UUID, user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    row = conn.execute(
+        """UPDATE kfi_notifications SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+           WHERE id = %s AND user_id = %s
+           RETURNING id, is_read, read_at""",
+        (notification_id, user.id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/notifications/read-all")
+def mark_all_notifications_read(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    row = conn.execute(
+        """UPDATE kfi_notifications SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+           WHERE user_id = %s AND is_read = FALSE""",
+        (user.id,),
+    )
+    conn.commit()
+    return {"updated": row.rowcount}
+
+
 
 @app.get("/v1/plans")
 def public_plans():
@@ -1302,6 +1358,11 @@ async def pesapal_ipn(
                WHERE user_id = %s AND status = 'active'""",
             (order["user_id"],),
         )
+        _create_notification(
+            conn, str(order["user_id"]), "payment_confirmed", "Payment confirmed",
+            f"Your {str(order['plan']).title()} membership payment has been confirmed.",
+            "/account", f"payment-paid:{order['id']}"
+        )
         conn.execute(
             """INSERT INTO kfi_subscriptions
                (user_id, provider, provider_customer_id, plan, status, currency, amount_minor,
@@ -1443,6 +1504,12 @@ def admin_reply_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCrea
     if not conn.execute("SELECT id FROM kfi_support_tickets WHERE id=%s",(ticket_id,)).fetchone(): raise HTTPException(status_code=404,detail="Support ticket not found.")
     conn.execute("INSERT INTO kfi_support_messages(ticket_id,author_user_id,author_role,message) VALUES (%s,%s,'admin',%s)",(ticket_id,admin.id,msg))
     conn.execute("UPDATE kfi_support_tickets SET status='waiting_customer',updated_at=NOW() WHERE id=%s",(ticket_id,))
+    ticket_owner = conn.execute("SELECT user_id, ticket_number FROM kfi_support_tickets WHERE id=%s", (ticket_id,)).fetchone()
+    _create_notification(
+        conn, str(ticket_owner["user_id"]), "support_reply", "New support reply",
+        f"KFI Support has replied to ticket {ticket_owner['ticket_number']}.",
+        "/account", f"support-reply:{ticket_id}:{uuid.uuid4()}"
+    )
     _admin_audit(conn,admin,"support.reply_sent","support_ticket",str(ticket_id),{})
     conn.commit()
     return {"sent":True}
