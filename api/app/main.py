@@ -1383,6 +1383,51 @@ def update_marketing_preferences(
     return dict(row)
 
 
+@app.get("/v1/referrals/me")
+def get_my_referral_code(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    row = conn.execute(
+        """SELECT id,code,status,reward_type,reward_value,redemption_count,max_redemptions,expires_at,created_at
+           FROM kfi_referral_codes WHERE owner_user_id=%s AND status='active'
+           ORDER BY created_at DESC LIMIT 1""", (user.id,)
+    ).fetchone()
+    if not row:
+        for _ in range(5):
+            code = "KFI" + secrets.token_hex(4).upper()
+            row = conn.execute(
+                """INSERT INTO kfi_referral_codes(owner_user_id,code)
+                   VALUES (%s,%s) ON CONFLICT(code) DO NOTHING
+                   RETURNING id,code,status,reward_type,reward_value,redemption_count,max_redemptions,expires_at,created_at""",
+                (user.id,code),
+            ).fetchone()
+            if row:
+                break
+        if not row:
+            raise HTTPException(status_code=503, detail="A referral code could not be generated. Please retry.")
+        conn.commit()
+    redemptions = conn.execute(
+        """SELECT status,created_at FROM kfi_referral_redemptions
+           WHERE referral_code_id=%s ORDER BY created_at DESC LIMIT 50""", (row["id"],)
+    ).fetchall()
+    return {"code":dict(row),"share_url":settings.web_base_url.rstrip("/")+"/subscribe?ref="+row["code"],
+            "redemptions":[dict(item) for item in redemptions]}
+
+
+@app.get("/v1/admin/referrals")
+def admin_referral_overview(
+    admin: UserContext = Depends(require_admin_roles("content_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    codes = conn.execute(
+        """SELECT rc.id,rc.code,rc.owner_user_id,rc.status,rc.reward_type,rc.reward_value,
+                  rc.redemption_count,rc.max_redemptions,rc.expires_at,rc.created_at,
+                  COUNT(rr.id) FILTER (WHERE rr.status='pending') AS pending,
+                  COUNT(rr.id) FILTER (WHERE rr.status='qualified') AS qualified
+           FROM kfi_referral_codes rc LEFT JOIN kfi_referral_redemptions rr ON rr.referral_code_id=rc.id
+           GROUP BY rc.id ORDER BY rc.created_at DESC LIMIT 300"""
+    ).fetchall()
+    return {"items":[dict(row) for row in codes]}
+
+
 @app.post("/v1/account/cancellation-requests", status_code=201)
 def request_subscription_cancellation(
     request: CancellationRequestCreate,
@@ -1788,6 +1833,7 @@ class CheckoutRequest(BaseModel):
     plan: str
     customer_name: str | None = None
     phone_number: str | None = None
+    referral_code: str | None = None
 
 
 def _json_setting(raw: str) -> dict:
