@@ -824,11 +824,21 @@ elif page == "Executive overview":
         overview_upcoming = overview_upcoming.sort_values("date")
         today = date.today()
         upcoming_days = sorted(overview_upcoming["date"].dt.date.unique().tolist())
-        display_day = today if today in upcoming_days else next((d for d in upcoming_days if d >= today), upcoming_days[0])
+        default_day = today if today in upcoming_days else next((d for d in upcoming_days if d >= today), upcoming_days[0])
+        date_col, count_col = st.columns([1, 2], vertical_alignment="bottom")
+        with date_col:
+            display_day = st.selectbox(
+                "Browse fixture day",
+                options=upcoming_days,
+                index=upcoming_days.index(default_day),
+                format_func=lambda d: ("Today · " if d == today else "Tomorrow · " if d == today + pd.Timedelta(days=1) else "") + d.strftime("%a, %d %b %Y"),
+                key="overview_fixture_day",
+            )
         day_fixtures = overview_upcoming[overview_upcoming["date"].dt.date == display_day].copy()
-        day_label = "Today" if display_day == today else display_day.strftime("%A, %d %B %Y")
+        day_label = "Today" if display_day == today else "Tomorrow" if display_day == today + pd.Timedelta(days=1) else display_day.strftime("%A, %d %B %Y")
+        with count_col:
+            st.caption(f"{len(day_fixtures)} scheduled fixture(s) on {display_day.strftime('%d %B %Y')}. Select another available day to browse its full fixture list.")
         st.markdown(f"### Upcoming games · {day_label}")
-        st.caption(f"{len(day_fixtures)} scheduled fixture(s) on {display_day.strftime('%d %B %Y')}. Showing the full day's fixture list.")
         card_cols = st.columns(3)
         for idx, (_, match) in enumerate(day_fixtures.iterrows()):
             with card_cols[idx % 3]:
