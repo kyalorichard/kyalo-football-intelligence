@@ -10,7 +10,7 @@ The integration boundary is `src/kfi/providers.py`; ingestion orchestration is i
 
 | Adapter | Configuration | Data currently ingested | Important limitation |
 |---|---|---|---|
-| OpenFootball | Enabled by default; no token | Fixtures and full-time scores in configured JSON datasets | Selected competition coverage; many fixtures have date-only precision; no guaranteed live feed or match statistics |
+| OpenFootball | Enabled by default; no token | Fixtures and full-time scores in configured JSON datasets | Selected competition coverage; fixtures may provide a local kickoff time without a guaranteed timezone; no guaranteed live feed or match statistics |
 | football-data.org v4 | `FOOTBALL_DATA_TOKEN` | Fixtures, results, competition and team metadata | Free tier has a restricted competition catalogue and request allowance; verify current plan terms |
 | API-Football v3 | Explicit opt-in through `KFI_DATA_PROVIDERS` and `API_FOOTBALL_KEY` | Existing fixtures and available match statistics | Retained for compatibility; not called by default |
 
@@ -37,7 +37,7 @@ Adapters map source payloads into the existing KFI fixture schema and retain pro
 - `source_fixture_id`: provider's native match identifier, where supplied.
 - `match_key`: deterministic candidate key derived from date and normalised home/away names; it supports future cross-provider reconciliation but is not a full team-alias resolver.
 - `data_source` and `source_url`: provenance.
-- `kickoff_precision`: `datetime` or `date`; date-only sources must not be assigned invented kickoff times.
+- `kickoff_precision`: `datetime`, `local_time_timezone_unknown` or `date`; a local time without a known timezone must not be converted to UTC or treated as a verified timestamp.
 - Competition, season, team identifiers/names, status, goals and available branding.
 
 Provider-specific team and competition IDs are not interchangeable. Do not join provider IDs across sources without an explicit mapping table.
@@ -53,7 +53,7 @@ Provider-specific team and competition IDs are not interchangeable. Do not join 
 
 ## Scientific and operational safeguards
 
-1. Keep the target kickoff timestamp and its precision. A date-only fixture must be treated conservatively in temporal cut-offs.
+1. Keep the target kickoff timestamp and its precision. A fixture without a verified UTC kickoff must be treated conservatively in temporal cut-offs.
 2. Use only completed matches with valid scores as training outcomes.
 3. Preserve source and retrieval timestamps in the next database migration.
 4. Validate team aliases and competition identity before combining providers.
