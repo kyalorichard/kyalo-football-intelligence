@@ -152,8 +152,8 @@ def _merge_fixture_frames(old, incoming):
     return merged
 
 
-def _save_fixture_rows_postgres(incoming):
-    """Fetch and rewrite only fixture rows touched by this import, not the full table."""
+def _save_fixture_rows_postgres_once(incoming):
+    """Persist a fixture subset in one atomic transaction."""
     import psycopg
 
     incoming_records = incoming.astype(object).where(pd.notna(incoming), None).to_dict(orient="records")
@@ -165,8 +165,9 @@ def _save_fixture_rows_postgres(incoming):
 
     with psycopg.connect(_database_url(), connect_timeout=15) as conn:
         with conn.cursor() as cur:
-            cur.execute("SET LOCAL statement_timeout = '120s'")
-            cur.execute("SET LOCAL lock_timeout = '8s'")
+            cur.execute("SET LOCAL statement_timeout = '180s'")
+            cur.execute("SET LOCAL lock_timeout = '20s'")
+            cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
             cur.execute("SELECT pg_advisory_xact_lock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
             cur.execute("""CREATE TABLE IF NOT EXISTS kfi_fixtures (
                 record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
@@ -181,8 +182,6 @@ def _save_fixture_rows_postgres(incoming):
             merged = _merge_fixture_frames(existing, incoming)
             records = merged.astype(object).where(pd.notna(merged), None).to_dict(orient="records")
 
-            # Remove obsolete provider-specific IDs for any match key being
-            # reconciled, then persist the single preferred representation.
             if match_keys:
                 cur.execute(
                     "DELETE FROM kfi_fixtures WHERE payload->>'match_key' = ANY(%s)",
@@ -192,10 +191,7 @@ def _save_fixture_rows_postgres(incoming):
             for record in records:
                 if record.get("fixture_id") is None:
                     raise ValueError("kfi_fixtures record missing fixture_id")
-                values.append((
-                    str(record["fixture_id"]),
-                    json.dumps(record, default=str),
-                ))
+                values.append((str(record["fixture_id"]), json.dumps(record, default=str)))
             for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
                 cur.executemany(
                     """INSERT INTO kfi_fixtures (record_key, payload, updated_at)
@@ -205,6 +201,24 @@ def _save_fixture_rows_postgres(incoming):
                     values[start:start + DB_WRITE_BATCH_SIZE],
                 )
     return len(incoming)
+
+
+def _save_fixture_rows_postgres(incoming, *, max_attempts=4):
+    """Retry the entire atomic fixture transaction when PostgreSQL reports lock contention."""
+    import psycopg
+    import random
+    import time
+
+    retryable = (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return _save_fixture_rows_postgres_once(incoming)
+        except retryable:
+            if attempt >= max_attempts:
+                raise
+            delay = min(2 ** attempt, 12) + random.uniform(0, 0.5)
+            _LAST_DATABASE_ERROR = f"PostgreSQL fixture write lock contention; retry {attempt}/{max_attempts} in {delay:.1f}s"
+            time.sleep(delay)
 
 
 def save_fixtures(rows):
