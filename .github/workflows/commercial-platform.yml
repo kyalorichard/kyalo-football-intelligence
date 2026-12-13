@@ -40,8 +40,6 @@ jobs:
         run: pytest -q api/tests
 
   web:
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -53,22 +51,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add package-lock.json
-            git commit -m "Add audited web dependency lockfile"
-            git push origin HEAD:${{ github.event.pull_request.head.ref || github.ref_name }}
-          fi
+      - name: Install dependencies from committed lockfile
+        run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - name: Capture dependency audit and lockfile
         if: always()
-        run: |
-          npm audit --json > npm-audit.json || true
+        run: npm audit --json > npm-audit.json || true
       - name: Upload dependency diagnostics
         if: always()
         uses: actions/upload-artifact@v4
