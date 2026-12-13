@@ -6,7 +6,10 @@
 - `/login` and `/signup`: Supabase customer authentication.
 - `/dashboard`: authenticated customer workspace with membership details, catalogue metrics and upcoming fixtures.
 - `/fixtures`: public fixture discovery with team, country, competition, status and date filters.
-- `/predictions`: public prediction feed with market and team/competition filters.
+- `/predictions`: public prediction feed with basic 1X2, goals and BTTS filters.
+- `/matches/[fixtureId]`: match centre with public forecast summary and subscriber-only advanced analysis when an active session is present.
+- `/premium/predictions`: authenticated subscriber prediction centre with 1X2, goals, BTTS, double chance, correct-score, corners and cards filters.
+- `/performance`: historical performance metrics calculated only from reconciled forecast outcomes.
 - `/account`: authenticated membership status.
 - `/subscribe`: membership plan selection. Checkout remains disabled until the merchant configuration and payment test gates are complete.
 
@@ -32,7 +35,7 @@ The API returns the matching fixture records, total match count and applied date
 
 Returns the competition and country facets represented in the current fixture catalogue. Facets are data-driven: a competition or country is not displayed as covered unless it is present in stored records.
 
-### `GET /v1/overview`
+### `GET /v1/matches/{fixture_id}`\n\nReturns the stored fixture and a restricted public forecast summary.\n\n### `GET /v1/premium/matches/{fixture_id}`\n\nRequires a valid Supabase bearer token and active subscription; returns detailed model output for the selected fixture.\n\n### `GET /v1/premium/predictions`\n\nRequires a valid Supabase bearer token and active subscription; returns the detailed forecast ledger for subscriber market filtering.\n\n### `GET /v1/performance`\n\nSummarises only reconciled forecasts with completed outcomes. Empty evaluation samples are returned as unavailable rather than displaying invented accuracy.\n\n### `GET /v1/overview`
 
 Returns catalogue-wide counts for stored fixtures, upcoming fixtures, live fixtures, represented competitions and published predictions. These are operational catalogue counts, not claims of complete global coverage.
 
@@ -48,4 +51,4 @@ Returns catalogue-wide counts for stored fixtures, upcoming fixtures, live fixtu
 
 ## Authentication and payment boundary
 
-The customer dashboard requires a valid Supabase session. Fixture and overview endpoints remain read-only catalogue endpoints. Payment initiation is controlled independently by the server-side `PAYMENTS_ENABLED` flag, which defaults to false. No browser redirect can activate a membership; provider confirmation remains a server-side requirement.
+The customer dashboard and premium prediction routes require a valid Supabase session. Premium forecast endpoints additionally require an active subscription. Public fixture and overview endpoints remain read-only catalogue endpoints. Payment initiation is controlled independently by the server-side `PAYMENTS_ENABLED` flag, which defaults to false. No browser redirect can activate a membership; provider confirmation remains a server-side requirement.
