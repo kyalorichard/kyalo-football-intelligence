@@ -93,9 +93,10 @@ def daily_pipeline():
             prediction_report.get("predictions", {}).get("skipped_history", 0),
             prediction_report.get("predictions", {}).get("skipped_invalid", 0),
         )
-    except Exception:
-        LOG.exception("Automated prediction cycle failed; fixture refresh remains available")
-        LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
+    except Exception as exc:
+        LOG.exception("Automated prediction cycle failed after fixture refresh")
+        raise RuntimeError("Automated prediction generation failed; inspect the preceding traceback.") from exc
+    LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
 
 
 def main():
