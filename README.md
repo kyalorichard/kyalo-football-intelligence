@@ -29,7 +29,7 @@ KFI_DATA_PROVIDERS = "openfootball,football_data"
 # OPENFOOTBALL_DATASETS = '["https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json"]'
 ```
 
-OpenFootball fixtures provide date-only precision. KFI does not invent kickoff times, venue data, statistics or scores. Team/competition IDs generated from names are source-local identifiers, not official federation IDs. The `match_key` field supports cross-provider candidate matching; it is not yet a fully curated entity-resolution system.
+OpenFootball fixtures provide a calendar date and sometimes a local kickoff time without a guaranteed timezone. KFI retains that local time separately and does not convert it to UTC or invent venue data, statistics or scores. Team/competition IDs generated from names are source-local identifiers, not official federation IDs. The `match_key` field supports cross-provider candidate matching; it is not yet a fully curated entity-resolution system.
 
 Provider records retain `data_source`, `source_url`, `source_fixture_id` and `kickoff_precision`. Missing corners/cards/player data remain null. Do not interpret absence as zero or assume these sources provide equivalent coverage.
 
