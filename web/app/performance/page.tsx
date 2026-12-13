@@ -26,7 +26,7 @@ type Performance = {
   accuracy_1x2: number | null;
   brier_score_1x2: number | null;
   log_loss_1x2?: number | null;
-  markets: Record<string, { evaluated: number; accuracy: number | null; brier_score?: number | null; log_loss?: number | null }>;
+  markets: Record<string, { evaluated: number; accuracy?: number | null; top_candidate_hit_rate?: number | null; brier_score?: number | null; log_loss?: number | null }>;
   chronological_evaluation?: {
     method: string;
     development_count: number;
@@ -112,7 +112,25 @@ export default function PerformancePage() {
           <div><small>Settled forecasts</small><strong>{data.settled_predictions}</strong><span>Reconciled against completed results</span></div>
         </div>
         <div className="matchPanel"><div className="eyebrow">OTHER MARKET EVALUATION</div><h3>Market-level accuracy</h3>
-          {Object.entries(data.markets ?? {}).map(([key, value]) => <div className="performanceMarket" key={key}><span>{key === "over_2_5" ? "Over 2.5 goals" : "Both teams to score"}</span><strong>{pct(value.accuracy)}</strong><small>{value.evaluated} evaluated</small></div>)}
+          {Object.entries(data.markets ?? {}).map(([key, value]) => {
+            const goal = key.match(/^(over|under)_(0_5|1_5|2_5|3_5|4_5|5_5)$/);
+            const label = goal
+              ? `${goal[1] === "over" ? "Over" : "Under"} ${goal[2].replace("_", ".")} goals`
+              : ({
+                  btts_yes: "Both teams to score — Yes",
+                  btts_no: "Both teams to score — No",
+                  double_chance_1x: "Double chance — Home or Draw",
+                  double_chance_x2: "Double chance — Draw or Away",
+                  double_chance_12: "Double chance — Home or Away",
+                  correct_score_top_candidates: "Correct score — top candidate hit rate",
+                }[key] ?? key.replaceAll("_", " "));
+            const scoreHit = key === "correct_score_top_candidates";
+            return <div className="performanceMarket" key={key}>
+              <span>{label}</span>
+              <strong>{scoreHit ? pct(value.top_candidate_hit_rate) : pct(value.accuracy)}</strong>
+              <small>{value.evaluated} evaluated{typeof value.brier_score === "number" ? ` · Brier ${value.brier_score.toFixed(3)}` : ""}</small>
+            </div>;
+          })}
         </div>
         {data.chronological_evaluation && <div className="matchPanel">
           <div className="eyebrow">OUT-OF-TIME EVALUATION</div><h3>Chronological holdout</h3>
