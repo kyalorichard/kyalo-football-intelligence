@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-import hashlib
-import hmac
 import json
 import uuid
-from typing import Any
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,7 +19,7 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: str = ""
     allowed_origins: str = "http://localhost:3000"
-    app_version: str = "0.2.0"
+    app_version: str = "0.3.0"
     pesapal_consumer_key: str = ""
     pesapal_consumer_secret: str = ""
     pesapal_base_url: str = "https://cybqa.pesapal.com/pesapalv3"
@@ -351,7 +348,6 @@ async def pesapal_ipn(
     conn=Depends(db_connection),
 ):
     """Pesapal IPN handler: always query Pesapal for authoritative transaction status."""
-    event_id = f"{notification_type}:{order_tracking_id}"
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             token = await _pesapal_token(client)
@@ -366,6 +362,8 @@ async def pesapal_ipn(
     except (httpx.HTTPError, ValueError):
         raise HTTPException(status_code=503, detail="Unable to verify payment with Pesapal.")
 
+    status_code = str(verified.get("status_code", ""))
+    event_id = f"{notification_type}:{order_tracking_id}:{status_code}"
     order = conn.execute(
         """SELECT id, user_id, plan, amount_minor, currency, status, provider_order_tracking_id
            FROM kfi_payment_orders WHERE tx_ref = %s AND provider = 'pesapal' FOR UPDATE""",
@@ -396,7 +394,6 @@ async def pesapal_ipn(
                 "orderTrackingId": order_tracking_id,
                 "orderMerchantReference": merchant_reference, "status": 500}
 
-    status_code = str(verified.get("status_code", ""))
     expected_amount = int(order["amount_minor"]) / 100
     valid = (
         status_code == "1"
@@ -424,7 +421,7 @@ async def pesapal_ipn(
                (user_id, provider, provider_customer_id, plan, status, currency, amount_minor,
                 current_period_start, current_period_end, created_at, updated_at)
                VALUES (%s, 'pesapal', %s, %s, 'active', %s, %s, %s, %s, NOW(), NOW())""",
-            (order["user_id"], str(verified.get("payment_account") or ""),
+            (order["user_id"], None,
              order["plan"], order["currency"], order["amount_minor"], now, period_end),
         )
         processing_status = "processed"
