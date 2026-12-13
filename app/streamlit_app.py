@@ -1198,6 +1198,80 @@ elif page == "Executive overview":
             else:
                 h2h_view = h2h[["date", "home_team", "home_goals", "away_goals", "away_team"]].copy()
                 st.dataframe(h2h_view, hide_index=True, use_container_width=True)
+            st.markdown("#### KFI model estimates")
+            st.caption(
+                "These are pre-match model estimates derived from stored results. "
+                "They are not live or observed match statistics."
+            )
+            try:
+                prior_stat_rows = stat_history[
+                    stat_history["fixture_id"].isin(same_comp["fixture_id"])
+                ].copy() if not stat_history.empty and "fixture_id" in stat_history.columns else pd.DataFrame()
+                match_estimate = predict_match(selected_stats_match, same_comp, prior_stat_rows)
+                estimate_cols = st.columns(4)
+                estimate_cols[0].metric(
+                    "Home win",
+                    f"{match_estimate['home_win']:.1%}",
+                )
+                estimate_cols[1].metric("Draw", f"{match_estimate['draw']:.1%}")
+                estimate_cols[2].metric("Away win", f"{match_estimate['away_win']:.1%}")
+                estimate_cols[3].metric(
+                    "Expected goals",
+                    f"{match_estimate['home_xg_model']:.2f} – {match_estimate['away_xg_model']:.2f}",
+                )
+                market_rows = [
+                    {"Market": "Over 1.5 goals", "Estimated probability": match_estimate["over_1_5"]},
+                    {"Market": "Over 2.5 goals", "Estimated probability": match_estimate["over_2_5"]},
+                    {"Market": "Under 2.5 goals", "Estimated probability": match_estimate["under_2_5"]},
+                    {"Market": "Over 3.5 goals", "Estimated probability": match_estimate["over_3_5"]},
+                    {"Market": "Both teams to score", "Estimated probability": match_estimate["btts_yes"]},
+                    {"Market": "Both teams NOT to score", "Estimated probability": match_estimate["btts_no"]},
+                    {"Market": "Home or draw", "Estimated probability": match_estimate["home_or_draw"]},
+                    {"Market": "Away or draw", "Estimated probability": match_estimate["away_or_draw"]},
+                    {"Market": "Home or away", "Estimated probability": match_estimate["home_or_away"]},
+                ]
+                st.dataframe(
+                    pd.DataFrame(market_rows).assign(
+                        **{"Estimated probability": lambda frame: frame["Estimated probability"].map(lambda value: f"{value:.1%}")}
+                    ),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+                score_col, evidence_col = st.columns([1, 2])
+                with score_col:
+                    st.metric("Most likely score", match_estimate["top_score"])
+                with evidence_col:
+                    st.caption(
+                        f"Model evidence: {match_estimate['history_n']} prior competition matches. "
+                        f"{match_estimate['model_status']}."
+                    )
+                optional_count_markets = []
+                if match_estimate.get("expected_corners") is not None:
+                    optional_count_markets.append({
+                        "Metric": "Expected total corners",
+                        "Estimate": f"{match_estimate['expected_corners']:.1f}",
+                    })
+                if match_estimate.get("expected_yellow_cards") is not None:
+                    optional_count_markets.append({
+                        "Metric": "Expected yellow cards",
+                        "Estimate": f"{match_estimate['expected_yellow_cards']:.1f}",
+                    })
+                if match_estimate.get("expected_red_cards") is not None:
+                    optional_count_markets.append({
+                        "Metric": "Expected red cards",
+                        "Estimate": f"{match_estimate['expected_red_cards']:.2f}",
+                    })
+                if optional_count_markets:
+                    st.markdown("##### Additional count-market estimates")
+                    st.dataframe(pd.DataFrame(optional_count_markets), hide_index=True, use_container_width=True)
+                else:
+                    st.info(
+                        "Corner and card estimates are not available because the stored history "
+                        "does not yet contain enough match-level event statistics."
+                    )
+            except Exception as exc:
+                st.warning(f"Model estimates are unavailable for this fixture: {type(exc).__name__}: {exc}")
+
             if min(home_form["Played"], away_form["Played"]) < 3:
                 st.warning("Limited historical sample for one or both teams. Treat comparisons as exploratory.")
             if st.button("Close match statistics", key="overview_close_match_stats"):
