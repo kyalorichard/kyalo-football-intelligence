@@ -116,19 +116,19 @@ def generate_fixture_predictions(
         & data["_date"].notna()
     ].copy()
     precision = data.get("kickoff_precision", pd.Series("", index=data.index)).fillna("").astype(str)
-    exact_kickoff = precision.eq("datetime")
-    if "kickoff_precision" not in data:
-        exact_kickoff = (
-            data["_date"].dt.hour.ne(0)
-            | data["_date"].dt.minute.ne(0)
-            | data["_date"].dt.second.ne(0)
-        )
+    has_clock_time = (
+        data["_date"].dt.hour.ne(0)
+        | data["_date"].dt.minute.ne(0)
+        | data["_date"].dt.second.ne(0)
+    )
+    exact_kickoff = precision.eq("datetime") | (precision.eq("") & has_clock_time)
     eligible_date = data["_date"].dt.date >= cutoff.date()
     eligible_exact = data["_date"] >= cutoff
+    eligible = (exact_kickoff & eligible_exact) | (~exact_kickoff & eligible_date)
     upcoming = data[
         data["status"].isin(UPCOMING_STATUSES)
         & data["_date"].notna()
-        & eligible_exact.where(exact_kickoff, eligible_date)
+        & eligible
     ].sort_values("_date").head(max_fixtures)
 
     existing = load_prediction_records()
