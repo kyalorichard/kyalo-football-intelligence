@@ -47,7 +47,8 @@ def test_creates_due_reminders_for_one_three_and_seven_day_windows():
     conn = FakeConnection(rows)
     assert create_expiry_reminders(conn, now) == 3
     assert len(conn.calls) == 8
-    assert "UPDATE kfi_subscriptions" in conn.calls[0][0]\n    assert all("ON CONFLICT (event_key) DO NOTHING" in call[0] for call in conn.calls[2:])
+    assert "UPDATE kfi_subscriptions" in conn.calls[0][0]
+    assert all("ON CONFLICT (event_key) DO NOTHING" in call[0] for call in conn.calls[2:])
     assert conn.committed
 
 
