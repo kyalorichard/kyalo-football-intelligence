@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import sys
 import uuid
+from urllib.parse import urlsplit
 
 import httpx
 import psycopg
@@ -708,6 +709,14 @@ def require_admin_roles(*allowed_roles):
     return dependency
 
 
+def _validate_campaign_url(value: str | None, field_name: str):
+    if value is None or value == "":
+        return
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be a valid HTTP or HTTPS URL.")
+
+
 def _admin_audit(conn, actor: UserContext, action: str, entity_type: str,
                  entity_id: str | None = None, details: dict | None = None):
     conn.execute(
@@ -910,6 +919,12 @@ def admin_create_campaign(
         raise HTTPException(status_code=422, detail="Unsupported advert format.")
     if values["status"] not in {"draft", "scheduled", "active", "paused", "completed", "archived"}:
         raise HTTPException(status_code=422, detail="Unsupported campaign status.")
+    _validate_campaign_url(values["destination_url"], "destination_url")
+    _validate_campaign_url(values["creative_url"], "creative_url")
+    if values["starts_at"] and values["ends_at"] and values["ends_at"] <= values["starts_at"]:
+        raise HTTPException(status_code=422, detail="Campaign end must be after its start.")
+    if values["budget_minor"] is not None and values["budget_minor"] < 0:
+        raise HTTPException(status_code=422, detail="Campaign budget cannot be negative.")
     if values["currency"] not in {"KES", "USD", "ETB"}:
         raise HTTPException(status_code=422, detail="Unsupported campaign currency.")
     row = conn.execute(
@@ -944,6 +959,12 @@ def admin_update_campaign(
         raise HTTPException(status_code=422, detail="Unsupported advert placement.")
     if "format" in changes and changes["format"] not in {"banner", "card", "sponsored_listing", "text"}:
         raise HTTPException(status_code=422, detail="Unsupported advert format.")
+    if "destination_url" in changes:
+        _validate_campaign_url(changes["destination_url"], "destination_url")
+    if "creative_url" in changes:
+        _validate_campaign_url(changes["creative_url"], "creative_url")
+    if "budget_minor" in changes and changes["budget_minor"] is not None and changes["budget_minor"] < 0:
+        raise HTTPException(status_code=422, detail="Campaign budget cannot be negative.")
     sets = [f"{key} = %({key})s" for key in changes]
     changes["campaign_id"] = campaign_id
     row = conn.execute(
