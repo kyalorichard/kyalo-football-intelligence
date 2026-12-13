@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS kfi_payment_orders (
         CHECK (status IN ('pending', 'paid', 'failed', 'cancelled', 'expired', 'refunded')),
     checkout_url TEXT,
     provider_transaction_id TEXT,
+    payment_method TEXT CHECK (payment_method IN ('card', 'mpesa', 'unknown')),
     paid_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
