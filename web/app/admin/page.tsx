@@ -48,6 +48,7 @@ export default function AdminPage() {
   const [campaignEnds, setCampaignEnds] = useState("");
   const [campaignBudget, setCampaignBudget] = useState("");
   const [marketingCampaigns, setMarketingCampaigns] = useState<any[]>([]);
+  const [referralCodes, setReferralCodes] = useState<any[]>([]);
   const [marketingAnalytics, setMarketingAnalytics] = useState<any>(null);
   const [marketingName, setMarketingName] = useState("");
   const [marketingObjective, setMarketingObjective] = useState("conversion");
@@ -86,6 +87,7 @@ export default function AdminPage() {
       if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
         add("campaigns", "/v1/admin/ad-campaigns"); add("services", "/v1/admin/services");
         add("marketingCampaigns", "/v1/admin/marketing/campaigns");
+        add("referralCodes", "/v1/admin/referrals");
       }
       if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role))
         add("marketingAnalytics", "/v1/admin/marketing/analytics");
@@ -100,6 +102,7 @@ export default function AdminPage() {
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
       setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
+      setReferralCodes(mapped.referralCodes?.items ?? []);
       setMarketingAnalytics(mapped.marketingAnalytics ?? null);
       setAnalytics(mapped.analytics ?? null); setCancellations(mapped.cancellations?.items ?? []);
       setRefunds(mapped.refunds?.items ?? []); setReconciliation(mapped.reconciliation?.items ?? []);
@@ -376,6 +379,11 @@ export default function AdminPage() {
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Objective</th><th>Channel / audience</th><th>Status</th><th>Sent</th><th>Opens</th><th>Clicks</th><th>Signups</th><th>Purchases</th><th>Actions</th></tr></thead><tbody>
           {marketingCampaigns.map(item=><tr key={item.id}><td>{item.name}</td><td>{item.objective}</td><td>{item.channel}<small>{item.audience_segment}</small></td><td>{item.status}</td><td>{item.sent}</td><td>{item.opened}</td><td>{item.clicked}</td><td>{item.signups}</td><td>{item.purchases}</td><td><div className="adminActions">{["super_admin","operations_admin"].includes(summary?.role ?? "")&&(item.status==="draft"||item.status==="paused")&&item.channel==="email"&&<button disabled={saving} onClick={()=>void publishMarketingCampaign(item)}>Publish email</button>}{item.status!=="paused"&&item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"paused")}>Pause</button>}{item.status==="paused"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"draft")}>Return to draft</button>}{item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"completed")}>Complete</button>}</div></td></tr>)}
         </tbody></table>{marketingCampaigns.length===0&&<p className="empty">No marketing campaigns created yet.</p>}</div>
+        <h4>Referral programme</h4>
+        <p className="sectionLead">Member referral codes are attributed to checkout orders. A referral is qualified only after verified payment; rewards are not automatically issued.</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Code</th><th>Owner user ID</th><th>Status</th><th>Reward</th><th>Qualified</th><th>Pending</th><th>Limit</th></tr></thead><tbody>
+          {referralCodes.map(item=><tr key={item.id}><td>{item.code}</td><td>{String(item.owner_user_id).slice(0,8)}…</td><td>{item.status}</td><td>{item.reward_type==="none"?"No reward configured":item.reward_type+" · "+item.reward_value}</td><td>{item.qualified}</td><td>{item.pending}</td><td>{item.max_redemptions ?? "Unlimited"}</td></tr>)}
+        </tbody></table>{referralCodes.length===0&&<p className="empty">No referral codes have been created yet.</p>}</div>
       </section>}
       {tab==="services" && <section className="adminPanel"><h3>Platform services</h3><p className="sectionLead">Control service availability and membership access tiers. These settings are the service catalogue; enforcement must be connected to each service endpoint before commercial launch.</p>
         <div className="adminServiceGrid">{services.map(item=><article className="adminService" key={item.id}><div><span className="adminStatus">{item.status}</span><span className="adminAccess">{item.access_level}</span></div><h4>{item.name}</h4><p>{item.description??item.service_key}</p><small>{item.category} · {item.service_key}</small><label className="adminTierControl">Access tier<select value={item.access_level} disabled={saving} onChange={e=>void updateServiceAccess(item,e.target.value)}><option value="public">Public</option><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option><option value="admin">Admin</option></select></label><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateService(item,"active")}>Enable</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateService(item,"inactive")}>Disable</button>}{item.status!=="maintenance"&&<button disabled={saving} onClick={()=>void updateService(item,"maintenance")}>Maintenance</button>}</div></article>)}</div>
