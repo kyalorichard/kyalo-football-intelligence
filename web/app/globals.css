@@ -15,3 +15,34 @@
 .probabilityRow b{color:var(--text);margin-left:4px}
 .predictionPick{min-width:130px}
 @media(max-width:650px){.predictionFilters{grid-template-columns:1fr}.predictionPick{min-width:0}}
+
+.fixtureFilters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:30px 0 22px;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.fixtureFilters label{display:flex;flex-direction:column;gap:7px;color:var(--muted);font-size:12px}
+.fixtureFilters input,.fixtureFilters select{width:100%;min-width:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:#07131d;color:var(--text);font:inherit}
+.fixtureFilters .checkoutButton{align-self:end;min-height:43px}
+.fixtureResultsHead{display:flex;justify-content:space-between;gap:12px;margin:22px 0 12px;color:var(--muted);font-size:12px}
+.fixtureResultsHead strong{color:var(--text)}
+.fixtureList{display:grid;gap:11px;margin-top:18px}
+.fixtureCard{padding:18px 20px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.fixtureMeta{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:11px}
+.fixtureMeta b{color:var(--green);font-weight:600}
+.fixtureTeams{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin:17px 0;text-align:center}
+.fixtureTeams strong{font:700 16px Manrope}
+.fixtureTeams span{color:var(--muted);font-size:13px}
+.fixtureDate{color:var(--muted);font-size:11px;text-align:center}
+.dashboardNav{display:flex;align-items:center;justify-content:space-between;margin-bottom:55px}
+.dashboardNav>div{display:flex;gap:20px}
+.dashboardNav>div a,.dashboardSectionHead>a{color:var(--green);text-decoration:none;font-size:13px}
+.dashboardMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:30px 0 55px}
+.dashboardMetric{display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.dashboardMetric small{color:var(--muted);font-size:11px}
+.dashboardMetric strong{font:800 30px Manrope;color:var(--green)}
+.dashboardSection{margin-top:35px}
+.dashboardSectionHead{display:flex;align-items:end;justify-content:space-between;gap:15px}
+.dashboardSectionHead h3{font:700 24px Manrope;margin:9px 0}
+.dashboardQuickLinks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-top:35px}
+.dashboardQuickLinks a{display:flex;flex-direction:column;gap:9px;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:12px;text-decoration:none}
+.dashboardQuickLinks strong{color:var(--text);font:700 15px Manrope}
+.dashboardQuickLinks span{color:var(--muted);font-size:12px;line-height:1.5}
+@media(max-width:800px){.fixtureFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboardMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboardQuickLinks{grid-template-columns:1fr}}
+@media(max-width:520px){.fixtureFilters{grid-template-columns:1fr}.dashboardNav{align-items:flex-start;gap:16px;flex-direction:column}.dashboardNav>div{flex-wrap:wrap}.fixtureTeams strong{font-size:13px}.fixtureCard{padding:15px}.dashboardSectionHead{align-items:flex-start;flex-direction:column}}
