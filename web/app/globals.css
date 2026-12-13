@@ -430,3 +430,20 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .kfiAdCard.adFormat-text{background:#10252f}
 .kfiAdSlot:not(.isAvailable) .kfiAdLabel{margin-bottom:7px}
 @media(max-width:650px){.kfiAdSlot{min-height:90px}.kfiAdSlot.isAvailable{padding-block:12px}.kfiAdPlaceholder{min-height:70px}}
+
+
+/* Administrator advertising inventory */
+.adminAdverts{display:flex;flex-direction:column;gap:18px}
+.adminAdvertsIntro{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
+.adminAdvertsIntro h3{font:750 25px Manrope;margin:8px 0}
+.adminAdvertsIntro .sectionLead{max-width:700px}
+.adminAdInventoryCount{flex:none;padding:8px 12px;border:1px solid var(--line);border-radius:999px;color:var(--green);font-size:11px;font-weight:700}
+.adminAdverts>.adminMetricGrid{margin:0 0 4px}
+.adminAdCampaignForm{padding:22px;border:1px solid var(--line);border-radius:14px;background:#0a1b26}
+.adminAdCampaignForm h4{grid-column:1/-1;margin:0 0 5px;font:700 18px Manrope}
+.adminAdCampaignForm textarea{width:100%;min-height:85px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:8px;background:#07131d;color:var(--text);font:inherit}
+.adminAdCampaignForm label{min-width:0}
+.adminAdverts>h4{font:700 17px Manrope;margin:10px 0 0}
+.adminAdverts .adminTable td small{display:block;color:var(--muted);font-size:10px;margin-top:4px}
+.adminAdverts .adminActions{flex-wrap:wrap}
+@media(max-width:650px){.adminAdvertsIntro{flex-direction:column}.adminAdCampaignForm{padding:15px}.adminAdInventoryCount{align-self:flex-start}}
