@@ -28,10 +28,10 @@ The staging project may initially have no fixture or prediction records. An empt
 Create a new Render Web Service from this repository.
 
 - Branch: `feature/commercial-platform-foundation`
-- Root directory: `api`
+- Root directory: repository root (`.`) so the API can import the shared `src/kfi` modelling package
 - Runtime: Python
-- Build command: `pip install -r requirements.txt`
-- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Build command: `pip install -r api/requirements.txt`
+- Start command: `PYTHONPATH=api:. uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Health check path: `/health`
 
 Set these environment variables in Render:
