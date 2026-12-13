@@ -41,13 +41,39 @@ px.defaults.color_discrete_sequence = ["#0B3045", "#16803C", "#3478D1", "#72B8DC
 from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history
 import kfi.ingest as ingest_module
 from kfi.providers import configured_provider_names
-# Keep the dashboard compatible with cached deployments where the optional
-# crest-enrichment helper has not yet been loaded from the latest provider module.
-try:
-    from kfi.providers import fetch_team_crest_registry
-except ImportError:
-    def fetch_team_crest_registry(competition_seasons):
+import requests
+
+def fetch_team_crest_registry(competition_seasons):
+    """Optional crest lookup kept local to the app to avoid provider import coupling."""
+    try:
+        token = str(st.secrets.get("FOOTBALL_DATA_TOKEN", "")).strip()
+    except Exception:
+        token = ""
+    if not token:
         return []
+    results = {}
+    session = requests.Session()
+    session.headers.update({"X-Auth-Token": token})
+    for code, season in sorted(set(competition_seasons)):
+        try:
+            response = session.get(
+                f"https://api.football-data.org/v4/competitions/{code}/teams",
+                params={"season": int(season)}, timeout=(5, 15)
+            )
+            response.raise_for_status()
+            for team in response.json().get("teams", []):
+                name, crest = team.get("name"), team.get("crest")
+                if not name or not isinstance(crest, str) or not crest.startswith("https://"):
+                    continue
+                key = " ".join("".join(ch.lower() if ch.isalnum() else " " for ch in name).split())
+                if key:
+                    results[key] = {
+                        "Normalized key": key, "Team": name, "Logo URL": crest,
+                        "Providers": "football-data.org", "Logo records": 1
+                    }
+        except Exception:
+            continue
+    return list(results.values())
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout, prior_fixture_mask,
