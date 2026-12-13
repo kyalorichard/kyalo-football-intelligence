@@ -894,47 +894,59 @@ def public_ad_campaigns(
     if placement not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "coverage", "premium", "sidebar"}:
         raise HTTPException(status_code=422, detail="Unsupported advert placement.")
     rows = conn.execute(
-        """UPDATE kfi_ad_campaigns
-           SET impressions = impressions + 1
-           WHERE id IN (
-             SELECT id FROM kfi_ad_campaigns
-             WHERE placement = %s AND status = 'active'
-               AND (starts_at IS NULL OR starts_at <= NOW())
-               AND (ends_at IS NULL OR ends_at > NOW())
-             ORDER BY created_at DESC LIMIT %s
-           )
-           RETURNING id, name, advertiser, format, creative_url,
-                     destination_url, headline, body, placement""",
+        """SELECT id, name, advertiser, format, creative_url,
+                  destination_url, headline, body, placement
+           FROM kfi_ad_campaigns
+           WHERE placement = %s AND status = 'active'
+             AND (starts_at IS NULL OR starts_at <= NOW())
+             AND (ends_at IS NULL OR ends_at > NOW())
+           ORDER BY created_at DESC LIMIT %s""",
         (placement, limit),
     ).fetchall()
-    for row in rows:
-        conn.execute(
-            """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
-               VALUES (%s,'impression',%s,%s) ON CONFLICT(event_key) DO NOTHING""",
-            (row["id"], f"impression:{uuid.uuid4()}", placement),
-        )
-    conn.commit()
     return {"items": [dict(row) for row in rows]}
 
 
-@app.post("/v1/ad-campaigns/{campaign_id}/click")
-def record_ad_click(campaign_id: uuid.UUID, conn=Depends(db_connection)):
-    row = conn.execute(
-        """UPDATE kfi_ad_campaigns SET clicks = clicks + 1
+class AdEventRequest(BaseModel):
+    event_key: str
+
+
+def _record_ad_event(campaign_id: uuid.UUID, event_type: str, event_key: str, conn):
+    key = event_key.strip()
+    if len(key) < 16 or len(key) > 120:
+        raise HTTPException(status_code=422, detail="A valid event key is required.")
+    campaign = conn.execute(
+        """SELECT id, placement FROM kfi_ad_campaigns
            WHERE id = %s AND status = 'active'
              AND (starts_at IS NULL OR starts_at <= NOW())
-             AND (ends_at IS NULL OR ends_at > NOW())
-           RETURNING id, placement""",
+             AND (ends_at IS NULL OR ends_at > NOW())""",
         (campaign_id,),
     ).fetchone()
-    if row:
+    if not campaign:
+        return False
+    inserted = conn.execute(
+        """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
+           VALUES (%s,%s,%s,%s) ON CONFLICT(event_key) DO NOTHING
+           RETURNING campaign_id""",
+        (campaign_id, event_type, key, campaign["placement"]),
+    ).fetchone()
+    if inserted:
+        counter = "impressions" if event_type == "impression" else "clicks"
         conn.execute(
-            """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
-               VALUES (%s,'click',%s,%s) ON CONFLICT(event_key) DO NOTHING""",
-            (campaign_id, f"click:{uuid.uuid4()}", row["placement"]),
+            f"UPDATE kfi_ad_campaigns SET {counter} = {counter} + 1 WHERE id = %s",
+            (campaign_id,),
         )
     conn.commit()
-    return {"recorded": bool(row)}
+    return bool(inserted)
+
+
+@app.post("/v1/ad-campaigns/{campaign_id}/impression")
+def record_ad_impression(campaign_id: uuid.UUID, request: AdEventRequest, conn=Depends(db_connection)):
+    return {"recorded": _record_ad_event(campaign_id, "impression", request.event_key, conn)}
+
+
+@app.post("/v1/ad-campaigns/{campaign_id}/click")
+def record_ad_click(campaign_id: uuid.UUID, request: AdEventRequest, conn=Depends(db_connection)):
+    return {"recorded": _record_ad_event(campaign_id, "click", request.event_key, conn)}
 
 
 
