@@ -27,7 +27,7 @@ jobs:
         run: pip install "psycopg[binary]>=3.2,<4" "httpx>=0.27,<1"
       - name: Deliver queued transactional emails
         env:
-          DATABASE_URL: ${{ secrets.KFI_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SUPABASE_URL: ${{ secrets.KFI_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.KFI_SUPABASE_SERVICE_ROLE_KEY }}
           RESEND_API_KEY: ${{ secrets.KFI_RESEND_API_KEY }}
