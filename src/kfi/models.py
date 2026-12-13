@@ -126,7 +126,7 @@ def calculate_elo_ratings(history: pd.DataFrame, k_factor: float = 20.0,
 
 def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
                     as_of=None, half_life_days: float = 365.0,
-                    use_elo: bool = True):
+                    use_elo: bool = True, strength_prior: float = 5.0):
     required = {"home_id", "away_id", "home_goals", "away_goals"}
     if history.empty or not required.issubset(history.columns):
         return 1.35, 1.15
@@ -147,8 +147,8 @@ def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
         team_conceded = np.concatenate([h.loc[hm, "away_goals"].to_numpy(dtype=float),
                                         h.loc[aw, "home_goals"].to_numpy(dtype=float)])
         team_weights = np.concatenate([weights[hm], weights[aw]])
-        attack = _weighted_shrunk_mean(team_scored, team_weights, baseline) / baseline
-        defence = _weighted_shrunk_mean(team_conceded, team_weights, baseline) / baseline
+        attack = _weighted_shrunk_mean(team_scored, team_weights, baseline, strength=strength_prior) / baseline
+        defence = _weighted_shrunk_mean(team_conceded, team_weights, baseline, strength=strength_prior) / baseline
         return attack, defence
 
     home_attack, home_defence = team_rates(home_id)
@@ -212,10 +212,14 @@ def _count_markets(stat_history, stat_column, minimum_n=20):
 def predict_match(fixture: dict, history: pd.DataFrame,
                   stat_history: pd.DataFrame | None = None,
                   dixon_coles_rho: float = -0.05,
-                  use_elo: bool = True):
+                  use_elo: bool = True,
+                  strength_prior: float = 5.0):
     home_id, away_id = int(fixture["home_id"]), int(fixture["away_id"])
     as_of = fixture.get("date")
-    home_rate, away_rate = team_goal_rates(history, home_id, away_id, as_of=as_of, use_elo=use_elo)
+    home_rate, away_rate = team_goal_rates(
+        history, home_id, away_id, as_of=as_of, use_elo=use_elo,
+        strength_prior=strength_prior
+    )
     goals = np.arange(12)
     matrix = np.outer([_poisson_pmf(int(k), home_rate) for k in goals],
                       [_poisson_pmf(int(k), away_rate) for k in goals])
