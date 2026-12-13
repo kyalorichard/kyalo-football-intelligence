@@ -17,7 +17,7 @@ export default function SubscribePage(){
   useEffect(()=>{
     const api=process.env.NEXT_PUBLIC_KFI_API_URL;
     if(!api)return;
-    fetch(`${api.replace(/\\/$/,"")}/v1/plans`).then(r=>r.ok?r.json():null)
+    fetch(`${api.replace(/\/$/,"")}/v1/plans`).then(r=>r.ok?r.json():null)
       .then(data=>{if(data?.items){const next:Record<string,number>={};for(const item of data.items)next[item.id]=item.amount;setPrices(next);}})
       .catch(()=>undefined);
   },[]);
