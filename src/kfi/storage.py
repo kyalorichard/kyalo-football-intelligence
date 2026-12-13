@@ -219,12 +219,12 @@ def _save_fixture_rows_postgres(incoming, *, max_attempts=8):
     for attempt in range(1, max_attempts + 1):
         try:
             return _save_fixture_rows_postgres_once(incoming)
-        except retryable:
+        except retryable as exc:
             if attempt >= max_attempts:
                 raise
             delay = min(2 ** attempt, 30) + random.uniform(0, 1.0)
             _LAST_DATABASE_ERROR = (
-                f"PostgreSQL fixture write contention ({type(__import__('sys').exc_info()[1]).__name__}); "
+                f"PostgreSQL fixture write contention ({type(exc).__name__}); "
                 f"retry {attempt}/{max_attempts} in {delay:.1f}s"
             )
             time.sleep(delay)
