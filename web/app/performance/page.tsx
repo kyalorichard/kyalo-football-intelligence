@@ -17,6 +17,9 @@ type Performance = {
     holdout: { evaluated: number; accuracy: number | null; brier_score: number | null; log_loss: number | null };
   };
   calibration?: { status: string; method: string; minimum_settled_samples_for_calibrator: number; note: string };
+  competition_comparison_1x2?: Array<{ name: string; evaluated: number; accuracy: number | null; brier_score: number | null; log_loss: number | null; sample_status: string }>;
+  model_comparison_1x2?: Array<{ name: string; evaluated: number; accuracy: number | null; brier_score: number | null; log_loss: number | null; sample_status: string }>;
+  comparison_note?: string;
   message: string;
 };
 
@@ -71,6 +74,19 @@ export default function PerformancePage() {
           <div className="performanceMarket"><span>Holdout Brier score</span><strong>{data.chronological_evaluation.holdout.brier_score?.toFixed(3) ?? "—"}</strong></div>
           <div className="performanceMarket"><span>Holdout log loss</span><strong>{data.chronological_evaluation.holdout.log_loss?.toFixed(3) ?? "—"}</strong></div>
         </div>}
+        <div className="matchPanel">
+          <div className="eyebrow">MODEL INTELLIGENCE</div><h3>Competition comparison (1X2)</h3>
+          {(data.competition_comparison_1x2 ?? []).length === 0 ? <p>No competition-level settled forecasts yet.</p> :
+            <div className="tableWrap"><table><thead><tr><th>Competition</th><th>Evaluated</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Sample</th></tr></thead><tbody>
+              {(data.competition_comparison_1x2 ?? []).map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.evaluated}</td><td>{pct(row.accuracy)}</td><td>{row.brier_score?.toFixed(3) ?? "—"}</td><td>{row.log_loss?.toFixed(3) ?? "—"}</td><td>{row.sample_status === "reviewable_sample" ? "≥30" : "Limited"}</td></tr>)}
+            </tbody></table></div>}
+          <h3>Model-version comparison (1X2)</h3>
+          {(data.model_comparison_1x2 ?? []).length === 0 ? <p>No model-version comparisons yet.</p> :
+            <div className="tableWrap"><table><thead><tr><th>Model version</th><th>Evaluated</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Sample</th></tr></thead><tbody>
+              {(data.model_comparison_1x2 ?? []).map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.evaluated}</td><td>{pct(row.accuracy)}</td><td>{row.brier_score?.toFixed(3) ?? "—"}</td><td>{row.log_loss?.toFixed(3) ?? "—"}</td><td>{row.sample_status === "reviewable_sample" ? "≥30" : "Limited"}</td></tr>)}
+            </tbody></table></div>}
+          <p className="fine">{data.comparison_note}</p>
+        </div>
         {data.calibration && <div className="matchPanel">
           <div className="eyebrow">PROBABILITY CALIBRATION</div><h3>Calibration status: diagnostic only</h3>
           <p>{data.calibration.note}</p><small>Minimum engineering gate: {data.calibration.minimum_settled_samples_for_calibrator} settled observations. No calibration transform is currently applied.</small>
