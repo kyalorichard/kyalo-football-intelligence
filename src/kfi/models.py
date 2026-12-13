@@ -236,8 +236,8 @@ def predict_match(fixture: dict, history: pd.DataFrame,
         key=lambda item: item[2], reverse=True)[:5]
     over_lines = {f"over_{line}_5": float(matrix[total_goals >= threshold].sum())
                   for line, threshold in ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6))}
-    under_lines = {f"under_{line}_5": 1.0 - probability
-                   for line, probability in over_lines.items()}
+    under_lines = {key.replace("over_", "under_", 1): 1.0 - probability
+                   for key, probability in over_lines.items()}
     top_score_details = [
         {"score": f"{home}-{away}", "home_goals": home, "away_goals": away,
          "probability": probability}
