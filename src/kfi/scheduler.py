@@ -48,16 +48,20 @@ def daily_pipeline():
     timezone = os.getenv("DEFAULT_TIMEZONE", "Africa/Nairobi")
     catalogue_succeeded = False
     date_sync_succeeded = False
-    try:
-        count = sync_fixture_catalog()
-        catalogue_succeeded = count > 0
-        report = get_last_catalog_report()
-        LOG.info(
-            "Catalogue refresh completed: %s fixtures retrieved; providers=%s",
-            count, report.get("successful_sources", [])
-        )
-    except Exception:
-        LOG.exception("Current-season catalogue refresh failed; continuing with date-level updates")
+    refresh_full_catalogue = os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"}
+    if refresh_full_catalogue:
+        try:
+            count = sync_fixture_catalog()
+            catalogue_succeeded = count > 0
+            report = get_last_catalog_report()
+            LOG.info(
+                "Catalogue refresh completed: %s fixtures retrieved; providers=%s",
+                count, report.get("successful_sources", [])
+            )
+        except Exception:
+            LOG.exception("Current-season catalogue refresh failed; continuing with date-level updates")
+    else:
+        LOG.info("Skipping full-season catalogue download; running near-term fixture and result refresh only")
 
     days_ahead = max(0, int(os.getenv("SYNC_DAYS_AHEAD", "3")))
     total = 0
