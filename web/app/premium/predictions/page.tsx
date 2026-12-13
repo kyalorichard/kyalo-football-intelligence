@@ -1,6 +1,7 @@
 "use client";
 
 import WorkspaceNav from "@/components/WorkspaceNav";
+import AdSlot from "@/components/AdSlot";
 
 import { useEffect, useMemo, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
@@ -102,6 +103,7 @@ export default function PremiumPredictionsPage() {
     <div className="eyebrow">SUBSCRIBER WORKSPACE {plan ? `· ${plan.toUpperCase()}` : ""}</div>
     <h2>Advanced prediction centre</h2>
     <p className="sectionLead">Explore detailed model probabilities across match outcomes, goal totals, double chance, scorelines, corners and cards.</p>
+    <AdSlot placement="premium" />
     <div className="predictionFilters">
       <input aria-label="Search teams or competitions" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search team or competition…" />
       <select aria-label="Advanced market filter" value={market} onChange={(e) => setMarket(e.target.value as Market)}>
