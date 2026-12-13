@@ -20,6 +20,7 @@ export default function WorkspaceNav() {
   const router = useRouter();
   const [signedIn, setSignedIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [authError, setAuthError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -47,12 +48,15 @@ export default function WorkspaceNav() {
   async function signOut() {
     if (signingOut) return;
     setSigningOut(true);
+    setAuthError("");
     try {
       const { error } = await supabaseBrowser().auth.signOut();
       if (error) throw error;
       setSignedIn(false);
       router.push("/");
       router.refresh();
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Could not sign out. Please try again.");
     } finally {
       setSigningOut(false);
     }
@@ -68,6 +72,7 @@ export default function WorkspaceNav() {
         })}
       </div>
       <div className="kfiNavActions">
+        {authError && <span role="alert" className="kfiNavAuthError">{authError}</span>}
         {signedIn ? (
           <button type="button" className="kfiNavLogin" onClick={() => void signOut()} disabled={signingOut}>
             {signingOut ? "Signing out…" : "Sign out"}
