@@ -208,7 +208,7 @@ def coverage(conn=Depends(db_connection)):
            CROSS JOIN LATERAL unnest(string_to_array(
              COALESCE(NULLIF(payload->>'data_sources', ''),
                       NULLIF(payload->>'data_source', ''), 'unattributed'), ';'
-           )) AS source
+           )) AS source_rows(source)
            GROUP BY source ORDER BY fixtures DESC, source"""
     ).fetchall()
     return {
