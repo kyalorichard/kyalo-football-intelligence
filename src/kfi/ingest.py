@@ -60,7 +60,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     date_to = (today + timedelta(days=5)).isoformat()
     combined, errors, successful_sources, provider_reports = {}, [], [], []
     for client in clients:
-        provider_started = datetime.now(timezone.utc)
+        provider_started = datetime.now(dt_timezone.utc)
         monotonic_started = time.monotonic()
         provider_status = "success"
         provider_error = None
