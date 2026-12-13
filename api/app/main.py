@@ -118,18 +118,24 @@ def fixtures(
     competition_pattern = f"%{competition.strip()}%" if competition and competition.strip() else None
     country_pattern = f"%{country.strip()}%" if country and country.strip() else None
     status_value = status.strip().upper() if status and status.strip() else None
+    status_values = {
+        "LIVE": ["LIVE", "IN_PLAY", "1H", "2H", "HT", "ET", "P"],
+        "NS": ["NS", "TBD", "SCHEDULED", "TIMED"],
+        "FT": ["FT", "AET", "PEN"],
+        "PST": ["PST", "POSTPONED"],
+    }.get(status_value, [status_value] if status_value else None)
     where = """
         COALESCE(payload->>'date', payload->>'fixture_date', '') >= %s
         AND COALESCE(payload->>'date', payload->>'fixture_date', '') <= %s
         AND (%s::text IS NULL OR COALESCE(payload->>'league', payload->>'competition', '') ILIKE %s)
         AND (%s::text IS NULL OR COALESCE(payload->>'country', '') ILIKE %s)
-        AND (%s::text IS NULL OR UPPER(COALESCE(payload->>'status', '')) = %s)
+        AND (%s::text IS NULL OR UPPER(COALESCE(payload->>'status', '')) = ANY(%s))
         AND (%s::text IS NULL OR
              COALESCE(payload->>'home_team', '') ILIKE %s OR
              COALESCE(payload->>'away_team', '') ILIKE %s)
     """
     params = (start_date, end_date, competition_pattern, competition_pattern,
-              country_pattern, country_pattern, status_value, status_value,
+              country_pattern, country_pattern, status_value, status_values,
               pattern, pattern, pattern)
     count_row = conn.execute(f"SELECT COUNT(*) AS total FROM kfi_fixtures WHERE {where}", params).fetchone()
     rows = conn.execute(
