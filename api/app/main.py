@@ -1239,6 +1239,7 @@ def admin_football_integrity(
              FROM kfi_fixtures
            ), prediction_rows AS (
              SELECT payload->>'fixture_id' AS fixture_id,
+                    payload->>'model_version' AS model_version,
                     payload->>'actual_1x2' AS actual_1x2,
                     payload->>'generated_at_utc' AS generated_at
              FROM kfi_prediction_ledger
@@ -1261,8 +1262,8 @@ def admin_football_integrity(
                 WHERE NOT EXISTS (SELECT 1 FROM fixture_rows f
                                   WHERE f.fixture_id=p.fixture_id)) AS orphan_predictions,
              (SELECT COUNT(*) FROM (
-                SELECT fixture_id FROM prediction_rows
-                GROUP BY fixture_id HAVING COUNT(*) > 1
+                SELECT fixture_id, model_version FROM prediction_rows
+                GROUP BY fixture_id, model_version HAVING COUNT(*) > 1
               ) duplicates) AS duplicate_prediction_fixtures,
              (SELECT MAX(NULLIF(generated_at,'')::timestamptz) FROM prediction_rows) AS latest_prediction_at"""
     ).fetchone()
