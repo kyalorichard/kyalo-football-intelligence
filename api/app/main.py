@@ -2758,12 +2758,22 @@ def readiness(conn=Depends(db_connection)):
     """Readiness probe: verify PostgreSQL and the schema required by API workflows."""
     conn.execute("SELECT 1").fetchone()
     required_tables = [
+        # Core football data and prediction services.
         "kfi_fixtures", "kfi_prediction_ledger",
-        "kfi_subscriptions", "kfi_payment_orders", "kfi_admin_users",
-        "kfi_service_catalog", "kfi_notifications", "kfi_email_outbox",
-        "kfi_ad_campaigns", "kfi_ad_events", "kfi_marketing_campaigns",
-        "kfi_marketing_events", "kfi_marketing_preferences",
-        "kfi_referral_codes", "kfi_referral_redemptions",
+        # Membership, checkout, payment verification and reconciliation.
+        "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
+        "kfi_payment_reconciliations", "kfi_api_keys",
+        "kfi_subscription_cancellation_requests", "kfi_refund_requests",
+        # Administration, service controls, advertising and customer support.
+        "kfi_admin_users", "kfi_admin_audit_log", "kfi_service_catalog",
+        "kfi_ad_campaigns", "kfi_ad_events", "kfi_advertiser_invoices",
+        "kfi_support_tickets", "kfi_support_messages", "kfi_platform_settings",
+        # Notifications, email delivery, marketing consent and referrals.
+        "kfi_notifications", "kfi_email_outbox",
+        "kfi_marketing_campaigns", "kfi_marketing_events",
+        "kfi_marketing_preferences", "kfi_marketing_unsubscribe_tokens",
+        "kfi_marketing_consent_events", "kfi_referral_codes",
+        "kfi_referral_redemptions",
     ]
     rows = conn.execute(
         """SELECT table_name FROM information_schema.tables
