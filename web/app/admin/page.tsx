@@ -49,6 +49,7 @@ export default function AdminPage() {
   const [campaignBudget, setCampaignBudget] = useState("");
   const [marketingCampaigns, setMarketingCampaigns] = useState<any[]>([]);
   const [referralCodes, setReferralCodes] = useState<any[]>([]);
+  const [referralRedemptions, setReferralRedemptions] = useState<any[]>([]);
   const [marketingAnalytics, setMarketingAnalytics] = useState<any>(null);
   const [marketingName, setMarketingName] = useState("");
   const [marketingObjective, setMarketingObjective] = useState("conversion");
@@ -89,6 +90,7 @@ export default function AdminPage() {
         add("marketingCampaigns", "/v1/admin/marketing/campaigns");
         add("referralCodes", "/v1/admin/referrals");
       }
+      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("referralRedemptions", "/v1/admin/referral-redemptions");
       if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role))
         add("marketingAnalytics", "/v1/admin/marketing/analytics");
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
@@ -103,6 +105,7 @@ export default function AdminPage() {
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
       setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
       setReferralCodes(mapped.referralCodes?.items ?? []);
+      setReferralRedemptions(mapped.referralRedemptions?.items ?? []);
       setMarketingAnalytics(mapped.marketingAnalytics ?? null);
       setAnalytics(mapped.analytics ?? null); setCancellations(mapped.cancellations?.items ?? []);
       setRefunds(mapped.refunds?.items ?? []); setReconciliation(mapped.reconciliation?.items ?? []);
@@ -183,6 +186,30 @@ export default function AdminPage() {
       setNotice("Campaign queued for " + result.queued_recipients + " opted-in recipients. Delivery will run through the email worker.");
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Campaign could not be published."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateReferralCode(item: any, changes: Record<string, unknown>) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/referrals/" + item.id, { method: "PATCH", body: JSON.stringify(changes) });
+      setNotice("Referral code settings updated and recorded in the administrator audit log."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Referral code update failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function decideReferralReward(item: any, status: "rewarded" | "rejected") {
+    const reference = status === "rewarded" ? window.prompt("Enter the external reward fulfilment reference (required):") : null;
+    if (status === "rewarded" && !reference?.trim()) return;
+    if (!window.confirm(status === "rewarded" ? "Confirm the reward was actually fulfilled outside KFI?" : "Reject this referral reward?")) return;
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/referral-redemptions/" + item.id, {
+        method: "PATCH",
+        body: JSON.stringify({ status, fulfillment_reference: reference?.trim() || null }),
+      });
+      setNotice(status === "rewarded" ? "Reward fulfilment recorded." : "Referral reward rejected."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Referral reward decision failed."); }
     finally { setSaving(false); }
   }
 
@@ -381,9 +408,14 @@ export default function AdminPage() {
         </tbody></table>{marketingCampaigns.length===0&&<p className="empty">No marketing campaigns created yet.</p>}</div>
         <h4>Referral programme</h4>
         <p className="sectionLead">Member referral codes are attributed to checkout orders. A referral is qualified only after verified payment; rewards are not automatically issued.</p>
-        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Code</th><th>Owner user ID</th><th>Status</th><th>Reward</th><th>Qualified</th><th>Pending</th><th>Limit</th></tr></thead><tbody>
-          {referralCodes.map(item=><tr key={item.id}><td>{item.code}</td><td>{String(item.owner_user_id).slice(0,8)}…</td><td>{item.status}</td><td>{item.reward_type==="none"?"No reward configured":item.reward_type+" · "+item.reward_value}</td><td>{item.qualified}</td><td>{item.pending}</td><td>{item.max_redemptions ?? "Unlimited"}</td></tr>)}
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Code</th><th>Owner user ID</th><th>Status</th><th>Reward type</th><th>Reward value</th><th>Qualified</th><th>Pending</th><th>Limit</th></tr></thead><tbody>
+          {referralCodes.map(item=><tr key={item.id}><td>{item.code}</td><td>{String(item.owner_user_id).slice(0,8)}…</td><td><select disabled={saving || !["super_admin","operations_admin"].includes(summary?.role ?? "")} value={item.status} onChange={e=>void updateReferralCode(item,{status:e.target.value})}><option value="active">Active</option><option value="paused">Paused</option><option value="expired">Expired</option></select></td><td><select disabled={saving || !["super_admin","operations_admin"].includes(summary?.role ?? "")} value={item.reward_type} onChange={e=>void updateReferralCode(item,{reward_type:e.target.value,reward_value:e.target.value==="none"?0:Math.max(1,item.reward_value||1)})}><option value="none">None</option><option value="discount">Discount</option><option value="membership_days">Membership days</option><option value="credit">Credit</option></select></td><td>{item.reward_value}</td><td>{item.qualified}</td><td>{item.pending}</td><td>{item.max_redemptions ?? "Unlimited"}</td></tr>)}
         </tbody></table>{referralCodes.length===0&&<p className="empty">No referral codes have been created yet.</p>}</div>
+        <h4>Qualified rewards awaiting review</h4>
+        <p className="sectionLead">Complete the reward through the approved billing or membership process first. Then record its external fulfilment reference here. KFI does not issue credit or extend memberships automatically.</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Referral code</th><th>Referred account</th><th>Reward</th><th>Qualified date</th><th>Review</th></tr></thead><tbody>
+          {referralRedemptions.map(item=><tr key={item.id}><td>{item.code}</td><td>{String(item.referred_user_id).slice(0,8)}…</td><td>{item.reward_type} · {item.reward_value}</td><td>{new Date(item.created_at).toLocaleDateString()}</td><td><div className="adminActions"><button disabled={saving || !["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? "")} onClick={()=>void decideReferralReward(item,"rewarded")}>Record fulfilled</button><button disabled={saving || !["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? "")} onClick={()=>void decideReferralReward(item,"rejected")}>Reject</button></div></td></tr>)}
+        </tbody></table>{referralRedemptions.length===0&&<p className="empty">No qualified referral rewards are awaiting review.</p>}</div>
       </section>}
       {tab==="services" && <section className="adminPanel"><h3>Platform services</h3><p className="sectionLead">Control service availability and membership access tiers. These settings are the service catalogue; enforcement must be connected to each service endpoint before commercial launch.</p>
         <div className="adminServiceGrid">{services.map(item=><article className="adminService" key={item.id}><div><span className="adminStatus">{item.status}</span><span className="adminAccess">{item.access_level}</span></div><h4>{item.name}</h4><p>{item.description??item.service_key}</p><small>{item.category} · {item.service_key}</small><label className="adminTierControl">Access tier<select value={item.access_level} disabled={saving} onChange={e=>void updateServiceAccess(item,e.target.value)}><option value="public">Public</option><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option><option value="admin">Admin</option></select></label><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateService(item,"active")}>Enable</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateService(item,"inactive")}>Disable</button>}{item.status!=="maintenance"&&<button disabled={saving} onClick={()=>void updateService(item,"maintenance")}>Maintenance</button>}</div></article>)}</div>
