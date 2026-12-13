@@ -15,9 +15,29 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 
 from .ingest import sync_date, sync_team_history, sync_fixture_catalog, get_last_catalog_report
 from .storage import load_fixtures
+from .prediction_pipeline import run_prediction_cycle
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("kfi.scheduler")
+
+
+def run_prediction_stage():
+    """Reconcile completed forecasts and generate eligible upcoming forecasts."""
+    report = run_prediction_cycle()
+    prediction_report = report.get("predictions", {})
+    LOG.info(
+        "Prediction cycle completed: generated=%s skipped_existing=%s "
+        "skipped_history=%s skipped_invalid=%s reconciled=%s model=%s",
+        prediction_report.get("generated", 0),
+        prediction_report.get("skipped_existing", 0),
+        prediction_report.get("skipped_history", 0),
+        prediction_report.get("skipped_invalid", 0),
+        report.get("reconciled", 0),
+        prediction_report.get("model_version", "not_run"),
+    )
+    if prediction_report.get("message"):
+        LOG.warning("Prediction cycle: %s", prediction_report["message"])
+    return report
 
 
 def daily_pipeline():
@@ -78,6 +98,15 @@ def daily_pipeline():
             LOG.info("Updated recent history: %s fixtures across %s teams", n, len(team_ids))
         except Exception:
             LOG.exception("Team history sync failed")
+    # Run forecasts only after fixture and history updates have been persisted.
+    # Insufficient historical coverage is reported as skipped by the pipeline;
+    # unexpected generation or persistence errors fail the scheduled workflow.
+    try:
+        run_prediction_stage()
+    except Exception as exc:
+        LOG.exception("Prediction generation failed after fixture refresh")
+        raise RuntimeError("Fixture refresh completed, but prediction generation failed.") from exc
+
     LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
 
 
