@@ -36,3 +36,7 @@ The Elo, time-decay and Dixon-Coles parameters are provisional defaults. Compare
 8. Monitor calibration drift and data coverage before retraining.
 
 No model guarantees a match outcome. Do not label model probabilities as certainty or as a guaranteed betting edge.
+
+
+## Performance history persistence
+Each completed model-comparison run can append model/fixture probability records to a local CSV history, deduplicated by model, fixture and date. The app exposes the stored records for inspection and export. This local file is not durable on Streamlit Community Cloud, where the app filesystem may be recreated; production use requires managed persistent storage such as PostgreSQL.
