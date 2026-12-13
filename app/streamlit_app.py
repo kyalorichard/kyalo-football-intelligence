@@ -1008,90 +1008,91 @@ elif page == "Executive overview":
                 st.markdown('</div>', unsafe_allow_html=True)
 
         with st.expander("Generate and inspect predictions", expanded=False):
-            st.markdown("#### Possible match predictions")
-        st.caption(    "Generate probability-based estimates for every fixture on the selected day. These are model estimates, not guaranteed outcomes.")
-            if st.button("Generate predictions for this day", type="primary", key="overview_generate_day_predictions", use_container_width=True):
-                overview_predictions = []
-                overview_errors = []
-                stats_context_overview = pd.DataFrame()
-                if not stat_history.empty and "fixture_id" in stat_history.columns:
-                    stats_context_overview = stat_history.merge(
-                        fixtures[["fixture_id", "date", "league_id", "kickoff_precision"]].drop_duplicates("fixture_id"),
-                        on="fixture_id", how="left"
-                    )
-                with st.spinner("Estimating match probabilities for the selected day…"):
-                    for _, fixture_row in day_fixtures.sort_values("date").iterrows():
-                        fixture = fixture_row.to_dict()
-                        prior = completed[
-                            (completed["league_id"] == fixture.get("league_id"))
-                            & prior_fixture_mask(completed, fixture)
-                            & (completed["fixture_id"] != fixture["fixture_id"])
-                        ].copy()
-                        if stats_context_overview.empty:
-                            fixture_stats = stat_history
-                        else:
-                            fixture_stats = stats_context_overview[
-                                prior_fixture_mask(stats_context_overview, fixture)
-                                & (stats_context_overview["league_id"] == fixture.get("league_id"))
-                            ].drop(columns=["date", "league_id"], errors="ignore")
-                        try:
-                            estimate = predict_match(fixture, prior, fixture_stats)
-                            probabilities = {
-                                "Home": estimate["home_win"],
-                                "Draw": estimate["draw"],
-                                "Away": estimate["away_win"],
-                            }
-                            top_outcome = max(probabilities, key=probabilities.get)
-                            overview_predictions.append({
-                                "Kick-off": format_fixture_kickoff(fixture),
-                                "Competition": fixture.get("league", ""),
-                                "Fixture": f'{fixture.get("home_team", "Home")} vs {fixture.get("away_team", "Away")}',
-                                "Most likely 1X2": top_outcome,
-                                "Home win": estimate["home_win"],
-                                "Draw": estimate["draw"],
-                                "Away win": estimate["away_win"],
-                                "Over 2.5": estimate["over_2_5"],
-                                "BTTS Yes": estimate["btts_yes"],
-                                "Expected goals": f'{estimate["home_xg_model"]:.2f} – {estimate["away_xg_model"]:.2f}',
-                                "Prior matches": estimate["history_n"],
-                                "Evidence": "League baseline only" if len(prior) == 0 else ("Limited sample" if len(prior) < 10 else "Historical data"),
-                            })
-                        except Exception as exc:
-                            overview_errors.append({
-                                "Fixture": f'{fixture.get("home_team", "Home")} vs {fixture.get("away_team", "Away")}',
-                                "Error": f"{type(exc).__name__}: {exc}",
-                            })
-                st.session_state["kfi_overview_day_predictions"] = {
-                    "day": display_day.isoformat(),
-                    "rows": overview_predictions,
-                    "errors": overview_errors,
-                }
-
-            saved_day_predictions = st.session_state.get("kfi_overview_day_predictions", {})
-            if saved_day_predictions.get("day") == display_day.isoformat():
-                prediction_rows = saved_day_predictions.get("rows", [])
-                if prediction_rows:
-                    prediction_frame = pd.DataFrame(prediction_rows)
-                    probability_columns = ["Home win", "Draw", "Away win", "Over 2.5", "BTTS Yes"]
-                    for probability_column in probability_columns:
-                        prediction_frame[probability_column] = prediction_frame[probability_column].map(
-                            lambda value: f"{float(value):.1%}" if pd.notna(value) else "—"
+                st.markdown("#### Possible match predictions")
+            st.caption("Generate probability-based estimates for every fixture on the selected day. These are model estimates, not guaranteed outcomes.")
+                if st.button("Generate predictions for this day", type="primary", key="overview_generate_day_predictions", use_container_width=True):
+                    overview_predictions = []
+                    overview_errors = []
+                    stats_context_overview = pd.DataFrame()
+                    if not stat_history.empty and "fixture_id" in stat_history.columns:
+                        stats_context_overview = stat_history.merge(
+                            fixtures[["fixture_id", "date", "league_id", "kickoff_precision"]].drop_duplicates("fixture_id"),
+                            on="fixture_id", how="left"
                         )
-                    st.dataframe(prediction_frame, use_container_width=True, hide_index=True)
-                    st.download_button(
-                        "Download selected-day predictions",
-                        pd.DataFrame(prediction_rows).to_csv(index=False),
-                        file_name=f"kfi_predictions_{display_day.isoformat()}.csv",
-                        mime="text/csv",
-                        key="overview_download_day_predictions",
-                    )
-                    if any(row.get("Evidence") != "Historical data" for row in prediction_rows):
-                        st.warning("Some forecasts rely on limited history or a generic competition baseline. Treat these estimates as exploratory rather than team-specific.")
-                if saved_day_predictions.get("errors"):
-                    st.warning(f'{len(saved_day_predictions["errors"])} fixture(s) could not be modelled.')
-                    st.dataframe(pd.DataFrame(saved_day_predictions["errors"]), use_container_width=True, hide_index=True)
-                if not prediction_rows and not saved_day_predictions.get("errors"):
-                    st.info("No predictions were generated for this date.")
+                    with st.spinner("Estimating match probabilities for the selected day…"):
+                        for _, fixture_row in day_fixtures.sort_values("date").iterrows():
+                            fixture = fixture_row.to_dict()
+                            prior = completed[
+                                (completed["league_id"] == fixture.get("league_id"))
+                                & prior_fixture_mask(completed, fixture)
+                                & (completed["fixture_id"] != fixture["fixture_id"])
+                            ].copy()
+                            if stats_context_overview.empty:
+                                fixture_stats = stat_history
+                            else:
+                                fixture_stats = stats_context_overview[
+                                    prior_fixture_mask(stats_context_overview, fixture)
+                                    & (stats_context_overview["league_id"] == fixture.get("league_id"))
+                                ].drop(columns=["date", "league_id"], errors="ignore")
+                            try:
+                                estimate = predict_match(fixture, prior, fixture_stats)
+                                probabilities = {
+                                    "Home": estimate["home_win"],
+                                    "Draw": estimate["draw"],
+                                    "Away": estimate["away_win"],
+                                }
+                                top_outcome = max(probabilities, key=probabilities.get)
+                                overview_predictions.append({
+                                    "Kick-off": format_fixture_kickoff(fixture),
+                                    "Competition": fixture.get("league", ""),
+                                    "Fixture": f'{fixture.get("home_team", "Home")} vs {fixture.get("away_team", "Away")}',
+                                    "Most likely 1X2": top_outcome,
+                                    "Home win": estimate["home_win"],
+                                    "Draw": estimate["draw"],
+                                    "Away win": estimate["away_win"],
+                                    "Over 2.5": estimate["over_2_5"],
+                                    "BTTS Yes": estimate["btts_yes"],
+                                    "Expected goals": f'{estimate["home_xg_model"]:.2f} – {estimate["away_xg_model"]:.2f}',
+                                    "Prior matches": estimate["history_n"],
+                                    "Evidence": "League baseline only" if len(prior) == 0 else ("Limited sample" if len(prior) < 10 else "Historical data"),
+                                })
+                            except Exception as exc:
+                                overview_errors.append({
+                                    "Fixture": f'{fixture.get("home_team", "Home")} vs {fixture.get("away_team", "Away")}',
+                                    "Error": f"{type(exc).__name__}: {exc}",
+                                })
+                    st.session_state["kfi_overview_day_predictions"] = {
+                        "day": display_day.isoformat(),
+                        "rows": overview_predictions,
+                        "errors": overview_errors,
+                    }
+
+                saved_day_predictions = st.session_state.get("kfi_overview_day_predictions", {})
+                if saved_day_predictions.get("day") == display_day.isoformat():
+                    prediction_rows = saved_day_predictions.get("rows", [])
+                    if prediction_rows:
+                        prediction_frame = pd.DataFrame(prediction_rows)
+                        probability_columns = ["Home win", "Draw", "Away win", "Over 2.5", "BTTS Yes"]
+                        for probability_column in probability_columns:
+                            prediction_frame[probability_column] = prediction_frame[probability_column].map(
+                                lambda value: f"{float(value):.1%}" if pd.notna(value) else "—"
+                            )
+                        st.dataframe(prediction_frame, use_container_width=True, hide_index=True)
+                        st.download_button(
+                            "Download selected-day predictions",
+                            pd.DataFrame(prediction_rows).to_csv(index=False),
+                            file_name=f"kfi_predictions_{display_day.isoformat()}.csv",
+                            mime="text/csv",
+                            key="overview_download_day_predictions",
+                        )
+                        if any(row.get("Evidence") != "Historical data" for row in prediction_rows):
+                            st.warning("Some forecasts rely on limited history or a generic competition baseline. Treat these estimates as exploratory rather than team-specific.")
+                    if saved_day_predictions.get("errors"):
+                        st.warning(f'{len(saved_day_predictions["errors"])} fixture(s) could not be modelled.')
+                        st.dataframe(pd.DataFrame(saved_day_predictions["errors"]), use_container_width=True, hide_index=True)
+                    if not prediction_rows and not saved_day_predictions.get("errors"):
+                        st.info("No predictions were generated for this date.")
+
 
     with st.expander("Competition landscape and recent results", expanded=False):
         lower_left, lower_right = st.columns([1.15, 1])
