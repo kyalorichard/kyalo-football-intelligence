@@ -4,8 +4,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.models import (predict_match, team_goal_rates, walk_forward_backtest,
-                        calculate_elo_ratings, apply_dixon_coles)
+from kfi.models import (
+    predict_match, team_goal_rates, walk_forward_backtest,
+    calculate_elo_ratings, apply_dixon_coles, walk_forward_model_comparison,
+    reliability_table, fit_binary_calibrator, apply_binary_calibrator,
+    calibrate_multiclass_holdout
+)
 
 
 class ModelTests(unittest.TestCase):
