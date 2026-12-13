@@ -71,7 +71,7 @@ with st.sidebar:
     st.caption("Football analytics platform")
     page = st.radio(
         "WORKSPACE",
-        ["Prediction centre", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Data quality"],
+        ["Daily predictions", "Prediction centre", "Executive overview", "Match intelligence", "Scientific laboratory", "Model validation", "Data quality"],
         label_visibility="visible",
     )
     st.divider()
@@ -134,7 +134,133 @@ countries = fixtures["country"].dropna().nunique() if "country" in fixtures else
 leagues = fixtures["league"].dropna().nunique() if "league" in fixtures else 0
 
 
-if page == "Prediction centre":
+
+if page == "Daily predictions":
+    st.subheader("Daily predictions")
+    st.write("Browse upcoming fixtures and compare model-estimated probabilities across matches. Rankings are probability-based, not guarantees or betting instructions.")
+    if upcoming.empty:
+        st.info("No upcoming fixtures are currently stored. Use the data synchronisation controls in the sidebar to load fixtures.")
+        st.stop()
+
+    future = upcoming[upcoming["date"].notna()].copy()
+    if future.empty:
+        st.warning("Upcoming fixture records do not contain usable dates.")
+        st.stop()
+
+    available_dates = sorted(future["date"].dt.date.unique().tolist())
+    default_date = next((d for d in available_dates if d >= date.today()), available_dates[0])
+    selected_day = st.date_input("Fixture date", value=default_date, key="daily_prediction_date")
+    daily_fixtures = future[future["date"].dt.date == selected_day].copy()
+    if daily_fixtures.empty:
+        st.info("No stored fixtures for this date. Synchronise this date from the sidebar.")
+        st.stop()
+
+    competition_options = ["All competitions"] + sorted(daily_fixtures["league"].dropna().unique().tolist())
+    selected_competition = st.selectbox("Competition", competition_options, key="daily_competition")
+    if selected_competition != "All competitions":
+        daily_fixtures = daily_fixtures[daily_fixtures["league"] == selected_competition]
+
+    market_labels = {
+        "Home win (1)": "home_win",
+        "Draw (X)": "draw",
+        "Away win (2)": "away_win",
+        "Over 1.5 goals": "over_1_5",
+        "Over 2.5 goals": "over_2_5",
+        "Over 3.5 goals": "over_3_5",
+        "Under 2.5 goals": "under_2_5",
+        "BTTS — Yes": "btts_yes",
+        "BTTS — No": "btts_no",
+        "Double chance — 1X": "home_or_draw",
+        "Double chance — X2": "away_or_draw",
+        "Double chance — 12": "home_or_away",
+    }
+    selected_market = st.selectbox("Rank predictions by market", list(market_labels), key="daily_market")
+    minimum_history = st.select_slider("Minimum prior matches in the same competition", options=[0, 10, 20, 30, 50, 75, 100], value=30)
+    max_fixtures = st.slider("Maximum fixtures to analyse", min_value=5, max_value=100, value=min(40, max(5, len(daily_fixtures))), step=5)
+
+    if st.button("Generate daily predictions", type="primary", use_container_width=True):
+        records = []
+        stat_context_all = pd.DataFrame()
+        if not stat_history.empty and "fixture_id" in stat_history.columns:
+            stat_context_all = stat_history.merge(
+                fixtures[["fixture_id", "date", "league_id"]].drop_duplicates("fixture_id"),
+                on="fixture_id", how="left"
+            )
+        with st.spinner("Estimating probabilities for the selected fixtures…"):
+            for _, fixture_row in daily_fixtures.sort_values("date").head(max_fixtures).iterrows():
+                fixture = fixture_row.to_dict()
+                prior = completed[
+                    (completed["league_id"] == fixture.get("league_id"))
+                    & (completed["date"] < fixture["date"])
+                    & (completed["fixture_id"] != fixture["fixture_id"])
+                ].copy()
+                if len(prior) < minimum_history:
+                    continue
+                if stat_context_all.empty:
+                    fixture_stats = stat_history
+                else:
+                    fixture_stats = stat_context_all[
+                        (stat_context_all["date"] < fixture["date"])
+                        & (stat_context_all["league_id"] == fixture.get("league_id"))
+                    ].drop(columns=["date", "league_id"], errors="ignore")
+                try:
+                    estimate = predict_match(fixture, prior, fixture_stats)
+                    records.append({
+                        "fixture_id": int(fixture["fixture_id"]),
+                        "Kick-off (UTC)": fixture["date"].strftime("%Y-%m-%d %H:%M"),
+                        "Competition": fixture.get("league", ""),
+                        "Country": fixture.get("country", ""),
+                        "Home": fixture.get("home_team", ""),
+                        "Away": fixture.get("away_team", ""),
+                        "Home win": estimate["home_win"],
+                        "Draw": estimate["draw"],
+                        "Away win": estimate["away_win"],
+                        "Over 2.5": estimate["over_2_5"],
+                        "BTTS Yes": estimate["btts_yes"],
+                        "1X": estimate["home_or_draw"],
+                        "X2": estimate["away_or_draw"],
+                        "Expected goals": f'{estimate["home_xg_model"]:.2f} - {estimate["away_xg_model"]:.2f}',
+                        "Prior matches": estimate["history_n"],
+                    })
+                except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                    continue
+        daily_result = pd.DataFrame(records)
+        if daily_result.empty:
+            st.warning("No fixtures met the selected history requirement or could be modelled. Reduce the minimum-history threshold or collect more completed match history.")
+        else:
+            daily_result["Selected market probability"] = daily_result[market_labels[selected_market]]
+            daily_result = daily_result.sort_values("Selected market probability", ascending=False).reset_index(drop=True)
+            daily_result.insert(0, "Rank", np.arange(1, len(daily_result) + 1))
+            st.session_state["kfi_daily_predictions"] = daily_result
+            st.session_state["kfi_daily_market"] = selected_market
+
+    daily_result = st.session_state.get("kfi_daily_predictions")
+    if daily_result is not None and not daily_result.empty and st.session_state.get("kfi_daily_market") == selected_market:
+        st.markdown("### Ranked probability estimates")
+        top = daily_result.iloc[0]
+        a, b, c = st.columns(3)
+        a.metric("Fixtures analysed", f"{len(daily_result):,}")
+        b.metric("Highest selected-market probability", f'{top["Selected market probability"]:.1%}')
+        c.metric("Median prior-match sample", f'{daily_result["Prior matches"].median():.0f}')
+        st.dataframe(
+            daily_result.drop(columns=["fixture_id"]).style.format({
+                "Home win": "{:.1%}", "Draw": "{:.1%}", "Away win": "{:.1%}",
+                "Over 2.5": "{:.1%}", "BTTS Yes": "{:.1%}", "1X": "{:.1%}",
+                "X2": "{:.1%}", "Selected market probability": "{:.1%}",
+            }),
+            hide_index=True, use_container_width=True
+        )
+        st.download_button(
+            "Download daily predictions (CSV)",
+            daily_result.to_csv(index=False),
+            file_name=f"kfi_daily_predictions_{selected_day.isoformat()}.csv",
+            mime="text/csv", use_container_width=True
+        )
+        st.caption("Ranking is based on the selected market's raw model probability. It is not a calibrated confidence score, does not account for bookmaker odds, and does not establish expected value. Matches with insufficient prior competition history are excluded by the selected threshold.")
+    else:
+        st.info("Select the date, competition, market and minimum history, then choose Generate daily predictions.")
+
+elif page == "Prediction centre":
     st.subheader("Match prediction centre")
     st.write("Choose a date, competition and fixture to view estimated probabilities. No statistical expertise is required.")
     prediction_date = st.date_input("1. Match date", value=date.today(), key="prediction_date")
