@@ -26,6 +26,16 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(row["data_source"], "openfootball")
         self.assertIsNone(row["venue"])
 
+    def test_openfootball_accepts_root_list_payload(self):
+        client = OpenFootballClient()
+        rows = client._rows(
+            [{"date": "2026-12-14", "team1": "A", "team2": "B"}],
+            "https://example.test/2026-27/en.1.json",
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["league"], "en.1")
+        self.assertEqual(rows[0]["status"], "NS")
+
     def test_openfootball_does_not_invent_scores_for_unplayed_match(self):
         client = OpenFootballClient()
         rows = client._rows(
