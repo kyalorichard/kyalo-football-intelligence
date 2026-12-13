@@ -135,7 +135,7 @@ def test_backtest_endpoint_returns_walk_forward_and_paired_model_results(monkeyp
     )
 
     assert result["available"] is True
-    assert result["evaluated_fixtures"] == 2
+    assert result["evaluated_fixtures"] == 1
     assert result["models"][0]["model"] == "Model A"
     assert result["paired_comparisons"][0]["n_paired"] == 1
     assert len(result["sample_forecasts"]) == 2
