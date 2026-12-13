@@ -47,6 +47,6 @@ jobs:
         run: pip install "psycopg[binary]>=3.2,<4"
       - name: Process subscription expiry and reminders
         env:
-          DATABASE_URL: ${{ secrets.KFI_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           KFI_WEB_BASE_URL: ${{ vars.KFI_WEB_BASE_URL }}
         run: PYTHONPATH=api python api/scripts/subscription_reminders.py
