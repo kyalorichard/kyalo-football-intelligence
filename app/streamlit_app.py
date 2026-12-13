@@ -17,7 +17,7 @@ from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout
 )
-from kfi.storage import load_fixtures, load_stats
+from kfi.storage import load_fixtures, load_stats, save_performance_records, load_performance_records
 
 st.set_page_config(
     page_title="Kyalo Football Intelligence",
@@ -540,6 +540,8 @@ elif page == "Model performance":
         else:
             st.session_state["kfi_model_comparison_summary"] = summary
             st.session_state["kfi_model_comparison_forecasts"] = forecasts
+            saved_n = save_performance_records(forecasts)
+            st.session_state["kfi_performance_saved_n"] = saved_n
             st.session_state.pop("kfi_calibration_report", None)
             st.session_state.pop("kfi_calibration_holdout", None)
 
@@ -570,6 +572,16 @@ elif page == "Model performance":
                 st.dataframe(curve.style.format({"mean_predicted": "{:.1%}", "observed_rate": "{:.1%}"}), hide_index=True, use_container_width=True)
             st.caption("Each curve is one-vs-rest: for example, home win versus all other outcomes. Sparse bins can be noisy; always inspect the observation count.")
         st.download_button("Download all model comparison forecasts", forecasts.to_csv(index=False), file_name="kfi_model_comparison_forecasts.csv", mime="text/csv")
+        st.caption(f"Saved {st.session_state.get('kfi_performance_saved_n', 0):,} forecast records to the local performance history for this app instance.")
+
+        with st.expander("Previously saved performance history"):
+            saved_history = load_performance_records()
+            if saved_history.empty:
+                st.info("No saved model-performance history is available yet.")
+            else:
+                st.write(f"{len(saved_history):,} model-fixture forecast records stored locally.")
+                st.dataframe(saved_history.tail(100), hide_index=True, use_container_width=True)
+                st.download_button("Download saved performance history", saved_history.to_csv(index=False), file_name="kfi_saved_performance_history.csv", mime="text/csv")
 
         st.markdown("### Probability calibration experiment")
         calibration_method = st.selectbox("Calibration method", ["platt", "isotonic"], format_func=lambda x: "Platt scaling" if x == "platt" else "Isotonic regression", key="calibration_method")
