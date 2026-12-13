@@ -71,6 +71,11 @@ def normalize_fixture(raw: dict) -> dict:
         "home_team": teams["home"]["name"],
         "away_id": teams["away"]["id"],
         "away_team": teams["away"]["name"],
+        "home_logo": teams["home"].get("logo"),
+        "away_logo": teams["away"].get("logo"),
+        "league_logo": league.get("logo"),
+        "country_flag": league.get("flag"),
+        "venue": (fixture.get("venue") or {}).get("name"),
         "home_goals": goals.get("home"),
         "away_goals": goals.get("away"),
     }
