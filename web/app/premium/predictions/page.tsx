@@ -1,5 +1,7 @@
 "use client";
 
+import WorkspaceNav from "@/components/WorkspaceNav";
+
 import { useEffect, useMemo, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 
@@ -96,7 +98,7 @@ export default function PremiumPredictionsPage() {
   }, [items, market, query]);
 
   return <main className="section pageSection">
-    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="/coverage">Coverage</a><a href="/premium/predictions">Advanced</a><a href="/dashboard">Dashboard</a></div></nav>
+    <WorkspaceNav />
     <div className="eyebrow">SUBSCRIBER WORKSPACE {plan ? `· ${plan.toUpperCase()}` : ""}</div>
     <h2>Advanced prediction centre</h2>
     <p className="sectionLead">Explore detailed model probabilities across match outcomes, goal totals, double chance, scorelines, corners and cards.</p>
