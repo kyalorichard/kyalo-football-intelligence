@@ -72,6 +72,43 @@ class ModelTests(unittest.TestCase):
         self.assertIsNone(result["expected_corners"])
         self.assertIsNone(result["yellow_over_3_5"])
 
+
+    def test_expanded_goal_lines_are_monotonic_and_complementary(self):
+        result = predict_match(self.fixture, self.history)
+        self.assertAlmostEqual(result["over_0_5"] + result["under_0_5"], 1.0, places=10)
+        self.assertAlmostEqual(result["over_5_5"] + result["under_5_5"], 1.0, places=10)
+        values = [result[f"over_{line}_5"] for line in range(6)]
+        self.assertEqual(values, sorted(values, reverse=True))
+
+    def test_correct_score_candidates_are_structured_and_ranked(self):
+        result = predict_match(self.fixture, self.history)
+        candidates = result["top_score_candidates"]
+        self.assertEqual(len(candidates), 5)
+        self.assertEqual(candidates[0]["score"], result["top_score"])
+        self.assertEqual(candidates, sorted(candidates, key=lambda item: item["probability"], reverse=True))
+        self.assertTrue(all(0 <= item["probability"] <= 1 for item in candidates))
+
+    def test_expanded_corners_and_card_markets_require_observation_history(self):
+        result = predict_match(self.fixture, self.history, pd.DataFrame())
+        self.assertIsNone(result["corners_over_7_5"])
+        self.assertIsNone(result["corners_over_11_5"])
+        self.assertIsNone(result["yellow_over_1_5"])
+        self.assertIsNone(result["red_over_0_5"])
+
+    def test_expanded_count_markets_return_probabilities_with_sufficient_history(self):
+        stats = pd.DataFrame([
+            {"fixture_id": i, "corners": 8 + (i % 5),
+             "yellow_cards": 2 + (i % 4), "red_cards": i % 2}
+            for i in range(1, 31)
+        ])
+        result = predict_match(self.fixture, self.history, stats)
+        for key in ("corners_over_7_5", "corners_over_11_5",
+                    "yellow_over_1_5", "yellow_over_5_5",
+                    "red_over_0_5", "red_over_1_5"):
+            self.assertIsNotNone(result[key])
+            self.assertGreaterEqual(result[key], 0.0)
+            self.assertLessEqual(result[key], 1.0)
+
     def test_elo_ratings_are_created_for_observed_teams(self):
         ratings = calculate_elo_ratings(self.history)
         self.assertIn(10, ratings)
