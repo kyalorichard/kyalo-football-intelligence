@@ -64,7 +64,7 @@ def build_team_strength_table(
     matches["away_goals"] = pd.to_numeric(matches["away_goals"], errors="coerce")
     as_of = matches["date"].max()
     weights = _recency_weights(matches["date"], as_of, half_life_days)
-    matches["_weight"] = weights
+    matches["recency_weight"] = weights
 
     # League priors are estimated from the selected competition/season only.
     home_prior = float(np.average(matches["home_goals"], weights=weights))
@@ -74,7 +74,7 @@ def build_team_strength_table(
 
     observations: dict[str, list[tuple[float, float, float]]] = {}
     for row in matches.itertuples(index=False):
-        w = float(row._weight)
+        w = float(row.recency_weight)
         observations.setdefault(str(row.home_team), []).append(
             (float(row.home_goals), float(row.away_goals), w)
         )
