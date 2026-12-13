@@ -95,9 +95,10 @@ with st.sidebar:
             else:
                 ids = pd.concat([current["home_id"], current["away_id"]]).dropna().astype(int).unique().tolist()
                 with st.spinner("Collecting recent completed matches and available statistics…"):
-                    n_fix, n_stats = sync_team_history(ids)
+                    n_fix, n_stats = sync_team_history(ids, max_teams=8, max_stat_fixtures=15)
                 get_data.clear()
                 st.success(f"{n_fix} historical fixtures; {n_stats} team-stat rows.")
+                st.caption("Quota protection: this refresh is limited to 8 team-history requests and up to 15 fixture-statistics requests. It is a sample refresh, not a complete global historical archive.")
                 st.rerun()
         except Exception as exc:
             st.error(str(exc))
