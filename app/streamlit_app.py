@@ -13,7 +13,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history, get_last_catalog_report
+from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history
+import kfi.ingest as ingest_module
 from kfi.providers import configured_provider_names
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
@@ -239,7 +240,7 @@ with st.sidebar:
                 count = sync_fixture_catalog()
             get_data.clear()
             st.success(f"Fixture catalogue refreshed: {count:,} records retrieved across the configured five-season target.")
-            st.session_state["kfi_catalog_import_report"] = get_last_catalog_report()
+            st.session_state["kfi_catalog_import_report"] = getattr(ingest_module, "get_last_catalog_report", lambda: {})()
             st.rerun()
         except Exception as exc:
             st.error(f"Fixture import failed: {exc}")
