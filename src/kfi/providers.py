@@ -291,3 +291,37 @@ def get_configured_providers():
 
 def configured_provider_names():
     return [provider.source_name for provider in get_configured_providers()]
+
+
+def fetch_team_crest_registry(competition_seasons):
+    """Fetch official team crest URLs from football-data.org for supported leagues.
+
+    competition_seasons is an iterable of (competition_code, season_start_year).
+    Returns normalized-name rows and tolerates unavailable competitions/plans.
+    """
+    token = _setting("FOOTBALL_DATA_TOKEN")
+    if not token:
+        return []
+    session = requests.Session()
+    session.headers.update({"X-Auth-Token": token})
+    results = {}
+    for code, season in sorted(set(competition_seasons)):
+        try:
+            response = session.get(
+                f"{FootballDataClient.base_url}/competitions/{code}/teams",
+                params={"season": int(season)},
+                timeout=(5, 15),
+            )
+            response.raise_for_status()
+            for team in response.json().get("teams", []):
+                name, crest = team.get("name"), team.get("crest")
+                if not name or not isinstance(crest, str) or not crest.startswith("https://"):
+                    continue
+                key = re.sub(r"[^a-z0-9]+", " ", str(name).lower()).strip()
+                if key:
+                    results[key] = {"Normalized key": key, "Team": name, "Logo URL": crest,
+                                    "Providers": "football-data.org", "Logo records": 1}
+        except Exception:
+            # A competition may be outside the user's subscription tier.
+            continue
+    return list(results.values())
