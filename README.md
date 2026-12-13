@@ -57,7 +57,7 @@ FOOTBALL_DATA_TOKEN = "your-private-token"
 KFI_DATA_PROVIDERS = "openfootball,football_data"
 ```
 
-Never commit secrets or API keys.
+Never commit secrets, API keys or database connection strings. For PostgreSQL persistence, add `DATABASE_URL` to Streamlit Secrets; use a managed PostgreSQL connection string with SSL enabled.
 
 ## Run locally
 
@@ -83,6 +83,6 @@ Secrets: https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-
 - Match prediction uses a baseline independent-Poisson goals model. It is not a trained XGBoost, Bayesian or Dixon–Coles model.
 - The current backtest is a simple chronological same-competition expanding-window evaluation. It does not yet implement nested hyperparameter selection, probability calibration, season holdouts or uncertainty intervals.
 - Corners/cards use pooled historical count distributions and are not yet team/opponent/competition-specific predictive models. They should not be promoted as validated markets.
-- The current local CSV store is not durable on Streamlit Community Cloud. Add managed PostgreSQL (e.g. Supabase) and an external scheduled worker before enabling unattended production ingestion.
+- KFI supports optional managed PostgreSQL persistence for fixtures, match statistics, model-performance records and the prediction ledger. Configure `DATABASE_URL` (or `SUPABASE_DB_URL`) in Streamlit Secrets and install the pinned `psycopg` dependency. Tables are created automatically on first use. Without a database URL, KFI retains its local CSV prototype store; Streamlit Community Cloud local files are ephemeral. Use a managed PostgreSQL service and an external scheduled worker for durable unattended ingestion. Keep database credentials private and use a restricted database role with access only to the KFI tables.
 - Avoid data leakage: only matches completed before the target kickoff should be used for its forecast.
 - Accuracy must be measured out of sample using proper scoring rules and calibration diagnostics, not selected by apparent hit rate on training data.
