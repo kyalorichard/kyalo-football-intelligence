@@ -80,7 +80,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
             report = getattr(client, "last_report", {})
             provider_reports.append({
                 "provider": client.source_name,
-                "status": "success",
+                "status": "partial" if report.get("errors") else "success",
                 "fixtures_returned": len(rows),
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
