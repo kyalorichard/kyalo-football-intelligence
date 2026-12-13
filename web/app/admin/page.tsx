@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 import AdminCommercialPanels from "@/components/AdminCommercialPanels";
 
-type Tab = "overview" | "analytics" | "customers" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
+type Tab = "overview" | "operations" | "analytics" | "customers" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
 type Summary = { role: string; currency: string; metrics: Record<string, number> };
 type Subscription = { id: string; user_id: string; plan: string; status: string; provider: string; amount_minor: number | null; currency: string | null; current_period_end: string | null; created_at: string };
 type Payment = { id: string; user_id: string; tx_ref: string; plan: string; provider: string; amount_minor: number; currency: string; status: string; payment_method: string | null; created_at: string; paid_at: string | null };
@@ -14,7 +14,7 @@ type Customer = { user_id: string; subscription_records: number; paid_orders: nu
 type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };
 
 const tabs: { id: Tab; label: string }[] = [
-  { id: "overview", label: "Overview" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "subscriptions", label: "Subscriptions" },
+  { id: "overview", label: "Overview" }, { id: "operations", label: "Platform operations" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "subscriptions", label: "Subscriptions" },
   { id: "payments", label: "Payments" }, { id: "requests", label: "Requests" }, { id: "reconciliation", label: "Reconciliation" }, { id: "adverts", label: "Adverts" },
   { id: "marketing", label: "Marketing" }, { id: "services", label: "Services" }, { id: "audit", label: "Audit log" },
 ];
@@ -22,7 +22,7 @@ const tabs: { id: Tab; label: string }[] = [
 export default function AdminPage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [token, setToken] = useState("");
-  const [summary, setSummary] = useState<Summary | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);\n  const [operations, setOperations] = useState<any>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -81,7 +81,7 @@ export default function AdminPage() {
       setSummary(s);
       const jobs: Promise<any>[] = [];
       const keys: string[] = [];
-      const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };
+      const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };\n      if (["super_admin", "operations_admin"].includes(role)) add("operations", "/v1/admin/operations");
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
       if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
       if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
@@ -100,7 +100,7 @@ export default function AdminPage() {
       if (["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
       const results = await Promise.all(jobs);
       const mapped = Object.fromEntries(keys.map((key, index) => [key, results[index]]));
-      setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
+      setOperations(mapped.operations ?? null);\n      setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
       setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
@@ -241,7 +241,7 @@ export default function AdminPage() {
   }
 
   const visibleTabs = tabs.filter(item =>
-    item.id === "overview" ||
+    item.id === "overview" ||\n    (item.id === "operations" && ["super_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "analytics" && ["super_admin","finance_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "requests" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "reconciliation" && ["super_admin","finance_admin"].includes(summary?.role ?? "")) ||
@@ -332,6 +332,35 @@ export default function AdminPage() {
           ["Fixture catalogue",summary?.metrics.catalogue_fixtures],["Subscription records",summary?.metrics.subscription_records],
         ].map(([label,value])=><article className="adminMetric" key={String(label)}><small>{label}</small><strong>{value==null?"—":value}</strong></article>)}
         <div className="adminInfo"><strong>Operational safeguards</strong><p>Payment status is sourced from verified provider records. Administrators can update subscription entitlements, but this console does not initiate refunds or activate live payment processing.</p></div>
+      </section>}
+      {tab==="operations" && <section className="adminPanel">
+        <div className="adminPanelHead"><div><h3>Platform Operations Centre</h3><p className="sectionLead">Live read-only snapshot of the KFI API database, fixture catalogue, prediction ledger and configured integrations.</p></div><button className="adminRefresh" disabled={loading} onClick={()=>void load()}>Refresh checks</button></div>
+        {!operations ? <div className="empty"><h3>Operational snapshot unavailable</h3><p>Refresh the administrator data and verify the API deployment.</p></div> : <>
+          <div className="adminMetricGrid">
+            <article className="adminMetric"><small>Database</small><strong>{operations.database?.status === "ok" ? "Connected" : "Unavailable"}</strong><small>{operations.database?.postgres_version ?? "Version unavailable"}</small></article>
+            <article className="adminMetric"><small>Fixture catalogue</small><strong>{Number(operations.fixtures?.total ?? 0).toLocaleString()}</strong><small>{Number(operations.fixtures?.upcoming ?? 0).toLocaleString()} upcoming</small></article>
+            <article className="adminMetric"><small>Stored forecasts</small><strong>{Number(operations.predictions?.total ?? 0).toLocaleString()}</strong><small>Prediction ledger records</small></article>
+            <article className="adminMetric"><small>Authentication</small><strong>{operations.integrations?.authentication ?? "Unknown"}</strong><small>Supabase Auth configuration</small></article>
+            <article className="adminMetric"><small>Payments</small><strong>{operations.integrations?.payments ?? "Unknown"}</strong><small>Live payment processing switch</small></article>
+            <article className="adminMetric"><small>Pesapal credentials</small><strong>{operations.integrations?.pesapal_credentials ?? "Unknown"}</strong><small>Credential presence only; secrets are never shown</small></article>
+          </div>
+          <h4>Data freshness</h4>
+          <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Data stream</th><th>Last successful data update</th><th>Records</th></tr></thead><tbody>
+            <tr><td>Fixture catalogue</td><td>{operations.fixtures?.last_updated ? new Date(operations.fixtures.last_updated).toLocaleString() : "No update recorded"}</td><td>{Number(operations.fixtures?.total ?? 0).toLocaleString()}</td></tr>
+            <tr><td>Prediction ledger</td><td>{operations.predictions?.last_updated ? new Date(operations.predictions.last_updated).toLocaleString() : "No forecast recorded"}</td><td>{Number(operations.predictions?.total ?? 0).toLocaleString()}</td></tr>
+          </tbody></table></div>
+          <h4>Provider footprint in stored fixtures</h4>
+          <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Recorded source</th><th>Fixture records</th><th>Latest update</th></tr></thead><tbody>
+            {(operations.providers ?? []).map((item:any,index:number)=><tr key={index}><td>{item.source}</td><td>{Number(item.fixture_count ?? 0).toLocaleString()}</td><td>{item.last_updated ? new Date(item.last_updated).toLocaleString() : "—"}</td></tr>)}
+          </tbody></table>{(!operations.providers || operations.providers.length===0)&&<p className="empty">No provider provenance is recorded in the fixture catalogue.</p>}</div>
+          <h4>Automation status</h4>
+          <div className="adminMetricGrid">
+            <article className="adminMetric"><small>Fixture scheduler</small><strong>{operations.automation?.scheduler ?? "Unknown"}</strong></article>
+            <article className="adminMetric"><small>Commercial workers</small><strong>{operations.automation?.worker ?? "Unknown"}</strong></article>
+          </div>
+          <p className="fine">{operations.automation?.note} Last API check: {operations.checked_at ? new Date(operations.checked_at).toLocaleString() : "—"}.</p>
+          <p className="fine">Provider footprint is inferred from source provenance stored on fixture records. It does not confirm that each provider is currently reachable. Scheduler and worker heartbeats require a separate instrumentation update.</p>
+        </>}
       </section>}
       {tab==="analytics" && <section className="adminPanel"><h3>Commercial performance analytics</h3><p className="sectionLead">Revenue is grouped by transaction currency; do not sum different currencies without conversion.</p>
         <div className="adminMetricGrid">
