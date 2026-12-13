@@ -1,5 +1,11 @@
--- Secure one-click unsubscribe tokens for marketing email.
+-- Secure one-click unsubscribe tokens and conservative channel defaults.
 -- Apply after 008_marketing_delivery.sql.
+
+ALTER TABLE kfi_marketing_preferences
+    ALTER COLUMN in_app_marketing_opt_in SET DEFAULT FALSE;
+UPDATE kfi_marketing_preferences
+SET in_app_marketing_opt_in=FALSE
+WHERE consent_source IS NULL;
 
 CREATE TABLE IF NOT EXISTS kfi_marketing_unsubscribe_tokens (
     token_hash CHAR(64) PRIMARY KEY,
