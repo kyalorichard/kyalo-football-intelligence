@@ -592,8 +592,9 @@ elif page == "Prediction centre":
             st.write("The highest probability is not a guaranteed selection or proof of bookmaker value. Value assessment requires current odds and a validated probability model.")
 
 elif page == "Prediction tracking":
+    st.markdown('<div class="kfi-eyebrow">FORECAST AUDIT / OUTCOME MONITORING</div>', unsafe_allow_html=True)
     st.subheader("Prediction results and tracking centre")
-    st.caption("Saved forecasts are retained as immutable prediction snapshots. Completed fixture scores are reconciled against the local fixture store.")
+    st.markdown('<div class="kfi-section-intro">Monitor saved forecast snapshots, reconcile completed results and evaluate historical probability quality using Brier score, log loss and accuracy.</div>', unsafe_allow_html=True)
     ledger = load_prediction_records()
     if ledger.empty:
         st.info("No forecasts have been saved yet. Generate forecasts in Daily predictions or Prediction centre, then save them to begin tracking.")
@@ -768,7 +769,9 @@ elif page == "Executive overview":
     )
 
 elif page == "Match intelligence":
+    st.markdown('<div class="kfi-eyebrow">MATCH INTELLIGENCE / CONTEXTUAL ANALYSIS</div>', unsafe_allow_html=True)
     st.subheader("Match intelligence centre")
+    st.markdown('<div class="kfi-section-intro">Investigate a fixture using pre-match team form, competition-specific history and head-to-head context. Historical information is restricted to records available before kick-off.</div>', unsafe_allow_html=True)
     available = fixtures.sort_values("date")
     date_values = sorted(available["date"].dropna().dt.date.unique().tolist())
     chosen_date = st.date_input("Match date", value=date_values[-1] if date_values else date.today())
@@ -924,8 +927,9 @@ elif page == "Match intelligence":
     st.download_button("Download match analysis (CSV)",pd.DataFrame([pred]).to_csv(index=False),file_name=f"kfi_match_{chosen_id}.csv",mime="text/csv")
 
 elif page == "Competition & team intelligence":
+    st.markdown('<div class="kfi-eyebrow">COMPETITION INTELLIGENCE / TEAM PERFORMANCE</div>', unsafe_allow_html=True)
     st.subheader("Competition and team intelligence")
-    st.write("Explore standings, team form, scoring profiles and Elo strength derived from completed, scored matches. Rankings are descriptive and are not forecasts.")
+    st.markdown('<div class="kfi-section-intro">Explore league standings, scoring profiles, home-away performance and estimated team strength using completed, scored matches. Rankings are descriptive rather than forecasts.</div>', unsafe_allow_html=True)
     if completed.empty:
         st.info("No completed scored matches are available for competition analysis.")
         st.stop()
@@ -1327,8 +1331,9 @@ elif page == "Model validation":
         st.info("Run the backtest to calculate metrics. A meaningful evaluation requires sufficient chronological match history.")
 
 elif page == "Model performance":
+    st.markdown('<div class="kfi-eyebrow">RESEARCH & VALIDATION / PROBABILITY QUALITY</div>', unsafe_allow_html=True)
     st.subheader("Model performance and calibration centre")
-    st.caption("Compare all four variants on identical chronological fixtures. Review sample sizes, uncertainty around reliability bins, and Home/Draw/Away calibration. Calibration transforms are fitted on an earlier window and assessed on a later holdout.")
+    st.markdown('<div class="kfi-section-intro">Benchmark model variants on common chronological test fixtures. Examine proper scoring rules, reliability, uncertainty and holdout calibration.</div>', unsafe_allow_html=True)
     st.warning("Calibration diagnostics are meaningful only with sufficient independent historical forecasts. The current calibration is trained on the earlier portion of walk-forward predictions and evaluated on a later holdout; it is not fitted to the same observations used for its reported holdout scores.")
 
     max_test_perf = st.slider("Maximum historical test fixtures", min_value=30, max_value=500, value=150, step=10, key="perf_max_test")
