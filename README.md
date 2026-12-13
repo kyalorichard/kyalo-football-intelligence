@@ -9,6 +9,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - Competition & team intelligence: results-derived competition tables, team profiles, last 5/10/20 match form, home/away scoring profiles and competition-local Elo ratings.
 - Team identity registry: accent/case/punctuation normalization, explicit CSV alias mappings, provider provenance and collision audit. Ambiguous names are never fuzzy-merged automatically.
 - Advanced team performance: competition-adjusted attack/defence indices, points and win rates with Wilson intervals, goal-difference volatility, home/away splits and up-to-four-team comparisons. Rankings enforce a user-selected minimum match sample.
+- Predictive team strength workspace: chronological Elo ratings, recency-weighted attack/defence estimates shrunk toward competition baselines, approximate uncertainty intervals and downloadable strength ratings. These remain exploratory descriptive inputs until validated out of sample.
 - Scientific laboratory: descriptive match-goal distributions.
 - Model validation: chronological expanding-window, competition-specific backtest with multiclass Brier score, log loss and accuracy.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
