@@ -940,7 +940,8 @@ def admin_update_marketing_campaign(
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Marketing campaign not found.")
-    _admin_audit(conn,admin,"marketing.campaign_updated","marketing_campaign",str(campaign_id),changes)
+    _admin_audit(conn,admin,"marketing.campaign_updated","marketing_campaign",str(campaign_id),
+                 {key: value for key, value in changes.items() if key != "campaign_id"})
     conn.commit()
     return dict(row)
 
