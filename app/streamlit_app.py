@@ -45,7 +45,7 @@ st.markdown("""
   --kfi-bg:#F7F9FB; --kfi-panel:#FFFFFF; --kfi-sidebar:#EEF3F7;
   --kfi-line:#DCE4EC; --kfi-ink:#142236; --kfi-muted:#657487;
   --kfi-navy:#0B3045; --kfi-green:#16803C; --kfi-blue:#3478D1;
-  --kfi-sky:#72B8DC; --kfi-soft:#EAF2F7;
+  --kfi-sky:#72B8DC; --kfi-soft:#EAF2F7; --kfi-green-dark:#0B5F31;
   --kfi-sans:'DM Sans',sans-serif; --kfi-display:'Manrope',sans-serif; --kfi-mono:'DM Mono',monospace;
 }
 html,body,[data-testid="stAppViewContainer"]{background:var(--kfi-bg);color:var(--kfi-ink);font-family:var(--kfi-sans)}
@@ -59,9 +59,10 @@ html,body,[data-testid="stAppViewContainer"]{background:var(--kfi-bg);color:var(
 .kfi-brand-name{color:var(--kfi-navy);font:800 1.05rem var(--kfi-display);letter-spacing:.12em;line-height:1.1}
 .kfi-brand-sub{color:var(--kfi-green);font:600 .55rem var(--kfi-mono);letter-spacing:.08em;margin-top:4px}
 .kfi-sidebar-section{color:var(--kfi-green);font:700 .64rem var(--kfi-mono);letter-spacing:.13em;margin:12px 0 8px}
-[data-testid="stSidebar"] [data-testid="stRadio"] [role="radiogroup"]{gap:3px}
-[data-testid="stSidebar"] [data-testid="stRadio"] label{padding:7px 9px;border:1px solid transparent;transition:background .15s ease}
-[data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked){background:#E2EFE8;border-color:#C8DFD0}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] label{color:#405368;font:700 .66rem var(--kfi-mono);letter-spacing:.1em;text-transform:uppercase}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] div[data-baseweb="select"]>div{background:#fff;border:1px solid #CBD6E0;border-radius:8px;min-height:44px;box-shadow:0 2px 7px rgba(11,48,69,.035)}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] div[data-baseweb="select"] span{color:var(--kfi-navy);font-weight:650}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] div[data-baseweb="select"]:focus-within{border-color:var(--kfi-blue);box-shadow:0 0 0 2px rgba(52,120,209,.12)}
 .kfi-hero{position:relative;overflow:hidden}
 .kfi-hero:after{content:"";position:absolute;right:-48px;top:-100px;width:270px;height:270px;border:1px solid rgba(255,255,255,.12);border-radius:50%;box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025)}
 .kfi-hero-title,.kfi-hero-copy,.kfi-hero-foot{position:relative;z-index:1}
@@ -78,14 +79,18 @@ p,li{color:#405368}
 [data-testid="stMetricLabel"]{color:var(--kfi-muted);font-weight:650}
 [data-testid="stMetricValue"]{color:var(--kfi-navy);font-family:var(--kfi-display);font-weight:800}
 [data-testid="stMetricDelta"]{font-weight:650}
-.stButton>button,.stDownloadButton>button{border-radius:4px;border:1px solid var(--kfi-green);background:var(--kfi-green);color:#fff;font-weight:700;min-height:2.65rem;transition:all .16s ease}
-.stButton>button:hover,.stDownloadButton>button:hover{background:#116B32;border-color:#116B32;color:#fff;box-shadow:0 5px 14px rgba(22,128,60,.16);transform:translateY(-1px)}
+.stButton>button,.stDownloadButton>button{border-radius:7px;border:1px solid #B9C9D5;background:#fff;color:var(--kfi-navy)!important;font-weight:700;min-height:2.65rem;transition:all .16s ease}
+.stButton>button p,.stButton>button span,.stDownloadButton>button p,.stDownloadButton>button span{color:var(--kfi-navy)!important}
+.stButton>button[kind="primary"],.stButton>button[data-testid="baseButton-primary"]{background:var(--kfi-navy);border-color:var(--kfi-navy);color:#fff!important}
+.stButton>button[kind="primary"] p,.stButton>button[kind="primary"] span,.stButton>button[data-testid="baseButton-primary"] p,.stButton>button[data-testid="baseButton-primary"] span{color:#fff!important}
+.stButton>button:hover,.stDownloadButton>button:hover{background:#EAF2F7;border-color:var(--kfi-blue);color:var(--kfi-navy)!important;box-shadow:0 5px 14px rgba(11,48,69,.09);transform:translateY(-1px)}
+.stButton>button[kind="primary"]:hover,.stButton>button[data-testid="baseButton-primary"]:hover{background:#164B68;border-color:#164B68}
+.stButton>button:focus-visible,.stDownloadButton>button:focus-visible{outline:3px solid rgba(52,120,209,.35);outline-offset:2px}
 [data-testid="stTextInput"] input,[data-testid="stNumberInput"] input,[data-testid="stDateInput"] input,[data-testid="stSelectbox"] div[data-baseweb="select"]>div{background:#fff;border-color:#CBD6E0;border-radius:5px}
 [data-testid="stDataFrame"],[data-testid="stTable"]{border:1px solid var(--kfi-line);border-radius:9px;overflow:hidden}
 [data-testid="stExpander"]{background:#fff;border:1px solid var(--kfi-line);border-radius:9px}
 [data-testid="stAlert"]{border-radius:8px}
 hr{border-color:var(--kfi-line)}
-[data-testid="stSidebar"] [data-testid="stRadio"] label{border-radius:5px;padding-top:.28rem;padding-bottom:.28rem}
 .kfi-hero{background:linear-gradient(112deg,#0B3045 0%,#164B68 68%,#3478D1 100%);border-radius:8px;padding:30px 34px;margin:0 0 1.5rem;color:#fff;box-shadow:0 10px 26px rgba(11,48,69,.13)}
 .kfi-hero-kicker{color:#A9D7EA;font:700 .68rem var(--kfi-mono);letter-spacing:.17em}
 .kfi-hero-title{color:#fff;font:800 clamp(1.7rem,3vw,2.5rem) var(--kfi-display);letter-spacing:-.045em;margin-top:.65rem}
@@ -193,8 +198,29 @@ if not fixtures.empty:
 with st.sidebar:
     st.markdown('<div class="kfi-brand-mark"><span class="kfi-brand-ball">K</span><div><div class="kfi-brand-name">KYALO</div><div class="kfi-brand-sub">FOOTBALL INTELLIGENCE</div></div></div>', unsafe_allow_html=True)
     st.caption("GLOBAL FOOTBALL · ANALYTICS")
-    workspace_options = ["Daily predictions", "Prediction centre", "Prediction tracking", "Executive overview", "Match intelligence", "Competition & team intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"]
-    page = st.radio("NAVIGATION", workspace_options, label_visibility="visible")
+    workspace_navigation = {
+        "OVERVIEW  ·  Executive overview": "Executive overview",
+        "PREDICTION  ·  Daily predictions": "Daily predictions",
+        "PREDICTION  ·  Prediction centre": "Prediction centre",
+        "PREDICTION  ·  Prediction tracking": "Prediction tracking",
+        "INTELLIGENCE  ·  Match intelligence": "Match intelligence",
+        "INTELLIGENCE  ·  Competition & team intelligence": "Competition & team intelligence",
+        "RESEARCH  ·  Scientific laboratory": "Scientific laboratory",
+        "RESEARCH  ·  Model validation": "Model validation",
+        "RESEARCH  ·  Model performance": "Model performance",
+        "GOVERNANCE  ·  Data quality": "Data quality",
+    }
+    current_page = st.session_state.get("kfi_active_workspace", "Executive overview")
+    current_label = next((label for label, target in workspace_navigation.items() if target == current_page), "OVERVIEW  ·  Executive overview")
+    selected_label = st.selectbox(
+        "WORKSPACE",
+        list(workspace_navigation.keys()),
+        index=list(workspace_navigation.keys()).index(current_label),
+        help="Choose a workspace. Modules are grouped by their primary task.",
+    )
+    page = workspace_navigation[selected_label]
+    st.session_state["kfi_active_workspace"] = page
+    st.caption("Use the workspace menu to move between forecasting, intelligence and research.")
     st.markdown('<div class="kfi-sidebar-section">DATA OPERATIONS</div>', unsafe_allow_html=True)
     st.divider()
     st.subheader("Data operations")
