@@ -8,6 +8,9 @@
 - Pooled corners/cards count distribution withheld below minimum sample size.
 
 ## Release 0.3 — Data platform
+- Competition and Team Intelligence workspace: results-derived tables, team profiles, last 5/10/20 form, home/away scoring profiles and competition-local Elo ratings.
+- Clearly label reconstructed standings as provisional when source coverage may be incomplete.
+- Curated team aliases and official competition identity mapping remain a follow-on data-governance task.
 - PostgreSQL/Supabase persistence.
 - Raw API payload archive and provenance.
 - Competition/season coverage registry.
