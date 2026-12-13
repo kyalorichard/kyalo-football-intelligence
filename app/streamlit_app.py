@@ -1015,8 +1015,52 @@ elif page == "Data quality":
     else:
         st.caption("Source retrieval timestamps will appear after the next successful synchronisation.")
 
+    st.markdown("### Historical results readiness")
+    completed_mask = (
+        fixtures.get("status", pd.Series("", index=fixtures.index)).isin(["FT", "AET", "PEN"])
+        & fixtures["home_goals"].notna()
+        & fixtures["away_goals"].notna()
+    )
+    completed = fixtures.loc[completed_mask].copy()
+    season_count = completed["season"].nunique() if "season" in completed.columns else 0
+    competition_count = completed["league"].nunique() if "league" in completed.columns else 0
+    h1, h2, h3 = st.columns(3)
+    h1.metric("Completed scored matches", f"{len(completed):,}")
+    h2.metric("Seasons represented", f"{season_count:,} / 5")
+    h3.metric("Competitions represented", f"{competition_count:,}")
+    if "season" in fixtures.columns:
+        season_source = fixtures.copy()
+        season_source["is_completed_scored"] = completed_mask
+        season_coverage = season_source.groupby("season", dropna=False).agg(
+            fixture_records=("fixture_id", "nunique"),
+            completed_scored_matches=("is_completed_scored", "sum"),
+            competitions=("league", "nunique"),
+            first_seen=("date", "min"),
+            last_seen=("date", "max"),
+        ).reset_index().sort_values("season")
+        st.markdown("### Season coverage")
+        st.dataframe(season_coverage, use_container_width=True, hide_index=True)
+    else:
+        st.warning("Season metadata is not available. Re-import fixtures from the season-aware provider catalogue.")
+    if not completed.empty and "season" in completed.columns and "league" in completed.columns:
+        season_competition = completed.groupby(["season", "country", "league"], dropna=False).agg(
+            completed_matches=("fixture_id", "nunique"),
+            first_result=("date", "min"),
+            last_result=("date", "max"),
+        ).reset_index().sort_values(["season", "completed_matches"], ascending=[False, False])
+        st.markdown("### Completed results by season and competition")
+        st.dataframe(season_competition, use_container_width=True, hide_index=True)
+        st.download_button(
+            "Download historical coverage audit",
+            season_competition.to_csv(index=False),
+            file_name="kfi_historical_coverage_audit.csv",
+            mime="text/csv",
+        )
+    else:
+        st.info("No completed scored matches with season and competition metadata are available yet.")
+
     st.markdown("### Competition coverage in stored data")
     coverage=fixtures.groupby(["country","league"],dropna=False).agg(fixtures=("fixture_id","count"),first_seen=("date","min"),last_seen=("date","max")).reset_index().sort_values("fixtures",ascending=False)
     st.dataframe(coverage,use_container_width=True,hide_index=True)
-    st.caption("Coverage is limited to records actually ingested. It is not the provider's complete catalogue or a claim of worldwide coverage. Confirm provider terms and commercial redistribution rights before launch.")
+    st.caption("Coverage is limited to records actually ingested. Five seasons is the ingestion target, not a guarantee of complete historical coverage for every competition. Only completed matches with valid scores are counted as historical results. Confirm provider terms and commercial redistribution rights before launch.")
 
