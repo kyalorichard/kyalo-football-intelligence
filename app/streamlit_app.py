@@ -13,7 +13,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from kfi.ingest import sync_date, sync_team_history
+from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history
 from kfi.providers import configured_provider_names
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
@@ -233,12 +233,24 @@ with st.sidebar:
     st.subheader("Data operations")
     sync_day = st.date_input("Fixture date", value=date.today())
     timezone = st.text_input("Timezone", "Africa/Nairobi")
-    if st.button("↻  Synchronise fixtures", use_container_width=True):
+    if st.button("↻  Import / refresh fixture catalogue", use_container_width=True):
         try:
-            with st.spinner("Synchronising configured football data sources…"):
+            with st.spinner("Importing available season fixtures and recent results from configured providers…"):
+                count = sync_fixture_catalog()
+            get_data.clear()
+            st.success(f"Fixture catalogue refreshed: {count:,} records retrieved. Open Data quality to inspect coverage.")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Fixture import failed: {exc}")
+    if st.button("Synchronise selected date only", use_container_width=True):
+        try:
+            with st.spinner("Checking configured providers for the selected date…"):
                 count = sync_date(sync_day.isoformat(), timezone)
             get_data.clear()
-            st.success(f"{count} fixtures retrieved.")
+            if count:
+                st.success(f"{count:,} fixtures retrieved for {sync_day.isoformat()}.")
+            else:
+                st.warning(f"No fixtures were listed for {sync_day.isoformat()}. The existing catalogue was not cleared.")
             st.rerun()
         except Exception as exc:
             st.error(str(exc))
