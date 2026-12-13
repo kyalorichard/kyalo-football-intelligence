@@ -12,6 +12,32 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - API-Football v3 fixture and available match-statistics ingestion.
 - Corners/cards count distributions using Poisson or moment-matched Negative Binomial only when at least 20 fixture-level observations are available. These are global descriptive baselines, not yet team-specific or calibrated.
 
+## Multi-provider football data layer
+
+KFI now supports a provider-independent ingestion layer:
+
+- **OpenFootball** is the default no-token source. Its football.json datasets are published under CC0 and contain fixtures/results for selected competitions. Dataset coverage and update cadence vary; the JSON mirror documents daily generation for current-season files.
+- **football-data.org v4** is optional. Register for a token and add `FOOTBALL_DATA_TOKEN` to Streamlit Secrets. Its Free tier currently lists 12 competitions, basic fixtures/results/tables and 10 calls per minute; verify current limits before production use.
+- **API-Football** remains an opt-in adapter, but is not called by default. Set `KFI_DATA_PROVIDERS` explicitly to include it only when account access is valid.
+
+Default provider selection: `openfootball,football_data`. A missing football-data token simply leaves OpenFootball active. Optional settings:
+
+```toml
+FOOTBALL_DATA_TOKEN = "your-private-token"
+KFI_DATA_PROVIDERS = "openfootball,football_data"
+# Optional custom list of raw OpenFootball JSON dataset URLs:
+# OPENFOOTBALL_DATASETS = '["https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json"]'
+```
+
+OpenFootball fixtures provide date-only precision. KFI does not invent kickoff times, venue data, statistics or scores. Team/competition IDs generated from names are source-local identifiers, not official federation IDs. The `match_key` field supports cross-provider candidate matching; it is not yet a fully curated entity-resolution system.
+
+Provider records retain `data_source`, `source_url`, `source_fixture_id` and `kickoff_precision`. Missing corners/cards/player data remain null. Do not interpret absence as zero or assume these sources provide equivalent coverage.
+
+Official references:
+- OpenFootball datasets and CC0: https://github.com/openfootball/football.json
+- football-data.org API and limits: https://www.football-data.org/documentation/api
+- football-data.org Free tier: https://www.football-data.org/client/register
+
 ## Deploy on Streamlit Community Cloud
 
 Repository: `kyalorichard/kyalo-football-intelligence`  
