@@ -46,10 +46,11 @@ Provider-specific team and competition IDs are not interchangeable. Do not join 
 
 ## Ingestion behaviour
 
-- `sync_date` calls every configured provider and isolates individual source failures.
+- `sync_date` calls every configured date-capable provider and isolates individual source failures. The scheduled pipeline skips OpenFootball date calls after a successful full-catalogue import, avoiding repeated downloads of every season file for each day in the refresh window.
 - If one source fails but another succeeds, successful records are still stored.
 - If all configured sources fail, an actionable error is raised.
-- `sync_team_history` imports the configured five-season OpenFootball catalogue and a short recent football-data.org result window. API-Football history/statistics remain available only when explicitly enabled.
+- `sync_fixture_catalog` reports API-Football as `skipped` for bulk catalogue ingestion because its adapter currently exposes date/team endpoints, not a bulk catalogue method. It is not counted as a successful catalogue source.
+- `sync_team_history` uses API-Football history/statistics only when explicitly enabled.
 - Missing corners, cards, lineups, player statistics and scores remain null. They are never converted to zero.
 - Storage deduplicates provider-scoped `fixture_id` values and exact `match_key` matches. When sources disagree on kickoff precision, the most precise timestamp is preferred and contributing source names/URLs are retained. Team-name alias resolution remains a data-governance task.
 
