@@ -2,6 +2,19 @@
 
 import { useEffect, useState } from "react";
 
+type Backtest = {
+  available: boolean;
+  message: string;
+  method?: string;
+  completed_catalogue_rows?: number;
+  usable_completed_fixtures?: number;
+  evaluated_fixtures?: number;
+  forecast_rows?: number;
+  competition_filter?: string | null;
+  models?: Array<{ model: string; n_test: number; accuracy: number; brier: number; log_loss: number; period_start: string; period_end: string }>;
+  paired_comparisons?: Array<{ model_a: string; model_b: string; n_paired: number; mean_delta_brier_a_minus_b: number; mean_delta_log_loss_a_minus_b: number; mean_delta_accuracy_a_minus_b: number }>;
+  comparison_note?: string;
+};
 type Performance = {
   available: boolean;
   settled_predictions: number;
@@ -29,7 +42,7 @@ const pct = (value: number | null | undefined) =>
 export default function PerformancePage() {
   const [data, setData] = useState<Performance | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true);\n  const [backtest, setBacktest] = useState<Backtest | null>(null);\n  const [backtestLoading, setBacktestLoading] = useState(false);\n  const [backtestError, setBacktestError] = useState("");\n  const [backtestCompetition, setBacktestCompetition] = useState("");\n  const [backtestWindow, setBacktestWindow] = useState("100");
 
   useEffect(() => {
     let active = true;
@@ -48,6 +61,24 @@ export default function PerformancePage() {
     void load();
     return () => { active = false; };
   }, []);
+
+  async function runBacktest() {
+    const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+    if (!base) { setBacktestError("The KFI data API has not been configured."); return; }
+    setBacktestLoading(true);
+    setBacktestError("");
+    setBacktest(null);
+    const params = new URLSearchParams({ max_test: backtestWindow, minimum_train: "30" });
+    if (backtestCompetition) params.set("competition", backtestCompetition);
+    try {
+      const response = await fetch(`${base}/v1/backtest?${params.toString()}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail ?? "Walk-forward evaluation could not be completed.");
+      setBacktest(body);
+    } catch (e) {
+      setBacktestError(e instanceof Error ? e.message : "Walk-forward evaluation could not be completed.");
+    } finally { setBacktestLoading(false); }
+  }
 
   return <main className="section pageSection">
     <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="/coverage">Coverage</a><a href="/premium/predictions">Advanced</a><a href="/dashboard">Dashboard</a></div></nav>
@@ -86,6 +117,44 @@ export default function PerformancePage() {
               {(data.model_comparison_1x2 ?? []).map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.evaluated}</td><td>{pct(row.accuracy)}</td><td>{row.brier_score?.toFixed(3) ?? "—"}</td><td>{row.log_loss?.toFixed(3) ?? "—"}</td><td>{row.sample_status === "reviewable_sample" ? "≥30" : "Limited"}</td></tr>)}
             </tbody></table></div>}
           <p className="fine">{data.comparison_note}</p>
+        </div>
+        <div className="matchPanel backtestPanel">
+          <div className="eyebrow">RESEARCH WORKBENCH</div>
+          <h3>Walk-forward model backtesting</h3>
+          <p className="sectionLead">Re-evaluate model variants chronologically using completed fixtures only. Each test fixture is scored using earlier matches from its own competition.</p>
+          <div className="backtestControls">
+            <label>Competition
+              <select value={backtestCompetition} onChange={(e) => setBacktestCompetition(e.target.value)}>
+                <option value="">All competitions</option>
+                {(data.competition_comparison_1x2 ?? []).map((row) => <option key={row.name} value={row.name}>{row.name}</option>)}
+              </select>
+            </label>
+            <label>Recent test fixtures
+              <select value={backtestWindow} onChange={(e) => setBacktestWindow(e.target.value)}>
+                <option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option>
+              </select>
+            </label>
+            <button className="checkoutButton" type="button" onClick={runBacktest} disabled={backtestLoading}>
+              {backtestLoading ? "Running evaluation…" : "Run backtest"}
+            </button>
+          </div>
+          {backtestError && <p className="error">{backtestError}</p>}
+          {backtest && (!backtest.available ? <div className="empty"><h3>Backtest not available yet</h3><p>{backtest.message}</p><small>{backtest.usable_completed_fixtures ?? 0} usable completed fixtures in the catalogue.</small></div> :
+            <>
+              <div className="backtestSummary">
+                <div><small>Test fixtures</small><strong>{backtest.evaluated_fixtures}</strong></div>
+                <div><small>Model forecast rows</small><strong>{backtest.forecast_rows}</strong></div>
+                <div><small>Completed records</small><strong>{backtest.usable_completed_fixtures}</strong></div>
+              </div>
+              <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Model variant</th><th>Fixtures</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Period</th></tr></thead><tbody>
+                {(backtest.models ?? []).map((row) => <tr key={row.model}><td>{row.model}</td><td>{row.n_test}</td><td>{pct(row.accuracy)}</td><td>{row.brier.toFixed(3)}</td><td>{row.log_loss.toFixed(3)}</td><td>{row.period_start.slice(0,10)} – {row.period_end.slice(0,10)}</td></tr>)}
+              </tbody></table></div>
+              <h3>Paired comparison on common fixtures</h3>
+              {(backtest.paired_comparisons ?? []).length ? <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Model A</th><th>Model B</th><th>Common fixtures</th><th>Δ Brier A−B</th><th>Δ Log loss A−B</th><th>Δ Accuracy A−B</th></tr></thead><tbody>
+                {(backtest.paired_comparisons ?? []).map((row) => <tr key={row.model_a + row.model_b}><td>{row.model_a}</td><td>{row.model_b}</td><td>{row.n_paired}</td><td>{row.mean_delta_brier_a_minus_b.toFixed(4)}</td><td>{row.mean_delta_log_loss_a_minus_b.toFixed(4)}</td><td>{(row.mean_delta_accuracy_a_minus_b * 100).toFixed(2)} pp</td></tr>)}
+              </tbody></table></div> : <p>No common fixtures were available for paired comparisons.</p>}
+              <p className="fine">{backtest.method} {backtest.comparison_note}</p>
+            </>)}
         </div>
         {data.calibration && <div className="matchPanel">
           <div className="eyebrow">PROBABILITY CALIBRATION</div><h3>Calibration status: diagnostic only</h3>
