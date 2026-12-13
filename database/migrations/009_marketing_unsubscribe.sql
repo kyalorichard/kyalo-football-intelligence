@@ -17,3 +17,14 @@ CREATE TABLE IF NOT EXISTS kfi_marketing_unsubscribe_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_kfi_marketing_unsubscribe_user
     ON kfi_marketing_unsubscribe_tokens(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS kfi_marketing_consent_events (
+    id BIGSERIAL PRIMARY KEY,
+    user_id UUID NOT NULL,
+    channel TEXT NOT NULL CHECK (channel IN ('email','push','in_app')),
+    opted_in BOOLEAN NOT NULL,
+    source TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_kfi_marketing_consent_user_date
+    ON kfi_marketing_consent_events(user_id, recorded_at DESC);
