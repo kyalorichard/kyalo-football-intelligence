@@ -8,6 +8,7 @@ This job does not send email/SMS or charge/renew subscriptions.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 import os
 import sys
 
@@ -27,6 +28,35 @@ def create_expiry_reminders(conn, now: datetime | None = None) -> int:
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     today_utc = now.astimezone(timezone.utc).date()
+    # Expire ended terms explicitly so operational reports and admin queues agree
+    # with the access checks, which already deny expired periods.
+    expired_rows = conn.execute(
+        """UPDATE kfi_subscriptions
+           SET status='inactive', updated_at=NOW()
+           WHERE status='active' AND current_period_end IS NOT NULL
+             AND current_period_end <= %s
+           RETURNING id,user_id,plan,current_period_end""",
+        (now,),
+    ).fetchall()
+    for expired in expired_rows:
+        event_key = f"subscription-expired:{expired['id']}:{expired['current_period_end'].isoformat()}"
+        message = f"Your {expired['plan']} membership has expired. Choose a plan to restore premium access."
+        conn.execute(
+            """INSERT INTO kfi_notifications
+               (user_id,notification_type,title,message,href,event_key)
+               VALUES (%s,'subscription_expiry','Membership expired',%s,'/subscribe',%s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (expired["user_id"],message,event_key),
+        )
+        conn.execute(
+            """INSERT INTO kfi_email_outbox
+               (user_id,template_key,subject,payload,event_key)
+               VALUES (%s,'subscription_expiry','Your KFI membership has expired',%s::jsonb,%s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (expired["user_id"],
+             json.dumps({"message":message,"action_url":os.environ.get("KFI_WEB_BASE_URL","https://kfi.example").rstrip("/")+"/subscribe"}),
+             f"email:{event_key}"),
+        )
     target_dates = [today_utc + timedelta(days=days) for days in REMINDER_DAYS]
     rows = conn.execute(
         """SELECT id, user_id, plan, current_period_end
