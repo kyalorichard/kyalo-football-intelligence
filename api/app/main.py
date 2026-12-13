@@ -427,12 +427,23 @@ async def pesapal_ipn(
              order["plan"], order["currency"], order["amount_minor"], now, period_end),
         )
         processing_status = "processed"
-    elif status_code in {"2", "3", "0"}:
-        new_status = "reversed" if status_code == "3" else "failed"
+    elif status_code == "3":
         conn.execute(
-            """UPDATE kfi_payment_orders SET status = %s, updated_at = NOW()
+            """UPDATE kfi_payment_orders SET status = 'reversed', updated_at = NOW()
+               WHERE id = %s AND status IN ('pending', 'paid')""",
+            (order["id"],),
+        )
+        conn.execute(
+            """UPDATE kfi_subscriptions SET status = 'inactive', updated_at = NOW()
+               WHERE user_id = %s AND provider = 'pesapal' AND status = 'active'""",
+            (order["user_id"],),
+        )
+        processing_status = "processed"
+    elif status_code in {"2", "0"}:
+        conn.execute(
+            """UPDATE kfi_payment_orders SET status = 'failed', updated_at = NOW()
                WHERE id = %s AND status = 'pending'""",
-            (new_status, order["id"]),
+            (order["id"],),
         )
         processing_status = "processed"
     else:
