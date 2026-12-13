@@ -26,17 +26,21 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(row["data_source"], "openfootball")
         self.assertIsNone(row["venue"])
 
-    def test_default_catalogue_is_limited_to_current_season(self):
-        from datetime import date
+    def test_default_catalogue_covers_five_recent_seasons(self):
         from unittest.mock import patch
-        with patch("kfi.providers._setting", return_value=""):
+        with patch("kfi.providers._setting", side_effect=lambda name, default="": default):
             urls = OpenFootballClient.dataset_urls()
-        current_start = date.today().year if date.today().month >= 7 else date.today().year - 1
-        current_season = f"{current_start}-{str(current_start + 1)[-2:]}"
         seasons = sorted({url.split("/")[-2] for url in urls})
-        self.assertEqual(seasons, [current_season])
-        self.assertTrue(urls)
-        self.assertTrue(all(current_season in url for url in urls))
+        self.assertEqual(seasons, ["2022-23", "2023-24", "2024-25", "2025-26", "2026-27"])
+        self.assertGreater(len(urls), 40)
+
+    def test_catalogue_seasons_can_be_configured(self):
+        from unittest.mock import patch
+        def setting(name, default=""):
+            return "2024-25,2025-26" if name == "OPENFOOTBALL_SEASONS" else default
+        with patch("kfi.providers._setting", side_effect=setting):
+            urls = OpenFootballClient.dataset_urls()
+        self.assertEqual(sorted({url.split("/")[-2] for url in urls}), ["2024-25", "2025-26"])
 
     def test_openfootball_accepts_root_list_payload(self):
         client = OpenFootballClient()
