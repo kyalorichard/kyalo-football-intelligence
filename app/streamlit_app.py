@@ -487,6 +487,13 @@ if page == "Daily predictions":
             minimum_history = st.select_slider("Minimum prior competition matches", options=[0, 5, 10, 20, 30, 50, 75, 100], value=0)
         with limit_col:
             max_fixtures = st.slider("Maximum fixtures", min_value=5, max_value=100, value=min(40, max(5, len(daily_fixtures))), step=5)
+        selected_prediction_types = st.multiselect(
+            "Prediction types to display",
+            options=list(market_labels),
+            default=list(market_labels),
+            key="daily_prediction_types",
+            help="Choose the markets to show in the results table. The ranking market above remains the basis for sorting fixtures.",
+        )
     if selected_country != "All countries":
         daily_fixtures = daily_fixtures[daily_fixtures["country"].astype(str) == selected_country]
     if selected_competition != "All competitions":
@@ -627,11 +634,30 @@ if page == "Daily predictions":
                         render_team_crest(forecast_row["Away"], source_match.get("away_logo"), width=38)
                     st.metric(selected_market, f'{forecast_row["Selected market probability"]:.1%}')
                     st.markdown('</div>', unsafe_allow_html=True)
+        market_result_columns = {
+            "Home win (1)": "Home win", "Draw (X)": "Draw", "Away win (2)": "Away win",
+            "Over 1.5 goals": "Over 1.5", "Over 2.5 goals": "Over 2.5",
+            "Over 3.5 goals": "Over 3.5", "Under 2.5 goals": "Under 2.5",
+            "BTTS — Yes": "BTTS Yes", "BTTS — No": "BTTS No",
+            "Double chance — 1X": "1X", "Double chance — X2": "X2",
+            "Double chance — 12": "12",
+        }
+        visible_market_columns = [
+            market_result_columns[label] for label in selected_prediction_types
+            if market_result_columns[label] in daily_result.columns
+        ]
+        fixed_result_columns = [
+            "Rank", "Kick-off", "Competition", "Country", "Home", "Away",
+            "Selected market probability", "Expected goals", "Prior matches", "History status",
+        ]
+        display_columns = [column for column in fixed_result_columns + visible_market_columns
+                           if column in daily_result.columns]
         st.dataframe(
-            daily_result.drop(columns=["fixture_id"]).style.format({
-                "Home win": "{:.1%}", "Draw": "{:.1%}", "Away win": "{:.1%}",
-                "Over 2.5": "{:.1%}", "BTTS Yes": "{:.1%}", "1X": "{:.1%}",
-                "X2": "{:.1%}", "Selected market probability": "{:.1%}",
+            daily_result[display_columns].style.format({
+                column: "{:.1%}" for column in
+                ["Home win", "Draw", "Away win", "Over 1.5", "Over 2.5", "Over 3.5",
+                 "Under 2.5", "BTTS Yes", "BTTS No", "1X", "X2", "12",
+                 "Selected market probability"] if column in display_columns
             }),
             hide_index=True, use_container_width=True
         )
