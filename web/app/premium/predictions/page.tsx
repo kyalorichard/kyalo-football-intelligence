@@ -130,7 +130,13 @@ export default function PremiumPredictionsPage() {
             {typeof p.expected_yellow_cards === "number" && <span>Expected yellow cards: {num(p.expected_yellow_cards)}</span>}
             {typeof p.expected_red_cards === "number" && <span>Expected red cards: {num(p.expected_red_cards)}</span>}
           </div>}
-          <p className="fine">Model: {String(p.model_version ?? "Not recorded")} · Generated: {String(p.generated_at_utc ?? "Not recorded")}</p>
+          <div className="premiumExtra">
+            <span>Model version: {String(p.model_version ?? "Not recorded")}</span>
+            <span>Training matches: {typeof p.history_n === "number" ? p.history_n : "Not recorded"}</span>
+            <span>Training data cutoff: {String(p.training_cutoff ?? "Not recorded")}</span>
+            <span>Calibration: {String(p.calibration_status ?? "Not recorded")}</span>
+          </div>
+          <p className="fine">{String(p.model_status ?? "Model status not recorded")} · Generated: {String(p.generated_at_utc ?? "Not recorded")}</p>
         </article>;
       })}</div>}
     <p className="fine">Insufficient-statistics markets are omitted rather than estimated from missing inputs. Probabilities are model outputs, not guarantees.</p>
