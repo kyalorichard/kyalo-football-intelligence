@@ -5,7 +5,7 @@ export default function HomePage() {
     <main>
       <nav className="nav">
         <a className="brand" href="/">KFI<span>●</span></a>
-        <div className="navLinks"><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="#markets">Markets</a><a href="#pricing">Pricing</a></div>
+        <div className="navLinks"><a href="/fixtures">Fixtures</a><a href="/coverage">Coverage</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="#markets">Markets</a><a href="#pricing">Pricing</a></div>
         <div className="navActions"><a className="login" href="/login">Sign in</a><a className="login" href="/dashboard">Dashboard</a></div>
       </nav>
       <section className="hero">
