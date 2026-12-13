@@ -1157,6 +1157,18 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
     telemetry_available = conn.execute(
         "SELECT to_regclass('public.kfi_operation_runs') IS NOT NULL AS available"
     ).fetchone()["available"]
+    provider_telemetry_available = conn.execute(
+        "SELECT to_regclass('public.kfi_provider_runs') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    latest_provider_runs = []
+    if provider_telemetry_available:
+        latest_provider_runs = conn.execute(
+            """SELECT DISTINCT ON (provider)
+                      provider, operation, status, started_at, finished_at,
+                      duration_ms, fixtures_returned, error_summary
+               FROM kfi_provider_runs
+               ORDER BY provider, started_at DESC LIMIT 30"""
+        ).fetchall()
     latest_runs = []
     if telemetry_available:
         latest_runs = conn.execute(
@@ -1189,6 +1201,22 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
              "last_updated": row["last_updated"].isoformat() if row["last_updated"] else None}
             for row in providers
         ],
+        "provider_health": {
+            "telemetry": "instrumented" if provider_telemetry_available else "awaiting_first_run",
+            "latest_runs": [
+                {
+                    "provider": row["provider"],
+                    "operation": row["operation"],
+                    "status": row["status"],
+                    "started_at": row["started_at"].isoformat(),
+                    "finished_at": row["finished_at"].isoformat(),
+                    "duration_ms": int(row["duration_ms"]),
+                    "fixtures_returned": int(row["fixtures_returned"]),
+                    "error_summary": row["error_summary"],
+                } for row in latest_provider_runs
+            ],
+            "note": "Provider status reflects the latest recorded ingestion attempt. A provider without a recorded attempt is not assumed healthy.",
+        },
         "automation": {
             "scheduler": "instrumented" if telemetry_available else "awaiting_first_run",
             "worker": "not_instrumented",
