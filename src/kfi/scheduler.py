@@ -13,7 +13,7 @@ import time
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from .ingest import sync_date, sync_team_history, sync_fixture_catalog
+from .ingest import sync_date, sync_team_history, sync_fixture_catalog, get_last_catalog_report
 from .storage import load_fixtures
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -25,8 +25,7 @@ def daily_pipeline():
     timezone = os.getenv("DEFAULT_TIMEZONE", "Africa/Nairobi")
     try:
         count = sync_fixture_catalog()
-        report = getattr(__import__("kfi.ingest", fromlist=["get_last_catalog_report"]),
-                         "get_last_catalog_report")()
+        report = get_last_catalog_report()
         LOG.info(
             "Catalogue refresh completed: %s fixtures retrieved; providers=%s",
             count, report.get("successful_sources", [])
