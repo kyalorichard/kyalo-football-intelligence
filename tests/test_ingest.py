@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.ingest import sync_date, _merge_fixture
+from kfi.ingest import sync_date, sync_fixture_catalog, get_last_catalog_report, _merge_fixture
+from kfi.provider import APIFootballClient
 
 
 class FakeProvider:
@@ -47,6 +48,31 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertIn("openfootball", merged["data_sources"])
         self.assertIn("football-data.org", merged["data_sources"])
 
+
+
+    def test_catalogue_reports_api_football_as_skipped_not_successful(self):
+        class FakeCatalogueProvider:
+            source_name = "openfootball"
+            last_report = {}
+            def all_fixtures(self):
+                return [{
+                    "fixture_id": 777, "date": "2026-12-13", "status": "NS",
+                    "league_id": 1, "league": "Test League", "country": None,
+                    "season": "2026-27", "home_id": 10, "home_team": "Home",
+                    "away_id": 20, "away_team": "Away",
+                    "home_goals": None, "away_goals": None,
+                }]
+
+        api_football = APIFootballClient(api_key="test-key")
+        with patch("kfi.ingest.get_configured_providers",
+                   return_value=[FakeCatalogueProvider(), api_football]), \\
+             patch("kfi.ingest.save_fixtures", return_value=1):
+            self.assertEqual(sync_fixture_catalog(), 1)
+        report = get_last_catalog_report()
+        api_report = next(item for item in report["providers"] if item["provider"] == "api-football")
+        self.assertEqual(api_report["status"], "skipped")
+        self.assertIn("not bulk catalogue", api_report["reason"])
+        self.assertNotIn("api-football", report["successful_sources"])
 
     def test_sync_date_can_skip_catalogue_provider_after_full_catalogue_refresh(self):
         with patch("kfi.ingest.get_configured_providers", return_value=[FakeProvider()]), \\
