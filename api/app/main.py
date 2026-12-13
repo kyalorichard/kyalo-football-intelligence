@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+import hashlib
 import json
+import secrets
 import sys
 import uuid
 from urllib.parse import urlsplit
@@ -729,6 +731,10 @@ class MarketingPreferencesUpdate(BaseModel):
     in_app_marketing_opt_in: bool | None = None
 
 
+class MarketingUnsubscribeRequest(BaseModel):
+    token: str
+
+
 class AdminServiceUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -969,9 +975,10 @@ def admin_publish_marketing_campaign(
         raise HTTPException(status_code=422, detail="Email is the only enabled delivery channel at this stage.")
     if not (campaign["message"] or "").strip():
         raise HTTPException(status_code=422, detail="Add campaign message content before publishing.")
-    if campaign["starts_at"] and campaign["starts_at"] > datetime.now(timezone.utc):
+    now = datetime.now(timezone.utc)
+    if campaign["starts_at"] and campaign["starts_at"] > now:
         raise HTTPException(status_code=409, detail="This campaign is scheduled for the future; scheduled delivery is not enabled yet.")
-    if campaign["ends_at"] and campaign["ends_at"] <= datetime.now(timezone.utc):
+    if campaign["ends_at"] and campaign["ends_at"] <= now:
         raise HTTPException(status_code=409, detail="Campaign end date has passed.")
 
     segment_filters = {
@@ -987,34 +994,87 @@ def admin_publish_marketing_campaign(
             WHERE r.referred_user_id=p.user_id OR r.referral_code_id IN
               (SELECT rc.id FROM kfi_referral_codes rc WHERE rc.owner_user_id=p.user_id))""",
     }
-    if campaign["audience_segment"] not in segment_filters:
+    segment = campaign["audience_segment"]
+    if segment not in segment_filters:
         raise HTTPException(status_code=422, detail="This audience segment is not supported for email delivery yet.")
-    row = conn.execute(
+    conn.execute(
         """UPDATE kfi_marketing_campaigns SET status='active',
-             starts_at=COALESCE(starts_at,NOW()),updated_at=NOW()
-           WHERE id=%s RETURNING id""", (campaign_id,)
-    ).fetchone()
-    predicate = segment_filters[campaign["audience_segment"]]
-    queued = conn.execute(
-        f"""INSERT INTO kfi_email_outbox
-              (user_id,template_key,subject,payload,event_key,marketing_campaign_id)
-            SELECT p.user_id,'marketing_campaign',%s,
-              jsonb_build_object('message',%s,'action_url',%s),
-              'marketing:'||%s::text||':'||p.user_id::text,%s
-            FROM kfi_marketing_preferences p
-            WHERE p.email_marketing_opt_in=TRUE AND ({predicate})
-            ON CONFLICT(event_key) DO NOTHING
-            RETURNING id""",
-        (campaign["name"],campaign["message"],
-         campaign["landing_url"] or settings.web_base_url.rstrip("/") + "/account",
-         campaign_id,campaign_id),
+             starts_at=COALESCE(starts_at,NOW()),updated_at=NOW() WHERE id=%s""", (campaign_id,)
+    )
+    recipients = conn.execute(
+        f"""SELECT p.user_id FROM kfi_marketing_preferences p
+            WHERE p.email_marketing_opt_in=TRUE AND ({segment_filters[segment]})""",
     ).fetchall()
+    queued = 0
+    for recipient in recipients:
+        user_id = str(recipient["user_id"])
+        event_key = f"marketing:{campaign_id}:{user_id}"
+        existing = conn.execute(
+            "SELECT id FROM kfi_email_outbox WHERE event_key=%s", (event_key,)
+        ).fetchone()
+        if existing:
+            continue
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        conn.execute(
+            """INSERT INTO kfi_marketing_unsubscribe_tokens(token_hash,user_id,campaign_id)
+               VALUES (%s,%s,%s)""", (token_hash,user_id,campaign_id)
+        )
+        unsubscribe_url = settings.web_base_url.rstrip("/") + "/unsubscribe?token=" + token
+        payload = json.dumps({
+            "message": campaign["message"],
+            "action_url": campaign["landing_url"] or settings.web_base_url.rstrip("/") + "/account",
+            "unsubscribe_url": unsubscribe_url,
+        })
+        conn.execute(
+            """INSERT INTO kfi_email_outbox
+               (user_id,template_key,subject,payload,event_key,marketing_campaign_id)
+               VALUES (%s,'marketing_campaign',%s,%s::jsonb,%s,%s)
+               ON CONFLICT(event_key) DO NOTHING""",
+            (user_id,campaign["name"],payload,event_key,campaign_id),
+        )
+        queued += 1
     _admin_audit(conn,admin,"marketing.campaign_published","marketing_campaign",str(campaign_id),
-                 {"queued_recipients":len(queued),"channel":"email","audience":campaign["audience_segment"]})
+                 {"queued_recipients":queued,"channel":"email","audience":segment})
     conn.commit()
-    return {"campaign_id":str(campaign_id),"queued_recipients":len(queued),
+    return {"campaign_id":str(campaign_id),"queued_recipients":queued,
             "status":"active","delivery":"queued",
             "note":"Only users with recorded email marketing opt-in were queued. Consent is checked again immediately before sending."}
+
+
+@app.post("/v1/marketing/unsubscribe")
+def unsubscribe_marketing_email(
+    request: MarketingUnsubscribeRequest, conn=Depends(db_connection),
+):
+    token = request.token.strip()
+    if len(token) < 32 or len(token) > 200:
+        raise HTTPException(status_code=422, detail="Invalid unsubscribe token.")
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    row = conn.execute(
+        """UPDATE kfi_marketing_unsubscribe_tokens SET used_at=NOW()
+           WHERE token_hash=%s AND used_at IS NULL AND expires_at>NOW()
+           RETURNING user_id,campaign_id""", (token_hash,)
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="This unsubscribe link is invalid, expired or already used.")
+    conn.execute(
+        """INSERT INTO kfi_marketing_preferences
+           (user_id,email_marketing_opt_in,consent_source,consent_recorded_at,updated_at)
+           VALUES (%s,FALSE,'email_unsubscribe',NOW(),NOW())
+           ON CONFLICT(user_id) DO UPDATE SET
+             email_marketing_opt_in=FALSE,consent_source='email_unsubscribe',
+             consent_recorded_at=NOW(),updated_at=NOW()""", (row["user_id"],)
+    )
+    if row["campaign_id"]:
+        conn.execute(
+            """INSERT INTO kfi_marketing_events
+               (campaign_id,event_type,event_key,user_id,channel,metadata)
+               VALUES (%s,'unsubscribe',%s,%s,'email','{}'::jsonb)
+               ON CONFLICT(event_key) DO NOTHING""",
+            (row["campaign_id"],"unsubscribe:"+token_hash,row["user_id"])
+        )
+    conn.commit()
+    return {"unsubscribed":True,"message":"You have been unsubscribed from KFI marketing emails."}
 
 
 @app.get("/v1/admin/summary")
