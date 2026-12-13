@@ -103,7 +103,7 @@ class MultiProviderNormalizationTests(unittest.TestCase):
 
     def test_provider_match_key_is_stable_for_same_teams_and_date(self):
         client = OpenFootballClient()
-        payload = {"matches": [{
+        payload = {"name": "Premier League", "matches": [{
             "date": "2026-12-13", "team1": "Arsenal", "team2": "Chelsea",
             "score": {"ft": [2, 1]},
         }]}
