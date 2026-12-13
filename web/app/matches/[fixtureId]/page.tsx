@@ -84,7 +84,7 @@ export default function MatchDetailPage() {
   ] as [string, unknown][]).filter(([, value]) => typeof value === "number") : [];
 
   return <main className="section pageSection matchPage">
-    <a className="brand" href="/">KFI<span>●</span></a>
+    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="/coverage">Coverage</a><a href="/premium/predictions">Advanced</a><a href="/dashboard">Dashboard</a></div></nav>
     <a className="backLink" href="/fixtures">← Back to fixtures</a>
     {loading ? <div className="empty"><h3>Loading match analysis…</h3></div> :
       error ? <div className="empty"><h3>Match details unavailable</h3><p>{error}</p></div> :
