@@ -57,5 +57,26 @@ class IngestionOrchestrationTests(unittest.TestCase):
                 sync_date("2026-12-13", "UTC")
 
 
+    def test_sync_team_history_uses_timezone_alias_for_retrieval_timestamp(self):
+        from unittest.mock import patch
+        from kfi import ingest
+
+        class FakeOpenFootball:
+            source_name = "openfootball"
+            def historical_fixtures(self):
+                return [{
+                    "fixture_id": 123, "match_key": "test-key", "date": "2026-12-12",
+                    "home_team": "A", "away_team": "B", "status": "FT",
+                    "home_goals": 1, "away_goals": 0,
+                }]
+
+        with patch.object(ingest, "get_configured_providers", return_value=[FakeOpenFootball()]), \
+             patch.object(ingest, "save_fixtures") as save_fixtures, \
+             patch.object(ingest, "save_stats"):
+            fixture_count, stat_count = ingest.sync_team_history([1], include_stats=False)
+        self.assertEqual(fixture_count, 1)
+        self.assertEqual(stat_count, 0)
+        self.assertIn("retrieved_at_utc", save_fixtures.call_args.args[0][0])
+
 if __name__ == "__main__":
     unittest.main()
