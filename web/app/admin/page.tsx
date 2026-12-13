@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 import AdminCommercialPanels from "@/components/AdminCommercialPanels";
+import WorkspaceNav from "@/components/WorkspaceNav";
 
 type Tab = "overview" | "operations" | "analytics" | "customers" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
 type Summary = { role: string; currency: string; metrics: Record<string, number> };
@@ -322,7 +323,7 @@ export default function AdminPage() {
     minor == null ? "—" : new Intl.NumberFormat("en-KE", { style: "currency", currency }).format(minor / 100);
 
   return <main className="section pageSection adminPage">
-    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/dashboard">Customer workspace</a><a href="/performance">Performance</a><a href="/admin">Administration</a></div></nav>
+    <WorkspaceNav />
     <div className="adminHeading"><div><div className="eyebrow">PLATFORM OPERATIONS</div><h2>Administrator Control Centre</h2><p className="sectionLead">Manage subscriptions, payments, advertising campaigns and KFI services.</p></div><button className="adminRefresh" onClick={() => void load()} disabled={loading}>Refresh data</button></div>
     {error && <div className="error" role="alert">{error}</div>}
     {notice && <div className="adminNotice" role="status">{notice}</div>}
