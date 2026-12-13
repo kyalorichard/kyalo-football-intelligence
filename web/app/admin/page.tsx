@@ -82,7 +82,8 @@ export default function AdminPage() {
       setSummary(s);
       const jobs: Promise<any>[] = [];
       const keys: string[] = [];
-      const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };\n      if (["super_admin", "operations_admin"].includes(role)) add("operations", "/v1/admin/operations");
+      const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };
+      if (["super_admin", "operations_admin"].includes(role)) add("operations", "/v1/admin/operations");
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
       if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
       if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
@@ -101,7 +102,8 @@ export default function AdminPage() {
       if (["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
       const results = await Promise.all(jobs);
       const mapped = Object.fromEntries(keys.map((key, index) => [key, results[index]]));
-      setOperations(mapped.operations ?? null);\n      setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
+      setOperations(mapped.operations ?? null);
+      setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
       setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
@@ -242,7 +244,8 @@ export default function AdminPage() {
   }
 
   const visibleTabs = tabs.filter(item =>
-    item.id === "overview" ||\n    (item.id === "operations" && ["super_admin","operations_admin"].includes(summary?.role ?? "")) ||
+    item.id === "overview" ||
+    (item.id === "operations" && ["super_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "analytics" && ["super_admin","finance_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "requests" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "reconciliation" && ["super_admin","finance_admin"].includes(summary?.role ?? "")) ||
