@@ -997,22 +997,49 @@ elif page == "Match intelligence":
 
     home_rows, home_form = recent_form(match.get("home_id"))
     away_rows, away_form = recent_form(match.get("away_id"))
-    st.markdown("### Recent team form")
+
+    def form_summary(team_rows, team_id):
+        if team_rows.empty:
+            return None
+        played = len(team_rows)
+        wins = draws = goals_for = goals_against = clean_sheets = 0
+        for _, result_row in team_rows.iterrows():
+            is_home = result_row["home_id"] == team_id
+            scored = int(result_row["home_goals"] if is_home else result_row["away_goals"])
+            conceded = int(result_row["away_goals"] if is_home else result_row["home_goals"])
+            goals_for += scored
+            goals_against += conceded
+            wins += int(scored > conceded)
+            draws += int(scored == conceded)
+            clean_sheets += int(conceded == 0)
+        points = wins * 3 + draws
+        return {
+            "Played": played, "W-D-L": f"{wins}-{draws}-{played-wins-draws}",
+            "Points per game": points / played, "Goals for / match": goals_for / played,
+            "Goals against / match": goals_against / played, "Clean sheets": clean_sheets,
+        }
+
+    st.markdown("### Recent team form · last five completed matches")
     form_left, form_right = st.columns(2)
-    with form_left:
-        st.markdown(f"**{match['home_team']}**")
-        if home_form:
-            st.dataframe(pd.DataFrame(home_form), hide_index=True, use_container_width=True)
-            st.caption(f"{sum(item['Result'] == 'W' for item in home_form)} wins · {sum(item['Result'] == 'D' for item in home_form)} draws · {sum(item['Result'] == 'L' for item in home_form)} losses · {len(home_form)} matches")
-        else:
-            st.caption("No earlier completed matches available.")
-    with form_right:
-        st.markdown(f"**{match['away_team']}**")
-        if away_form:
-            st.dataframe(pd.DataFrame(away_form), hide_index=True, use_container_width=True)
-            st.caption(f"{sum(item['Result'] == 'W' for item in away_form)} wins · {sum(item['Result'] == 'D' for item in away_form)} draws · {sum(item['Result'] == 'L' for item in away_form)} losses · {len(away_form)} matches")
-        else:
-            st.caption("No earlier completed matches available.")
+    for panel, team_name, team_rows, team_form, team_id in [
+        (form_left, match["home_team"], home_rows, home_form, match.get("home_id")),
+        (form_right, match["away_team"], away_rows, away_form, match.get("away_id")),
+    ]:
+        with panel:
+            st.markdown(f"**{team_name}**")
+            summary = form_summary(team_rows, team_id)
+            if team_form and summary:
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Record", summary["W-D-L"])
+                m2.metric("Points / game", f'{summary["Points per game"]:.2f}')
+                m3.metric("Goals for / game", f'{summary["Goals for / match"]:.2f}')
+                m4, m5, m6 = st.columns(3)
+                m4.metric("Goals against / game", f'{summary["Goals against / match"]:.2f}')
+                m5.metric("Clean sheets", str(summary["Clean sheets"]))
+                m6.metric("Matches", str(summary["Played"]))
+                st.dataframe(pd.DataFrame(team_form), hide_index=True, use_container_width=True)
+            else:
+                st.caption("No earlier completed matches available.")
 
     h2h = hist[
         ((hist["home_id"] == match.get("home_id")) & (hist["away_id"] == match.get("away_id")))
