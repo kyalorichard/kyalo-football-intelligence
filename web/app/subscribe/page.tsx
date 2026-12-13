@@ -42,7 +42,7 @@ export default function SubscribePage(){
   }
   return <main className="section pageSection"><a className="brand" href="/">KFI<span>●</span></a>
     <div className="eyebrow">KFI MEMBERSHIP</div><h2>Choose your intelligence plan.</h2>
-    <p className="sectionLead">Secure checkout powered by Flutterwave. Pay using Kenyan M-Pesa or an eligible debit/credit card.</p>
+    <p className="sectionLead">Secure checkout powered by Pesapal. Pay using M-Pesa, Visa, Mastercard or another eligible card.</p>
     <div className="planChooser">{plans.map(p=><button key={p.id} className={plan===p.id?"planChoice selected":"planChoice"} onClick={()=>setPlan(p.id)}>
       <span>{p.name}</span><small>{p.detail}</small><strong>{prices[p.id]!==undefined?`KES ${prices[p.id].toLocaleString()}/month`:"Price configured at checkout"}</strong><b>{plan===p.id?"Selected":"Select plan"}</b>
     </button>)}</div>
