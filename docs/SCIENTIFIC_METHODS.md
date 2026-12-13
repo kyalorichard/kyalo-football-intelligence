@@ -46,3 +46,9 @@ Each completed model-comparison run can append model/fixture probability records
 The Competition & Team Intelligence workspace includes chronological Elo ratings and recency-weighted team scoring/concession estimates. Goal-rate estimates use a Gamma-Poisson-style league prior to shrink small-sample estimates toward the selected competition baseline. Attack and defensive indices are expressed relative to that baseline (100 = average); the composite strength index is the geometric mean of the two indices.
 
 Elo uses a provisional 1500 initial rating, K-factor 20 and 60-point home-advantage term. Recency half-life and prior strength are user-adjustable diagnostics. Approximate 95% intervals use a normal approximation around the shrunk rate and are not calibrated forecast intervals. These indicators use completed scorelines only; they do not incorporate xG, shots, possession, line-ups, injuries or odds. Validate any use as a forecast feature with chronological out-of-sample tests before production deployment.
+
+
+## Team-strength feature ablation in forecasting
+The walk-forward model comparison now includes a fourth variant, "Elo + stronger team-strength shrinkage". It uses the same chronological fixtures and training cutoffs as the existing three variants, but increases the attack/defence shrinkage prior strength from 5 to 10 effective prior matches. This is an ablation of the strength prior, not a separately learned model and not a claim that the team-strength dashboard composite is already a validated forecast feature.
+
+All variants are evaluated using multiclass Brier score, log loss and accuracy on identical test fixtures. Lower Brier and log loss are preferred; accuracy is secondary. The additional variant must not be promoted to the default forecasting configuration unless it improves proper scoring rules on sufficiently large, independent chronological test data and remains stable across competitions and seasons.
