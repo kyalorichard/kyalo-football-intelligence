@@ -7,6 +7,8 @@ import requests
 class APIFootballClient:
     """Minimal API-Football v3 client with Streamlit Secrets support."""
 
+    source_name = "api-football"
+
     def __init__(self, api_key: str | None = None, base_url: str | None = None):
         secret_key = ""
         try:
