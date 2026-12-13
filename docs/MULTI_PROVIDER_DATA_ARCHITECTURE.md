@@ -1,0 +1,75 @@
+# KFI Multi-Provider Data Architecture v1.0
+
+## Objective
+
+Decouple fixture/result ingestion from the forecasting engine so KFI can change or combine data suppliers without rewriting models, validation, prediction tracking or dashboard workspaces.
+
+## Current implementation
+
+The integration boundary is `src/kfi/providers.py`; ingestion orchestration is in `src/kfi/ingest.py`.
+
+| Adapter | Configuration | Data currently ingested | Important limitation |
+|---|---|---|---|
+| OpenFootball | Enabled by default; no token | Fixtures and full-time scores in configured JSON datasets | Selected competition coverage; many fixtures have date-only precision; no guaranteed live feed or match statistics |
+| football-data.org v4 | `FOOTBALL_DATA_TOKEN` | Fixtures, results, competition and team metadata | Free tier has a restricted competition catalogue and request allowance; verify current plan terms |
+| API-Football v3 | Explicit opt-in through `KFI_DATA_PROVIDERS` and `API_FOOTBALL_KEY` | Existing fixtures and available match statistics | Retained for compatibility; not called by default |
+
+Default source selection is `openfootball,football_data`. If no football-data token is configured, that adapter is skipped and OpenFootball remains available. API-Football is deliberately excluded from the default list while the account suspension is being resolved.
+
+## Configuration
+
+Streamlit Secrets or environment variables:
+
+```toml
+FOOTBALL_DATA_TOKEN = "your-private-token"
+KFI_DATA_PROVIDERS = "openfootball,football_data"
+# Optional override: JSON array of raw OpenFootball dataset URLs
+# OPENFOOTBALL_DATASETS = '["https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json"]'
+```
+
+For local development, use the equivalent variables in `.env`. Never commit real tokens.
+
+## Canonical fixture record
+
+Adapters map source payloads into the existing KFI fixture schema and retain provenance:
+
+- `fixture_id`: stable numeric source-scoped identifier compatible with the existing prototype store.
+- `source_fixture_id`: provider's native match identifier, where supplied.
+- `match_key`: deterministic candidate key derived from date and normalised home/away names; it supports future cross-provider reconciliation but is not a full team-alias resolver.
+- `data_source` and `source_url`: provenance.
+- `kickoff_precision`: `datetime` or `date`; date-only sources must not be assigned invented kickoff times.
+- Competition, season, team identifiers/names, status, goals and available branding.
+
+Provider-specific team and competition IDs are not interchangeable. Do not join provider IDs across sources without an explicit mapping table.
+
+## Ingestion behaviour
+
+- `sync_date` calls every configured provider and isolates individual source failures.
+- If one source fails but another succeeds, successful records are still stored.
+- If all configured sources fail, an actionable error is raised.
+- `sync_team_history` imports available OpenFootball season data and a rolling one-year football-data.org result window. API-Football history/statistics remain available only when explicitly enabled.
+- Missing corners, cards, lineups, player statistics and scores remain null. They are never converted to zero.
+- Existing storage deduplicates by provider-scoped `fixture_id`. Cross-provider duplicate resolution using `match_key` is a subsequent data-governance task.
+
+## Scientific and operational safeguards
+
+1. Keep the target kickoff timestamp and its precision. A date-only fixture must be treated conservatively in temporal cut-offs.
+2. Use only completed matches with valid scores as training outcomes.
+3. Preserve source and retrieval timestamps in the next database migration.
+4. Validate team aliases and competition identity before combining providers.
+5. Compare coverage by competition, season, date and data field before publishing global-coverage claims.
+6. Do not infer that a missing statistic equals zero.
+7. Verify source licences, attribution requirements, API terms and commercial redistribution rights before monetising derived or displayed data.
+8. Cache requests and respect provider rate limits. OpenFootball data is open/public-domain under CC0; its upstream data generation schedule is not the same as a guaranteed live-data SLA.
+
+## Validation
+
+Unit tests cover OpenFootball and football-data.org normalisation, null score handling, stable match keys and provider orchestration. GitHub Actions runs compilation and the full unittest suite on pushes to `main`.
+
+## Next implementation milestones
+
+1. Add curated competition and season catalogues with coverage metadata.
+2. Build a team/competition alias registry and cross-provider duplicate reconciliation.
+3. Add source refresh timestamps and a provider health panel.
+4. Add persistent PostgreSQL storage and scheduled ingestion outside Streamlit Community Cloud.
+5. Add licensed live-score, lineup, injury, odds and event-statistics providers only when the product requires them.
