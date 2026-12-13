@@ -62,7 +62,7 @@ export default function MatchDetailPage() {
 
   const fixture = data?.fixture ?? {};
   const prediction = data?.prediction;
-  const marketRows: [string, unknown][] = prediction ? [
+  const marketRows: [string, unknown][] = prediction ? ([
     ["Home win", prediction.p_home ?? prediction.home_win],
     ["Draw", prediction.p_draw ?? prediction.draw],
     ["Away win", prediction.p_away ?? prediction.away_win],
