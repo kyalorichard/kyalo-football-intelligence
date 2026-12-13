@@ -9,7 +9,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - Scientific laboratory: descriptive match-goal distributions.
 - Model validation: chronological expanding-window, competition-specific backtest with multiclass Brier score, log loss and accuracy.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
-- API-Football v3 fixture and available match-statistics ingestion.
+- Multi-provider fixture/result ingestion through OpenFootball, football-data.org and the retained opt-in API-Football adapter.
 - Corners/cards count distributions using Poisson or moment-matched Negative Binomial only when at least 20 fixture-level observations are available. These are global descriptive baselines, not yet team-specific or calibrated.
 
 ## Multi-provider football data layer
@@ -45,10 +45,11 @@ Branch: `main`
 Entrypoint: `app/streamlit_app.py`  
 Python: 3.12
 
-Add the following in App settings → Secrets:
+OpenFootball works without a key. To enable the additional football-data.org source, add its token in App settings → Secrets:
 
 ```toml
-API_FOOTBALL_KEY = "your-private-api-key"
+FOOTBALL_DATA_TOKEN = "your-private-token"
+KFI_DATA_PROVIDERS = "openfootball,football_data"
 ```
 
 Never commit secrets or API keys.
