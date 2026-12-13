@@ -94,7 +94,9 @@ class OpenFootballClient:
             rows.append({
                 "fixture_id": _stable_id(identity), "source_fixture_id": None,
                 "match_key": _match_key(day, home, away), "data_source": self.source_name,
-                "source_url": url, "date": day, "kickoff_time_local": match.get("time"),\n                "kickoff_timezone": None,\n                "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
+                "source_url": url, "date": day, "kickoff_time_local": match.get("time"),
+                "kickoff_timezone": None,
+                "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
                 "status": "FT" if hg is not None and ag is not None else "NS",
                 "league_id": _stable_id(f"openfootball|{code}"), "league": competition,
                 "country": None, "season": season,
