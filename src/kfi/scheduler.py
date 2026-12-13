@@ -16,11 +16,13 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from .ingest import sync_date, sync_team_history, sync_fixture_catalog, get_last_catalog_report
 from .storage import load_fixtures
 from .prediction_pipeline import run_prediction_cycle
+from .operations import tracked_operation
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("kfi.scheduler")
 
 
+@tracked_operation("prediction_cycle")
 def run_prediction_stage():
     """Reconcile completed forecasts and generate eligible upcoming forecasts."""
     report = run_prediction_cycle()
@@ -40,6 +42,7 @@ def run_prediction_stage():
     return report
 
 
+@tracked_operation("fixture_refresh")
 def daily_pipeline():
     """Refresh current-season catalogue, near-term fixtures and recent team history."""
     timezone = os.getenv("DEFAULT_TIMEZONE", "Africa/Nairobi")
