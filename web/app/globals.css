@@ -264,3 +264,34 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .adminSettingToggle input{accent-color:var(--green);width:18px;height:18px}
 .adminCommercial .adminTable{min-width:760px}
 @media(max-width:650px){.adminCommercialHead{align-items:flex-start;flex-direction:column}.adminSettingsGrid{grid-template-columns:1fr}.adminTicketConversation{padding:12px}}
+
+
+/* Shared navigation system */
+.kfiNav{position:sticky;top:0;z-index:50;display:flex;align-items:center;justify-content:space-between;gap:22px;min-height:76px;padding:12px clamp(18px,5vw,72px);border-bottom:1px solid #ffffff12;background:rgba(7,19,29,.94);backdrop-filter:blur(18px)}
+.kfiNav>.brand{flex:0 0 auto;font-size:25px}
+.kfiNavLinks{display:flex;align-items:center;justify-content:center;gap:clamp(10px,1.6vw,23px);min-width:0}
+.kfiNavLinks a{color:#a9bbc1;text-decoration:none;font-size:12px;font-weight:650;white-space:nowrap}
+.kfiNavLinks a:hover,.kfiNavLinks a:focus-visible{color:var(--green)}
+.kfiNavActions{display:flex;align-items:center;gap:9px;flex:0 0 auto}
+.kfiNavActions a{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:0 13px;border:1px solid var(--line);border-radius:9px;color:var(--text);text-decoration:none;font-size:12px;font-weight:700;white-space:nowrap}
+.kfiNavActions .kfiNavCta{border-color:var(--green);background:var(--green);color:#07131d}
+.kfiNavActions .kfiNavCta:hover{background:var(--lime);border-color:var(--lime)}
+.kfiNavActions .kfiNavLogin:hover{border-color:var(--green);color:var(--green)}
+.pageSection{padding-top:34px}
+.pageSection>h2{font:800 clamp(30px,4vw,43px)/1.15 Manrope,sans-serif;letter-spacing:-1.8px;margin:12px 0}
+.pageSection>.sectionLead{max-width:760px;line-height:1.75}
+@media(max-width:980px){
+ .kfiNav{gap:14px;padding-inline:18px;flex-wrap:wrap}
+ .kfiNavLinks{order:3;width:100%;justify-content:flex-start;overflow-x:auto;padding:3px 0 7px;scrollbar-width:none}
+ .kfiNavLinks::-webkit-scrollbar{display:none}
+ .kfiNavLinks a{font-size:12px;padding:5px 2px}
+ .kfiNavActions{margin-left:auto}
+}
+@media(max-width:520px){
+ .kfiNav{min-height:66px;padding:10px 14px;gap:8px}
+ .kfiNav>.brand{font-size:23px}
+ .kfiNavActions{gap:6px}
+ .kfiNavActions a{min-height:34px;padding-inline:9px;font-size:11px}
+ .kfiNavLinks{gap:17px}
+ .pageSection{padding:25px 16px 60px}
+}
