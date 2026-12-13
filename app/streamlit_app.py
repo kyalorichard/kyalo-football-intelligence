@@ -238,7 +238,7 @@ with st.sidebar:
             with st.spinner("Importing available season fixtures and recent results from configured providers…"):
                 count = sync_fixture_catalog()
             get_data.clear()
-            st.success(f"Fixture catalogue refreshed: {count:,} records retrieved. Open Data quality to inspect coverage.")
+            st.success(f"Fixture catalogue refreshed: {count:,} records retrieved across the configured five-season target. Open Data quality to inspect coverage.")
             st.rerun()
         except Exception as exc:
             st.error(f"Fixture import failed: {exc}")
