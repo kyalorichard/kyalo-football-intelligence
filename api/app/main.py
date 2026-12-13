@@ -723,6 +723,12 @@ class AdminMarketingCampaignUpdate(BaseModel):
     ends_at: datetime | None = None
 
 
+class MarketingPreferencesUpdate(BaseModel):
+    email_marketing_opt_in: bool | None = None
+    push_marketing_opt_in: bool | None = None
+    in_app_marketing_opt_in: bool | None = None
+
+
 class AdminServiceUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -944,6 +950,71 @@ def admin_update_marketing_campaign(
                  {key: value for key, value in changes.items() if key != "campaign_id"})
     conn.commit()
     return dict(row)
+
+
+@app.post("/v1/admin/marketing/campaigns/{campaign_id}/publish")
+def admin_publish_marketing_campaign(
+    campaign_id: uuid.UUID,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    campaign = conn.execute(
+        "SELECT * FROM kfi_marketing_campaigns WHERE id=%s FOR UPDATE", (campaign_id,)
+    ).fetchone()
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Marketing campaign not found.")
+    if campaign["status"] not in {"draft", "scheduled", "paused"}:
+        raise HTTPException(status_code=409, detail="Only draft, scheduled or paused campaigns can be published.")
+    if campaign["channel"] != "email":
+        raise HTTPException(status_code=422, detail="Email is the only enabled delivery channel at this stage.")
+    if not (campaign["message"] or "").strip():
+        raise HTTPException(status_code=422, detail="Add campaign message content before publishing.")
+    if campaign["starts_at"] and campaign["starts_at"] > datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="This campaign is scheduled for the future; scheduled delivery is not enabled yet.")
+    if campaign["ends_at"] and campaign["ends_at"] <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="Campaign end date has passed.")
+
+    segment_filters = {
+        "all_opted_in": "TRUE",
+        "free_users": """NOT EXISTS (SELECT 1 FROM kfi_subscriptions s WHERE s.user_id=p.user_id
+            AND s.status='active' AND (s.current_period_end IS NULL OR s.current_period_end>NOW()))""",
+        "active_subscribers": """EXISTS (SELECT 1 FROM kfi_subscriptions s WHERE s.user_id=p.user_id
+            AND s.status='active' AND (s.current_period_end IS NULL OR s.current_period_end>NOW()))""",
+        "expired_subscribers": """EXISTS (SELECT 1 FROM kfi_subscriptions s WHERE s.user_id=p.user_id
+            AND (s.status IN ('cancelled','inactive') OR
+                 (s.status='active' AND s.current_period_end IS NOT NULL AND s.current_period_end<=NOW())))""",
+        "referral_participants": """EXISTS (SELECT 1 FROM kfi_referral_redemptions r
+            WHERE r.referred_user_id=p.user_id OR r.referral_code_id IN
+              (SELECT rc.id FROM kfi_referral_codes rc WHERE rc.owner_user_id=p.user_id))""",
+    }
+    if campaign["audience_segment"] not in segment_filters:
+        raise HTTPException(status_code=422, detail="This audience segment is not supported for email delivery yet.")
+    row = conn.execute(
+        """UPDATE kfi_marketing_campaigns SET status='active',
+             starts_at=COALESCE(starts_at,NOW()),updated_at=NOW()
+           WHERE id=%s RETURNING id""", (campaign_id,)
+    ).fetchone()
+    predicate = segment_filters[campaign["audience_segment"]]
+    queued = conn.execute(
+        f"""INSERT INTO kfi_email_outbox
+              (user_id,template_key,subject,payload,event_key,marketing_campaign_id)
+            SELECT p.user_id,'marketing_campaign',%s,
+              jsonb_build_object('message',%s,'action_url',%s),
+              'marketing:'||%s::text||':'||p.user_id::text,%s
+            FROM kfi_marketing_preferences p
+            WHERE p.email_marketing_opt_in=TRUE AND ({predicate})
+            ON CONFLICT(event_key) DO NOTHING
+            RETURNING id""",
+        (campaign["name"],campaign["message"],
+         campaign["landing_url"] or settings.web_base_url.rstrip("/") + "/account",
+         campaign_id,campaign_id),
+    ).fetchall()
+    _admin_audit(conn,admin,"marketing.campaign_published","marketing_campaign",str(campaign_id),
+                 {"queued_recipients":len(queued),"channel":"email","audience":campaign["audience_segment"]})
+    conn.commit()
+    return {"campaign_id":str(campaign_id),"queued_recipients":len(queued),
+            "status":"active","delivery":"queued",
+            "note":"Only users with recorded email marketing opt-in were queued. Consent is checked again immediately before sending."}
 
 
 @app.get("/v1/admin/summary")
@@ -1191,6 +1262,48 @@ def admin_update_service(
     conn.commit()
     return dict(row)
 
+
+
+@app.get("/v1/account/marketing-preferences")
+def get_marketing_preferences(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    row = conn.execute(
+        """SELECT email_marketing_opt_in,push_marketing_opt_in,in_app_marketing_opt_in,
+                  consent_source,consent_recorded_at,updated_at
+           FROM kfi_marketing_preferences WHERE user_id=%s""", (user.id,)
+    ).fetchone()
+    if not row:
+        return {"email_marketing_opt_in": False, "push_marketing_opt_in": False,
+                "in_app_marketing_opt_in": True, "consent_source": None,
+                "consent_recorded_at": None}
+    return dict(row)
+
+
+@app.patch("/v1/account/marketing-preferences")
+def update_marketing_preferences(
+    request: MarketingPreferencesUpdate,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes or any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Provide at least one explicit true or false preference.")
+    row = conn.execute(
+        """INSERT INTO kfi_marketing_preferences
+           (user_id,email_marketing_opt_in,push_marketing_opt_in,in_app_marketing_opt_in,
+            consent_source,consent_recorded_at)
+           VALUES (%s,COALESCE(%s,FALSE),COALESCE(%s,FALSE),COALESCE(%s,TRUE),'account_settings',NOW())
+           ON CONFLICT(user_id) DO UPDATE SET
+             email_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.email_marketing_opt_in),
+             push_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.push_marketing_opt_in),
+             in_app_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.in_app_marketing_opt_in),
+             consent_source='account_settings',consent_recorded_at=NOW(),updated_at=NOW()
+           RETURNING email_marketing_opt_in,push_marketing_opt_in,in_app_marketing_opt_in,
+                     consent_source,consent_recorded_at,updated_at""",
+        (user.id,changes.get("email_marketing_opt_in"),changes.get("push_marketing_opt_in"),
+         changes.get("in_app_marketing_opt_in"),changes.get("email_marketing_opt_in"),
+         changes.get("push_marketing_opt_in"),changes.get("in_app_marketing_opt_in")),
+    ).fetchone()
+    conn.commit()
+    return dict(row)
 
 
 @app.post("/v1/account/cancellation-requests", status_code=201)
