@@ -124,3 +124,48 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 @media(max-width:900px){.nav{padding-inline:20px}.navLinks{gap:12px}.navLinks a{font-size:11px}.performanceStats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.nav{height:auto;min-height:68px;flex-wrap:wrap;padding:12px 18px}.navLinks{order:3;width:100%;overflow-x:auto;padding:5px 0;gap:19px}.navLinks a{white-space:nowrap;font-size:12px}.hero{min-height:0;padding:72px 24px 62px}.hero h1{letter-spacing:-2.3px}.hero>p{font-size:15px}.metrics{padding:22px 24px;gap:13px}.metrics strong{font-size:14px}.metrics span{font-size:11px}.section,.pricing{padding:60px 24px}.marketGrid,.plans{grid-template-columns:1fr}.dashboardNav{align-items:flex-start;flex-direction:column;gap:15px;margin-bottom:35px}.dashboardNav>div{gap:13px}.dashboardQuickLinks{grid-template-columns:1fr}.dashboardMetrics,.coveragePage .coverageMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}.performanceStats{grid-template-columns:1fr}.fixtureFilters{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.fixtureFilters{grid-template-columns:1fr}.fixtureTeams strong{font-size:13px}.fixtureCard{padding:15px}.dashboardSectionHead{align-items:flex-start;flex-direction:column}.authCard{padding:25px}}
+
+
+/* Shared customer workspace navigation */
+.workspaceNav{display:flex;align-items:center;justify-content:space-between;gap:22px;padding:0 0 20px;margin:0 0 42px;border-bottom:1px solid var(--line)}
+.workspaceNav>div{display:flex;align-items:center;gap:clamp(10px,1.8vw,22px);flex-wrap:wrap}
+.workspaceNav>div a{font-size:12px;font-weight:600;color:var(--muted);text-decoration:none;white-space:nowrap}
+.workspaceNav>div a:hover{color:var(--green)}
+.workspaceNav .brand{margin:0}
+.pageSection>.workspaceNav{margin-bottom:42px}
+.pageSection>.workspaceNav+.eyebrow{margin-top:0}
+.fixtureCardFoot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:13px;padding-top:12px;border-top:1px solid #ffffff0d}
+.fixtureCardFoot .fixtureDate{text-align:left}
+.fixtureCardFoot .matchLink{margin:0;white-space:nowrap}
+.fixtureFilters{box-shadow:0 12px 34px #0002}
+.fixtureFilters input:focus,.fixtureFilters select:focus,.predictionFilters input:focus,.predictionFilters select:focus,.coverageFilters input:focus,.coverageFilters select:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 3px #7ee0a018}
+.fixtureResultsHead{align-items:center;padding:0 2px}
+.fixtureResultsHead strong{font:700 14px Manrope}
+.fixtureMeta b{padding:5px 9px;border:1px solid #7ee0a033;border-radius:30px;background:#7ee0a010}
+.fixtureTeams strong{overflow-wrap:anywhere}
+.predictionFilters{padding:15px;background:var(--panel);border:1px solid var(--line);border-radius:13px}
+.prediction{align-items:center;box-shadow:0 8px 24px #00000012}
+.prediction:hover{border-color:#527b70}
+.predictionPick strong{font:800 20px Manrope}
+.probabilityRow span{padding:7px 9px;border:1px solid #ffffff0e;border-radius:7px;background:#ffffff05}
+.matchPage h2{font-size:clamp(30px,4vw,45px);letter-spacing:-1.5px}
+.matchScore{display:inline-flex;align-items:center;padding:11px 17px;border:1px solid #7ee0a033;border-radius:10px;background:#7ee0a010}
+.matchMetric{background:#091923}
+.marketProbability{background:#091923}
+.matchPanel{box-shadow:0 10px 30px #0002}
+.performanceStats>div{min-height:126px;justify-content:center}
+.performanceStats strong{letter-spacing:-1px}
+.performanceMarket{border-top:1px solid var(--line)}
+.performanceMarket:hover{background:#ffffff04}
+.coverageTableWrap{border:1px solid var(--line);border-radius:10px}
+.coverageTable th{background:#091923}
+.coverageTable tr:hover td{background:#ffffff04}
+.premiumPredictionList .matchPanel{box-shadow:0 10px 30px #0002}
+.premiumPredictionList .matchPanelHead{padding-bottom:15px;border-bottom:1px solid #ffffff0d;margin-bottom:16px}
+.premiumPredictionList .matchPanelHead small{font-size:11px;color:var(--muted)}
+.premiumPredictionList .marketProbabilityGrid{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
+.empty{box-shadow:0 10px 30px #0002}
+.empty h3{font:700 18px Manrope;margin:0 0 9px}
+.fine{line-height:1.7}
+@media(max-width:760px){.workspaceNav{align-items:flex-start;flex-direction:column;gap:14px;margin-bottom:30px}.workspaceNav>div{gap:12px 17px}.pageSection>.workspaceNav{margin-bottom:30px}.fixtureCardFoot{align-items:flex-start;flex-direction:column}.performanceStats>div{min-height:0}}
+@media(max-width:480px){.workspaceNav>div{display:grid;grid-template-columns:repeat(3,auto);gap:12px 15px}.workspaceNav>div a{font-size:11px}.fixtureMeta{align-items:flex-start}.fixtureMeta span{max-width:70%}.probabilityRow{gap:7px}}
