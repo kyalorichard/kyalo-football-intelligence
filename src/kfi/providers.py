@@ -1,0 +1,209 @@
+"""Provider adapters for KFI's multi-source football data layer.
+
+OpenFootball is the default no-token source. football-data.org is optional and
+requires FOOTBALL_DATA_TOKEN. API-Football remains available as an opt-in
+adapter while its account status is resolved.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from datetime import date
+from functools import lru_cache
+
+import requests
+
+from .provider import APIFootballClient, normalize_fixture, extract_team_match_stats
+
+
+def _setting(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    if value is not None:
+        return value.strip()
+    try:
+        import streamlit as st
+        return str(st.secrets.get(name, default)).strip()
+    except Exception:
+        return default
+
+
+def _stable_id(value: str) -> int:
+    return int.from_bytes(hashlib.sha256(value.encode()).digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
+
+
+def _name_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
+
+
+def _match_key(day: str, home: str, away: str) -> str:
+    raw = f"{day}|{_name_key(home)}|{_name_key(away)}"
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+class OpenFootballClient:
+    """Reads OpenFootball's CC0 football.json datasets; dates have day precision."""
+
+    source_name = "openfootball"
+    base_url = "https://raw.githubusercontent.com/openfootball/football.json/master"
+
+    def __init__(self, session=None):
+        self.session = session or requests.Session()
+
+    @staticmethod
+    def dataset_urls():
+        configured = _setting("OPENFOOTBALL_DATASETS")
+        if configured:
+            try:
+                urls = json.loads(configured)
+            except json.JSONDecodeError as exc:
+                raise ValueError("OPENFOOTBALL_DATASETS must be a JSON array of raw dataset URLs.") from exc
+            if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
+                raise ValueError("OPENFOOTBALL_DATASETS must contain only URL strings.")
+            return urls
+        today = date.today()
+        start = today.year if today.month >= 7 else today.year - 1
+        seasons = [f"{start}-{str(start + 1)[-2:]}", f"{start - 1}-{str(start)[-2:]}"]
+        leagues = ("en.1", "de.1", "es.1", "it.1", "fr.1")
+        return [f"{OpenFootballClient.base_url}/{season}/{league}.json"
+                for season in seasons for league in leagues]
+
+    @lru_cache(maxsize=32)
+    def _load(self, url):
+        response = self.session.get(url, timeout=25)
+        if response.status_code == 404:
+            return {}
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("matches"), list):
+            raise ValueError(f"Unexpected OpenFootball dataset format: {url}")
+        return payload
+
+    def _rows(self, payload, url):
+        competition = payload.get("name") or url.rsplit("/", 1)[-1].replace(".json", "")
+        code, season = url.rsplit("/", 1)[-1].replace(".json", ""), url.split("/")[-2]
+        rows = []
+        for match in payload.get("matches", []):
+            day, home, away = str(match.get("date") or "")[:10], match.get("team1"), match.get("team2")
+            if not day or not home or not away:
+                continue
+            ft = (match.get("score") or {}).get("ft")
+            hg, ag = (ft[0], ft[1]) if isinstance(ft, (list, tuple)) and len(ft) >= 2 else (None, None)
+            identity = f"openfootball|{code}|{season}|{day}|{_name_key(home)}|{_name_key(away)}"
+            rows.append({
+                "fixture_id": _stable_id(identity), "source_fixture_id": None,
+                "match_key": _match_key(day, home, away), "data_source": self.source_name,
+                "source_url": url, "date": day, "kickoff_precision": "date",
+                "status": "FT" if hg is not None and ag is not None else "NS",
+                "league_id": _stable_id(f"openfootball|{code}"), "league": competition,
+                "country": None, "season": season,
+                "home_id": _stable_id(f"team|{_name_key(home)}"), "home_team": home,
+                "away_id": _stable_id(f"team|{_name_key(away)}"), "away_team": away,
+                "home_goals": hg, "away_goals": ag, "round": match.get("round"),
+                "venue": None, "home_logo": None, "away_logo": None,
+                "league_logo": None, "country_flag": None,
+            })
+        return rows
+
+    def all_fixtures(self):
+        rows, errors = [], []
+        for url in self.dataset_urls():
+            try:
+                payload = self._load(url)
+                if payload:
+                    rows.extend(self._rows(payload, url))
+            except requests.RequestException as exc:
+                errors.append(f"{url}: {exc}")
+        if not rows and errors:
+            raise RuntimeError("OpenFootball datasets could not be retrieved: " + "; ".join(errors))
+        return rows
+
+    def fixtures(self, match_date: str, timezone: str = "UTC"):
+        del timezone  # The source has no kickoff time or timezone.
+        return [row for row in self.all_fixtures() if row["date"] == match_date]
+
+    def historical_fixtures(self, days: int = 730):
+        del days  # The configured season files determine the available history.
+        return self.all_fixtures()
+
+
+class FootballDataClient:
+    """football-data.org v4 adapter. Free plan requires a registered token."""
+
+    source_name = "football-data.org"
+    base_url = "https://api.football-data.org/v4"
+
+    def __init__(self, token=None, session=None):
+        self.token = token or _setting("FOOTBALL_DATA_TOKEN")
+        if not self.token:
+            raise ValueError("FOOTBALL_DATA_TOKEN is not configured.")
+        self.session = session or requests.Session()
+        self.session.headers.update({"X-Auth-Token": self.token})
+
+    def _get_matches(self, **params):
+        response = self.session.get(f"{self.base_url}/matches", params=params, timeout=30)
+        response.raise_for_status()
+        return response.json().get("matches", [])
+
+    @staticmethod
+    def _normalise(match):
+        comp, home, away = match.get("competition") or {}, match.get("homeTeam") or {}, match.get("awayTeam") or {}
+        score = (match.get("score") or {}).get("fullTime") or {}
+        day = str(match.get("utcDate") or "")[:10]
+        hn, an = home.get("name"), away.get("name")
+        if not day or not hn or not an:
+            raise ValueError("football-data.org match is missing its date or team names.")
+        status = {
+            "FINISHED": "FT", "IN_PLAY": "LIVE", "PAUSED": "LIVE",
+            "SCHEDULED": "NS", "TIMED": "NS", "POSTPONED": "PST",
+            "SUSPENDED": "SUSP", "CANCELLED": "CANC",
+        }.get(match.get("status"), match.get("status"))
+        code = comp.get("code") or str(comp.get("id") or "unknown")
+        return {
+            "fixture_id": _stable_id(f"football-data.org|{match.get('id')}|{code}"),
+            "source_fixture_id": match.get("id"), "match_key": _match_key(day, hn, an),
+            "data_source": "football-data.org",
+            "source_url": f"https://www.football-data.org/match/{match.get('id')}",
+            "date": match.get("utcDate"), "kickoff_precision": "datetime", "status": status,
+            "league_id": comp.get("id"), "league": comp.get("name"),
+            "country": (comp.get("area") or {}).get("name"),
+            "season": (match.get("season") or {}).get("startDate", "")[:4] or None,
+            "home_id": home.get("id"), "home_team": hn,
+            "away_id": away.get("id"), "away_team": an,
+            "home_goals": score.get("home"), "away_goals": score.get("away"),
+            "round": match.get("matchday"), "venue": match.get("venue"),
+            "home_logo": home.get("crest"), "away_logo": away.get("crest"),
+            "league_logo": None, "country_flag": None,
+        }
+
+    def fixtures(self, match_date: str, timezone: str = "UTC"):
+        del timezone
+        return [self._normalise(m) for m in self._get_matches(dateFrom=match_date, dateTo=match_date)]
+
+    def historical_fixtures(self, date_from: str, date_to: str):
+        return [self._normalise(m) for m in self._get_matches(dateFrom=date_from, dateTo=date_to)]
+
+
+def get_configured_providers():
+    """Default to open data; paid/suspended API-Football is never called implicitly."""
+    names = [x.strip().lower() for x in _setting(
+        "KFI_DATA_PROVIDERS", "openfootball,football_data"
+    ).split(",") if x.strip()]
+    providers = []
+    for name in names:
+        if name in {"openfootball", "open-football"}:
+            providers.append(OpenFootballClient())
+        elif name in {"football_data", "football-data", "football-data.org"}:
+            token = _setting("FOOTBALL_DATA_TOKEN")
+            if token:
+                providers.append(FootballDataClient(token=token))
+        elif name in {"api_football", "api-football", "apifootball"}:
+            key = _setting("API_FOOTBALL_KEY")
+            if key:
+                providers.append(APIFootballClient(api_key=key))
+    return providers
+
+
+def configured_provider_names():
+    return [provider.source_name for provider in get_configured_providers()]
