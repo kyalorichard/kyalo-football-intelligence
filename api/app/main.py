@@ -1169,6 +1169,75 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                FROM kfi_provider_runs
                ORDER BY provider, started_at DESC LIMIT 30"""
         ).fetchall()
+    provider_coverage = conn.execute(
+        """SELECT source,
+                  COUNT(*) AS fixture_count,
+                  COUNT(DISTINCT NULLIF(payload->>'country', '')) AS countries,
+                  COUNT(DISTINCT COALESCE(NULLIF(payload->>'league', ''),
+                                          NULLIF(payload->>'competition', ''))) AS competitions,
+                  COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'country', '') = '') AS missing_country,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'league', payload->>'competition', '') = '') AS missing_competition,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'season', '') = '') AS missing_season
+           FROM kfi_fixtures
+           CROSS JOIN LATERAL unnest(string_to_array(
+             COALESCE(NULLIF(payload->>'data_sources', ''),
+                      NULLIF(payload->>'data_source', ''), 'unknown'), ';'
+           )) AS source_rows(source)
+           GROUP BY source ORDER BY fixture_count DESC, source"""
+    ).fetchall()
+    provider_alerts = []
+    if provider_telemetry_available:
+        alert_rows = conn.execute(
+            """SELECT DISTINCT ON (provider)
+                      provider, status, finished_at, error_summary, fixtures_returned
+               FROM kfi_provider_runs
+               WHERE operation = 'fixture_catalogue'
+               ORDER BY provider, started_at DESC"""
+        ).fetchall()
+        for row in alert_rows:
+            age_hours = (db["checked_at"] - row["finished_at"]).total_seconds() / 3600
+            if row["status"] == "failed":
+                provider_alerts.append({"severity": "critical", "provider": row["provider"],
+                    "message": "Latest fixture catalogue ingestion failed.",
+                    "detail": row["error_summary"]})
+            elif row["status"] == "partial":
+                provider_alerts.append({"severity": "warning", "provider": row["provider"],
+                    "message": "Latest ingestion completed with missing datasets or partial coverage.",
+                    "detail": row["error_summary"]})
+            elif age_hours > 24:
+                provider_alerts.append({"severity": "warning", "provider": row["provider"],
+                    "message": "No successful catalogue refresh recorded in the last 24 hours.",
+                    "detail": f"Last attempt was {age_hours:.1f} hours ago."})
+            if int(row["fixtures_returned"] or 0) == 0:
+                provider_alerts.append({"severity": "warning", "provider": row["provider"],
+                    "message": "Latest catalogue attempt returned zero fixtures.",
+                    "detail": None})
+    coverage_alerts = conn.execute(
+        """SELECT COUNT(*) FILTER (WHERE COALESCE(payload->>'country', '') = '') AS missing_country,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'league', payload->>'competition', '') = '') AS missing_competition,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'season', '') = '') AS missing_season,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'home_team', '') = ''
+                                      OR COALESCE(payload->>'away_team', '') = '') AS missing_team_names,
+                  COUNT(*) AS total
+           FROM kfi_fixtures"""
+    ).fetchone()
+    total_fixtures = int(coverage_alerts["total"] or 0)
+    quality_alerts = []
+    for key, label in (
+        ("missing_country", "country metadata"),
+        ("missing_competition", "competition metadata"),
+        ("missing_season", "season metadata"),
+        ("missing_team_names", "home/away team names"),
+    ):
+        missing_count = int(coverage_alerts[key] or 0)
+        if missing_count:
+            quality_alerts.append({
+                "severity": "warning",
+                "message": f"{missing_count:,} of {total_fixtures:,} stored fixtures are missing {label}.",
+                "missing_records": missing_count,
+                "field": key,
+            })
     latest_runs = []
     if telemetry_available:
         latest_runs = conn.execute(
@@ -1201,6 +1270,19 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
              "last_updated": row["last_updated"].isoformat() if row["last_updated"] else None}
             for row in providers
         ],
+        "provider_coverage": [
+            {"provider": row["source"].strip(), "fixtures": int(row["fixture_count"]),
+             "countries": int(row["countries"]), "competitions": int(row["competitions"]),
+             "seasons": int(row["seasons"]), "missing_country": int(row["missing_country"]),
+             "missing_competition": int(row["missing_competition"]),
+             "missing_season": int(row["missing_season"])}
+            for row in provider_coverage
+        ],
+        "data_quality": {
+            "total_fixtures": total_fixtures,
+            "alerts": quality_alerts,
+        },
+        "provider_alerts": provider_alerts,
         "provider_health": {
             "telemetry": "instrumented" if provider_telemetry_available else "awaiting_first_run",
             "latest_runs": [
