@@ -891,7 +891,7 @@ def public_ad_campaigns(
     conn=Depends(db_connection),
 ):
     """Return active, in-window campaigns for a labelled sponsored placement."""
-    if placement not in {"homepage", "dashboard", "fixtures", "predictions", "performance"}:
+    if placement not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "coverage", "premium", "sidebar"}:
         raise HTTPException(status_code=422, detail="Unsupported advert placement.")
     rows = conn.execute(
         """UPDATE kfi_ad_campaigns
@@ -1525,7 +1525,7 @@ def admin_create_campaign(
     values = request.model_dump()
     if not values["name"].strip() or not values["headline"].strip():
         raise HTTPException(status_code=422, detail="Campaign name and headline are required.")
-    if values["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "sidebar"}:
+    if values["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "coverage", "premium", "sidebar"}:
         raise HTTPException(status_code=422, detail="Unsupported advert placement.")
     if values["format"] not in {"banner", "card", "sponsored_listing", "text"}:
         raise HTTPException(status_code=422, detail="Unsupported advert format.")
