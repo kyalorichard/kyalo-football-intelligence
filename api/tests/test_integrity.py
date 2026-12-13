@@ -53,3 +53,7 @@ def test_admin_capabilities_are_scoped_to_role():
     result = admin_capabilities(admin=UserContext(id="admin-3", plan="finance_admin"))
     assert "payments" in result["capabilities"]
     assert "advertising" not in result["capabilities"]
+
+def test_unknown_admin_role_has_no_capabilities():
+    result = admin_capabilities(admin=UserContext(id="admin-4", plan="unknown_role"))
+    assert result["capabilities"] == []
