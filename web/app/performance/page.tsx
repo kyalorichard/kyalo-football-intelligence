@@ -44,7 +44,11 @@ export default function PerformancePage() {
   const [data, setData] = useState<Performance | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [backtest, setBacktest] = useState<Backtest | null>(null);\n  const [backtestLoading, setBacktestLoading] = useState(false);\n  const [backtestError, setBacktestError] = useState("");\n  const [backtestCompetition, setBacktestCompetition] = useState("");\n  const [backtestWindow, setBacktestWindow] = useState("100");
+  const [backtest, setBacktest] = useState<Backtest | null>(null);
+  const [backtestLoading, setBacktestLoading] = useState(false);
+  const [backtestError, setBacktestError] = useState("");
+  const [backtestCompetition, setBacktestCompetition] = useState("");
+  const [backtestWindow, setBacktestWindow] = useState("100");
 
   useEffect(() => {
     let active = true;
