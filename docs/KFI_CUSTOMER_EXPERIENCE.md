@@ -35,7 +35,23 @@ The API returns the matching fixture records, total match count and applied date
 
 Returns the competition and country facets represented in the current fixture catalogue. Facets are data-driven: a competition or country is not displayed as covered unless it is present in stored records.
 
-### `GET /v1/matches/{fixture_id}`\n\nReturns the stored fixture and a restricted public forecast summary.\n\n### `GET /v1/premium/matches/{fixture_id}`\n\nRequires a valid Supabase bearer token and active subscription; returns detailed model output for the selected fixture.\n\n### `GET /v1/premium/predictions`\n\nRequires a valid Supabase bearer token and active subscription; returns the detailed forecast ledger for subscriber market filtering.\n\n### `GET /v1/performance`\n\nSummarises only reconciled forecasts with completed outcomes. Empty evaluation samples are returned as unavailable rather than displaying invented accuracy.\n\n### `GET /v1/overview`
+### `GET /v1/matches/{fixture_id}`
+
+Returns the stored fixture and a restricted public forecast summary.
+
+### `GET /v1/premium/matches/{fixture_id}`
+
+Requires a valid Supabase bearer token and active subscription; returns detailed model output for the selected fixture.
+
+### `GET /v1/premium/predictions`
+
+Requires a valid Supabase bearer token and active subscription; returns the detailed forecast ledger for subscriber market filtering.
+
+### `GET /v1/performance`
+
+Summarises only reconciled forecasts with completed outcomes. Empty evaluation samples are returned as unavailable rather than displaying invented accuracy.
+
+### `GET /v1/overview`
 
 Returns catalogue-wide counts for stored fixtures, upcoming fixtures, live fixtures, represented competitions and published predictions. These are operational catalogue counts, not claims of complete global coverage.
 
