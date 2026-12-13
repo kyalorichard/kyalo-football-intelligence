@@ -101,3 +101,57 @@ def find_name_collisions(registry: pd.DataFrame) -> pd.DataFrame:
                 "Review": "Exact normalized-name collision; verify before merging",
             })
     return pd.DataFrame(rows)
+
+
+def build_team_logo_registry(fixtures: pd.DataFrame) -> pd.DataFrame:
+    """Build a conservative crest registry from provider-supplied fixture metadata.
+
+    Names are matched only by exact normalized identity. No logo is inferred
+    from a fuzzy name match or generated URL.
+    """
+    columns = ["Normalized key", "Team", "Logo URL", "Providers", "Logo records"]
+    if fixtures is None or fixtures.empty:
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for side in ("home", "away"):
+        name_col, logo_col = f"{side}_team", f"{side}_logo"
+        if name_col not in fixtures or logo_col not in fixtures:
+            continue
+        part = pd.DataFrame({
+            "Team": fixtures[name_col], "Logo URL": fixtures[logo_col],
+            "Provider": fixtures.get("data_source", pd.Series("unknown", index=fixtures.index)),
+        })
+        part["Normalized key"] = part["Team"].map(normalize_team_name)
+        part["Logo URL"] = part["Logo URL"].where(part["Logo URL"].map(
+            lambda value: isinstance(value, str) and value.strip().startswith(("https://", "http://"))
+        ))
+        rows.append(part)
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    data = pd.concat(rows, ignore_index=True)
+    data = data[data["Normalized key"].ne("") & data["Logo URL"].notna()].copy()
+    if data.empty:
+        return pd.DataFrame(columns=columns)
+    records = []
+    for key, group in data.groupby("Normalized key", sort=True):
+        urls = group["Logo URL"].astype(str).str.strip().value_counts()
+        records.append({
+            "Normalized key": key,
+            "Team": str(group["Team"].dropna().iloc[0]),
+            "Logo URL": urls.index[0],
+            "Providers": ", ".join(sorted(set(group["Provider"].dropna().astype(str)))),
+            "Logo records": int(len(group)),
+        })
+    return pd.DataFrame(records, columns=columns)
+
+
+def resolve_team_logo(team_name: object, logo_registry: pd.DataFrame) -> str | None:
+    """Resolve a crest by exact normalized team name only."""
+    key = normalize_team_name(team_name)
+    if not key or logo_registry is None or logo_registry.empty:
+        return None
+    matches = logo_registry[logo_registry["Normalized key"] == key]
+    if matches.empty:
+        return None
+    value = matches.iloc[0].get("Logo URL")
+    return value if isinstance(value, str) and value.startswith(("https://", "http://")) else None
