@@ -42,11 +42,21 @@ def _html(subject: str, payload: dict) -> str:
 def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
                   supabase_url: str, service_role_key: str, limit: int = 25) -> dict:
     rows = conn.execute(
-        """SELECT id, user_id, recipient_email, subject, payload, attempts
-           FROM kfi_email_outbox
-           WHERE status IN ('queued','failed') AND attempts < %s
-             AND next_attempt_at <= NOW()
-           ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT %s""",
+        """SELECT o.id, o.user_id, o.recipient_email, o.subject, o.payload,
+                  o.attempts, o.template_key, o.marketing_campaign_id,
+                  c.status AS campaign_status, c.starts_at, c.ends_at,
+                  COALESCE(p.email_marketing_opt_in,FALSE) AS email_marketing_opt_in
+           FROM kfi_email_outbox o
+           LEFT JOIN kfi_marketing_campaigns c ON c.id=o.marketing_campaign_id
+           LEFT JOIN kfi_marketing_preferences p ON p.user_id=o.user_id
+           WHERE o.status IN ('queued','failed') AND o.attempts < %s
+             AND o.next_attempt_at <= NOW()
+             AND (o.marketing_campaign_id IS NULL OR
+                  (COALESCE(p.email_marketing_opt_in,FALSE)=TRUE
+                   AND c.status='active'
+                   AND (c.starts_at IS NULL OR c.starts_at<=NOW())
+                   AND (c.ends_at IS NULL OR c.ends_at>NOW())))
+           ORDER BY o.created_at FOR UPDATE OF o SKIP LOCKED LIMIT %s""",
         (MAX_ATTEMPTS, limit),
     ).fetchall()
     sent = failed = skipped = 0
@@ -84,6 +94,15 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
                    attempts=attempts+1,sent_at=NOW(),updated_at=NOW(),last_error=NULL
                    WHERE id=%s""", (recipient, row["id"]),
             )
+            if row.get("marketing_campaign_id"):
+                conn.execute(
+                    """INSERT INTO kfi_marketing_events
+                       (campaign_id,event_type,event_key,user_id,channel,metadata)
+                       VALUES (%s,'sent',%s,%s,'email',%s::jsonb)
+                       ON CONFLICT (event_key) DO NOTHING""",
+                    (row["marketing_campaign_id"], f"marketing-email-sent:{row['id']}",
+                     row["user_id"], json.dumps({"outbox_id": str(row["id"])})),
+                )
             sent += 1
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             attempts = int(row["attempts"]) + 1
