@@ -348,6 +348,11 @@ export default function AdminPage() {
             <article className="adminMetric"><small>Payments</small><strong>{operations.integrations?.payments ?? "Unknown"}</strong><small>Live payment processing switch</small></article>
             <article className="adminMetric"><small>Pesapal credentials</small><strong>{operations.integrations?.pesapal_credentials ?? "Unknown"}</strong><small>Credential presence only; secrets are never shown</small></article>
           </div>
+          <h4>Recent automated executions</h4>
+          <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Operation</th><th>Result</th><th>Started</th><th>Duration</th><th>Records</th><th>Diagnostic</th></tr></thead><tbody>
+            {(operations.automation?.latest_runs ?? []).map((run:any,index:number)=><tr key={index}><td>{run.operation}</td><td>{run.status}</td><td>{run.started_at ? new Date(run.started_at).toLocaleString() : "—"}</td><td>{Number(run.duration_ms ?? 0).toLocaleString()} ms</td><td>{run.records_processed ?? "—"}</td><td>{run.error_summary ?? "—"}</td></tr>)}
+          </tbody></table>{(operations.automation?.latest_runs ?? []).length===0&&<p className="empty">No persisted job executions yet. They will appear after the next scheduled run.</p>}</div>
+          <p className="fine">Scheduler telemetry: {operations.automation?.scheduler ?? "unknown"} · Worker telemetry: {operations.automation?.worker ?? "unknown"}</p>
           <h4>Data freshness</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Data stream</th><th>Last successful data update</th><th>Records</th></tr></thead><tbody>
             <tr><td>Fixture catalogue</td><td>{operations.fixtures?.last_updated ? new Date(operations.fixtures.last_updated).toLocaleString() : "No update recorded"}</td><td>{Number(operations.fixtures?.total ?? 0).toLocaleString()}</td></tr>
