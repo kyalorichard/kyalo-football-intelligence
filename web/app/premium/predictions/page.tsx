@@ -31,7 +31,11 @@ function marketValues(p: Forecast): { group: Market; label: string; value: strin
   return fields.flatMap(([group, label, key]) => {
     const alias: Record<string, string> = {
       p_home: "home_win", p_draw: "draw", p_away: "away_win",
-      p_over_2_5: "over_2_5", p_btts_yes: "btts_yes",
+      over_1_5: "p_over_1_5", over_2_5: "p_over_2_5",
+      under_2_5: "p_under_2_5", over_3_5: "p_over_3_5",
+      under_3_5: "p_under_3_5", btts_no: "p_btts_no",
+      home_or_draw: "p_home_or_draw", away_or_draw: "p_away_or_draw",
+      home_or_away: "p_home_or_away",
     };
     const value = p[key] ?? p[alias[key] ?? ""];
     return typeof value === "number" ? [{ group, label, value: pct(value) }] : [];
