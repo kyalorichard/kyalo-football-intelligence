@@ -69,6 +69,27 @@ pip install -r requirements.txt
 streamlit run app/streamlit_app.py
 ```
 
+## PostgreSQL setup and CSV migration
+
+1. Create a managed PostgreSQL database (for example, Supabase) and obtain its PostgreSQL connection string. Use the provider's pooled connection string if direct connections are restricted; keep SSL enabled.
+2. Add `DATABASE_URL` to Streamlit Community Cloud → App settings → Secrets:
+   ```toml
+   DATABASE_URL = "postgresql://..."
+   ```
+3. If you have existing KFI CSV files, place them in the local repository's `data/` directory and run:
+   ```bash
+   pip install -r requirements.txt
+   DATABASE_URL="postgresql://..." python scripts/migrate_csv_to_postgres.py
+   ```
+   On Windows PowerShell:
+   ```powershell
+   $env:DATABASE_URL = "postgresql://..."
+   python scripts/migrate_csv_to_postgres.py
+   ```
+4. The migration is repeatable: matching keys are upserted and the original CSV files are retained. Review the per-table row counts before switching production traffic.
+
+The migration script does not download data from a running Streamlit Cloud instance. If your only copy of the CSV files is inside an ephemeral cloud container, first export/download those files from the app or recover them from a local backup. Do not assume Streamlit Cloud's local filesystem is accessible to this migration command.
+
 ## Data and coverage caveats
 
 API-Football coverage differs by competition, season and data type. The provider's leagues endpoint includes coverage flags; the application must not interpret missing statistics as zero or imply that a global fixture pull represents all competitions. Check current coverage, plan limits, recommended call frequencies and data licensing before scaling collection or redistribution.
