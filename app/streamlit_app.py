@@ -37,103 +37,53 @@ st.set_page_config(
 
 st.markdown("""
 <style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
 :root {
-  --kfi-bg: #F3F6FA;
-  --kfi-panel: #FFFFFF;
-  --kfi-sidebar: #E8EEF5;
-  --kfi-line: #DCE4ED;
-  --kfi-ink: #172B4D;
-  --kfi-muted: #64748B;
-  --kfi-accent: #087F8C;
-  --kfi-accent-soft: #E4F3F4;
-  --kfi-gold: #C58B36;
+  --kfi-bg:#F7F9FB; --kfi-panel:#FFFFFF; --kfi-sidebar:#EEF3F7;
+  --kfi-line:#DCE4EC; --kfi-ink:#142236; --kfi-muted:#657487;
+  --kfi-navy:#0B3045; --kfi-green:#16803C; --kfi-blue:#3478D1;
+  --kfi-sky:#72B8DC; --kfi-soft:#EAF2F7;
+  --kfi-sans:'DM Sans',sans-serif; --kfi-display:'Manrope',sans-serif; --kfi-mono:'DM Mono',monospace;
 }
-html, body, [data-testid="stAppViewContainer"] {
-  background: var(--kfi-bg);
-  color: var(--kfi-ink);
-}
-[data-testid="stHeader"] { background: rgba(243,246,250,.92); }
-.block-container { padding-top: 1.8rem; padding-bottom: 3.5rem; max-width: 1540px; }
-[data-testid="stSidebar"] {
-  background: linear-gradient(180deg, #E8EEF5 0%, #F2F5F9 100%);
-  border-right: 1px solid var(--kfi-line);
-}
-[data-testid="stSidebar"] > div:first-child { padding-top: 1.5rem; }
-[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
-[data-testid="stSidebar"] label { color: #33465F; }
-.kfi-eyebrow {
-  color: var(--kfi-accent); font-size: .70rem; font-weight: 800;
-  letter-spacing: .17em; text-transform: uppercase; margin-bottom: .35rem;
-}
-.kfi-subtitle { color: var(--kfi-muted); font-size: .98rem; margin-top: -.55rem; }
-.kfi-card {
-  background: linear-gradient(145deg, #FFFFFF 0%, #F8FAFC 100%);
-  border: 1px solid var(--kfi-line); border-radius: 15px;
-  padding: 18px 20px; min-height: 112px;
-  box-shadow: 0 3px 12px rgba(23,43,77,.045);
-}
-.kfi-label { color: var(--kfi-muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; }
-.kfi-value { color: var(--kfi-ink); font-size: 1.72rem; font-weight: 800; margin-top: 8px; line-height: 1.15; }
-.kfi-note { color: var(--kfi-muted); font-size: .78rem; margin-top: 5px; }
-h1, h2, h3 { color: var(--kfi-ink); letter-spacing: -.035em; }
-h1 { font-weight: 800; }
-h2, h3 { font-weight: 750; }
-p, li { color: #33465F; }
-[data-testid="stMetric"] {
-  background: #FFFFFF; border: 1px solid var(--kfi-line);
-  border-radius: 14px; padding: 15px 17px;
-  box-shadow: 0 2px 8px rgba(23,43,77,.035);
-}
-[data-testid="stMetricLabel"] { color: var(--kfi-muted); font-weight: 650; }
-[data-testid="stMetricValue"] { color: var(--kfi-ink); font-weight: 800; }
-[data-testid="stMetricDelta"] { font-weight: 650; }
-.stButton > button, .stDownloadButton > button {
-  border-radius: 10px; border: 1px solid #087F8C;
-  background: #087F8C; color: #FFFFFF; font-weight: 700;
-  min-height: 2.65rem; transition: all .15s ease;
-}
-.stButton > button:hover, .stDownloadButton > button:hover {
-  background: #066874; border-color: #066874; color: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(8,127,140,.18);
-}
-[data-testid="stTextInput"] input, [data-testid="stNumberInput"] input,
-[data-testid="stDateInput"] input, [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
-  background: #FFFFFF; border-color: #CBD5E1; border-radius: 9px;
-}
-[data-testid="stDataFrame"], [data-testid="stTable"] {
-  border: 1px solid var(--kfi-line); border-radius: 12px; overflow: hidden;
-}
-[data-testid="stExpander"] {
-  background: #FFFFFF; border: 1px solid var(--kfi-line); border-radius: 12px;
-}
-[data-testid="stAlert"] { border-radius: 11px; }
-hr { border-color: var(--kfi-line); }
-[data-testid="stSidebar"] [data-testid="stRadio"] label {
-  border-radius: 8px; padding-top: .25rem; padding-bottom: .25rem;
-}
-@media (max-width: 768px) {
-  .block-container { padding-top: 1rem; padding-left: 1rem; padding-right: 1rem; }
-  .kfi-value { font-size: 1.4rem; }
-}
-
-.kfi-hero {
-  background: linear-gradient(115deg, #17324F 0%, #145A68 62%, #087F8C 100%);
-  border-radius: 20px; padding: 30px 34px; margin: 0 0 1.5rem;
-  color: #FFFFFF; box-shadow: 0 10px 26px rgba(23,50,79,.13);
-}
-.kfi-hero-kicker { color: #A7E1DD; font-size: .7rem; font-weight: 800; letter-spacing: .18em; }
-.kfi-hero-title { color: #FFFFFF; font-size: clamp(1.7rem, 3vw, 2.5rem); font-weight: 850; letter-spacing: -.045em; margin-top: .65rem; }
-.kfi-hero-copy { color: #E3F0F3; font-size: .98rem; max-width: 720px; margin-top: .55rem; line-height: 1.6; }
-.kfi-hero-foot { color: #C4E6E6; font-size: .67rem; font-weight: 750; letter-spacing: .08em; margin-top: 1.25rem; }
-.kfi-fixture-card {
-  background: #FFFFFF; border: 1px solid #DCE4ED; border-radius: 14px;
-  padding: 16px 17px; min-height: 118px; margin-bottom: 12px;
-  box-shadow: 0 3px 12px rgba(23,43,77,.045);
-}
-.kfi-fixture-meta { color: #087F8C; font-size: .68rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
-.kfi-fixture-teams { color: #172B4D; font-size: 1rem; font-weight: 800; margin-top: 13px; line-height: 1.35; }
-.kfi-fixture-teams span { color: #94A3B8; font-size: .75rem; font-weight: 650; padding: 0 4px; }
-.kfi-fixture-time { color: #64748B; font-size: .75rem; margin-top: 9px; }
+html,body,[data-testid="stAppViewContainer"]{background:var(--kfi-bg);color:var(--kfi-ink);font-family:var(--kfi-sans)}
+[data-testid="stHeader"]{background:rgba(247,249,251,.94)}
+.block-container{padding-top:1.7rem;padding-bottom:3.5rem;max-width:1500px}
+[data-testid="stSidebar"]{background:linear-gradient(180deg,#EEF3F7 0%,#F7F9FB 100%);border-right:1px solid var(--kfi-line)}
+[data-testid="stSidebar"]>div:first-child{padding-top:1.4rem}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,[data-testid="stSidebar"] label{color:#405368}
+.kfi-eyebrow{color:var(--kfi-green);font:700 .68rem var(--kfi-mono);letter-spacing:.16em;text-transform:uppercase;margin-bottom:.45rem}
+.kfi-subtitle{color:var(--kfi-muted);font-size:.98rem;margin-top:-.55rem}
+h1,h2,h3{color:var(--kfi-navy);font-family:var(--kfi-display);letter-spacing:-.035em}
+h1{font-weight:800}h2,h3{font-weight:750}
+p,li{color:#405368}
+.kfi-card{background:linear-gradient(145deg,#fff 0%,#F8FAFC 100%);border:1px solid var(--kfi-line);border-radius:12px;padding:18px 20px;min-height:112px;box-shadow:0 4px 15px rgba(11,48,69,.045)}
+.kfi-label{color:var(--kfi-muted);font:600 .68rem var(--kfi-mono);text-transform:uppercase;letter-spacing:.09em}
+.kfi-value{color:var(--kfi-navy);font:800 1.72rem var(--kfi-display);margin-top:8px;line-height:1.15}
+.kfi-note{color:var(--kfi-muted);font-size:.78rem;margin-top:5px}
+[data-testid="stMetric"]{background:#fff;border:1px solid var(--kfi-line);border-radius:11px;padding:14px 16px;box-shadow:0 3px 12px rgba(11,48,69,.035)}
+[data-testid="stMetricLabel"]{color:var(--kfi-muted);font-weight:650}
+[data-testid="stMetricValue"]{color:var(--kfi-navy);font-family:var(--kfi-display);font-weight:800}
+[data-testid="stMetricDelta"]{font-weight:650}
+.stButton>button,.stDownloadButton>button{border-radius:4px;border:1px solid var(--kfi-green);background:var(--kfi-green);color:#fff;font-weight:700;min-height:2.65rem;transition:all .16s ease}
+.stButton>button:hover,.stDownloadButton>button:hover{background:#116B32;border-color:#116B32;color:#fff;box-shadow:0 5px 14px rgba(22,128,60,.16);transform:translateY(-1px)}
+[data-testid="stTextInput"] input,[data-testid="stNumberInput"] input,[data-testid="stDateInput"] input,[data-testid="stSelectbox"] div[data-baseweb="select"]>div{background:#fff;border-color:#CBD6E0;border-radius:5px}
+[data-testid="stDataFrame"],[data-testid="stTable"]{border:1px solid var(--kfi-line);border-radius:9px;overflow:hidden}
+[data-testid="stExpander"]{background:#fff;border:1px solid var(--kfi-line);border-radius:9px}
+[data-testid="stAlert"]{border-radius:8px}
+hr{border-color:var(--kfi-line)}
+[data-testid="stSidebar"] [data-testid="stRadio"] label{border-radius:5px;padding-top:.28rem;padding-bottom:.28rem}
+.kfi-hero{background:linear-gradient(112deg,#0B3045 0%,#164B68 68%,#3478D1 100%);border-radius:8px;padding:30px 34px;margin:0 0 1.5rem;color:#fff;box-shadow:0 10px 26px rgba(11,48,69,.13)}
+.kfi-hero-kicker{color:#A9D7EA;font:700 .68rem var(--kfi-mono);letter-spacing:.17em}
+.kfi-hero-title{color:#fff;font:800 clamp(1.7rem,3vw,2.5rem) var(--kfi-display);letter-spacing:-.045em;margin-top:.65rem}
+.kfi-hero-copy{color:#E3EDF4;font-size:.98rem;max-width:720px;margin-top:.55rem;line-height:1.65}
+.kfi-hero-foot{color:#B9D9E8;font:600 .65rem var(--kfi-mono);letter-spacing:.08em;margin-top:1.25rem}
+.kfi-fixture-card{background:#fff;border:1px solid var(--kfi-line);border-radius:9px;padding:16px 17px;min-height:118px;margin-bottom:12px;box-shadow:0 3px 12px rgba(11,48,69,.045)}
+.kfi-fixture-meta{color:var(--kfi-green);font:700 .66rem var(--kfi-mono);letter-spacing:.07em;text-transform:uppercase}
+.kfi-fixture-teams{color:var(--kfi-navy);font:800 1rem var(--kfi-display);margin-top:13px;line-height:1.4}
+.kfi-fixture-teams span{color:#94A3B8;font-size:.75rem;font-weight:650;padding:0 4px}
+.kfi-fixture-time{color:var(--kfi-muted);font-size:.75rem;margin-top:9px}
+@media(max-width:768px){.block-container{padding-top:1rem;padding-left:1rem;padding-right:1rem}.kfi-value{font-size:1.4rem}.kfi-hero{padding:23px 20px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1240,7 +1190,7 @@ elif page == "Model validation":
 
 elif page == "Model performance":
     st.subheader("Model performance and calibration centre")
-    st.caption("Compare four model variants on identical chronological test fixtures, including a stronger Bayesian-style team-strength shrinkage variant. Inspect probability reliability and fit calibration transforms using an earlier calibration window followed by a later holdout window.")
+    st.caption("Compare all four variants on identical chronological fixtures. Review sample sizes, uncertainty around reliability bins, and Home/Draw/Away calibration. Calibration transforms are fitted on an earlier window and assessed on a later holdout.")
     st.warning("Calibration diagnostics are meaningful only with sufficient independent historical forecasts. The current calibration is trained on the earlier portion of walk-forward predictions and evaluated on a later holdout; it is not fitted to the same observations used for its reported holdout scores.")
 
     max_test_perf = st.slider("Maximum historical test fixtures", min_value=30, max_value=500, value=150, step=10, key="perf_max_test")
@@ -1262,8 +1212,15 @@ elif page == "Model performance":
 
     summary = st.session_state.get("kfi_model_comparison_summary")
     forecasts = st.session_state.get("kfi_model_comparison_forecasts")
+    expected_variants = 4
+    if summary is not None and not summary.empty and len(summary) != expected_variants:
+        st.session_state.pop("kfi_model_comparison_summary", None)
+        st.session_state.pop("kfi_model_comparison_forecasts", None)
+        summary, forecasts = None, None
+        st.info("The saved benchmark predates the four-variant comparison. Run the comparison again to refresh all results.")
     if summary is not None and not summary.empty and forecasts is not None and not forecasts.empty:
         st.markdown("### Side-by-side model benchmark")
+        st.caption(f"Common chronological evaluation set · {int(summary['n_test'].min()):,} matched fixtures per model · {pd.to_datetime(forecasts['date']).min():%d %b %Y} to {pd.to_datetime(forecasts['date']).max():%d %b %Y}")
         st.dataframe(summary.style.format({"brier": "{:.4f}", "log_loss": "{:.4f}", "accuracy": "{:.1%}"}), hide_index=True, use_container_width=True)
         metric_choice = st.selectbox("Compare models by metric", ["brier", "log_loss", "accuracy"], key="perf_metric")
         fig = px.bar(summary, x="model", y=metric_choice, color="model", title=f"Model comparison — {metric_choice}")
@@ -1280,12 +1237,19 @@ elif page == "Model performance":
             curve = reliability[reliability["outcome"] == outcome_choice]
             if not curve.empty:
                 fig = go.Figure()
-                fig.add_trace(go.Scatter(x=curve["mean_predicted"], y=curve["observed_rate"], mode="lines+markers", name="Observed reliability"))
+                fig.add_trace(go.Scatter(
+                    x=curve["mean_predicted"], y=curve["observed_rate"], mode="lines+markers",
+                    name="Observed reliability",
+                    error_y=dict(type="data", symmetric=False,
+                                 array=(curve["ci_high"] - curve["observed_rate"]).clip(lower=0),
+                                 arrayminus=(curve["observed_rate"] - curve["ci_low"]).clip(lower=0),
+                                 visible=True)
+                ))
                 fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dash"), name="Perfect calibration"))
                 fig.update_layout(template="plotly_white", height=380, xaxis_title="Mean predicted probability", yaxis_title="Observed event frequency", xaxis=dict(range=[0, 1], tickformat=".0%"), yaxis=dict(range=[0, 1], tickformat=".0%"))
                 st.plotly_chart(fig, use_container_width=True)
-                st.dataframe(curve.style.format({"mean_predicted": "{:.1%}", "observed_rate": "{:.1%}"}), hide_index=True, use_container_width=True)
-            st.caption("Each curve is one-vs-rest: for example, home win versus all other outcomes. Sparse bins can be noisy; always inspect the observation count.")
+                st.dataframe(curve.style.format({"mean_predicted": "{:.1%}", "observed_rate": "{:.1%}", "ci_low": "{:.1%}", "ci_high": "{:.1%}"}), hide_index=True, use_container_width=True)
+            st.caption("Each curve is one-vs-rest. Error bars show 95% Wilson confidence intervals for the observed event rate; bins with small n remain highly uncertain. Inspect n before drawing conclusions.")
         st.download_button("Download all model comparison forecasts", forecasts.to_csv(index=False), file_name="kfi_model_comparison_forecasts.csv", mime="text/csv")
         st.caption(f"Saved {st.session_state.get('kfi_performance_saved_n', 0):,} forecast records to the local performance history for this app instance.")
 
