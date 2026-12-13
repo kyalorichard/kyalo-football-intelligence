@@ -16,6 +16,9 @@ on:
       - "database/**"
       - ".github/workflows/commercial-platform.yml"
 
+permissions:
+  contents: write
+
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -44,7 +47,17 @@ jobs:
         with:
           node-version: "20"
       - name: Install dependencies
-        run: npm install
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "Add audited web dependency lockfile"
+            git push
+          fi
       - name: Capture dependency audit and lockfile
         if: always()
         run: |
