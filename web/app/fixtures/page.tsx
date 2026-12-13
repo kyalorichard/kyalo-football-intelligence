@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import AdSlot from "@/components/AdSlot";
 
 type Fixture = {
   fixture_id?: string | number;
@@ -102,6 +103,7 @@ export default function FixturesPage() {
       <label>To<input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></label>
       <button type="submit" className="checkoutButton">Search fixtures</button>
     </form>
+    <AdSlot placement="fixtures" />
     <div className="fixtureResultsHead"><strong>{total.toLocaleString()} fixtures found</strong><span>Showing up to 100 results</span></div>
     {loading ? <div className="empty"><h3>Loading fixtures…</h3><p>Searching the KFI catalogue.</p></div> :
       error ? <div className="empty"><h3>Fixture catalogue unavailable</h3><p>{error}</p></div> :
