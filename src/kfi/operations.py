@@ -45,33 +45,32 @@ def tracked_operation(operation: str):
                     import os
                     import psycopg
                     url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
-                    if not url:
-                        return
-                    with psycopg.connect(url, connect_timeout=8) as conn:
-                        with conn.cursor() as cur:
-                            cur.execute("""
-                                CREATE TABLE IF NOT EXISTS kfi_operation_runs (
-                                    id BIGSERIAL PRIMARY KEY,
-                                    service TEXT NOT NULL,
-                                    operation TEXT NOT NULL,
-                                    status TEXT NOT NULL CHECK (status IN ('success','failed')),
-                                    started_at TIMESTAMPTZ NOT NULL,
-                                    finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                                    duration_ms BIGINT NOT NULL DEFAULT 0,
-                                    records_processed BIGINT,
-                                    details JSONB NOT NULL DEFAULT '{}'::jsonb,
-                                    error_summary TEXT
-                                )
-                            """)
-                            cur.execute("""
-                                INSERT INTO kfi_operation_runs
-                                  (service, operation, status, started_at, finished_at,
-                                   duration_ms, records_processed, details, error_summary)
-                                VALUES ('github-actions', %s, %s, %s, NOW(), %s, %s, %s::jsonb, %s)
-                            """, (
-                                operation, status, started, duration_ms, records_processed,
-                                json.dumps(details, default=str)[:12000], error_summary
-                            ))
+                    if url:
+                        with psycopg.connect(url, connect_timeout=8) as conn:
+                            with conn.cursor() as cur:
+                                cur.execute("""
+                                    CREATE TABLE IF NOT EXISTS kfi_operation_runs (
+                                        id BIGSERIAL PRIMARY KEY,
+                                        service TEXT NOT NULL,
+                                        operation TEXT NOT NULL,
+                                        status TEXT NOT NULL CHECK (status IN ('success','failed')),
+                                        started_at TIMESTAMPTZ NOT NULL,
+                                        finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                                        duration_ms BIGINT NOT NULL DEFAULT 0,
+                                        records_processed BIGINT,
+                                        details JSONB NOT NULL DEFAULT '{}'::jsonb,
+                                        error_summary TEXT
+                                    )
+                                """)
+                                cur.execute("""
+                                    INSERT INTO kfi_operation_runs
+                                      (service, operation, status, started_at, finished_at,
+                                       duration_ms, records_processed, details, error_summary)
+                                    VALUES ('github-actions', %s, %s, %s, NOW(), %s, %s, %s::jsonb, %s)
+                                """, (
+                                    operation, status, started, duration_ms, records_processed,
+                                    json.dumps(details, default=str)[:12000], error_summary
+                                ))
                 except Exception:
                     LOG.exception("Could not persist operational telemetry for %s", operation)
         return wrapped
