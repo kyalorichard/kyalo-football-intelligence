@@ -72,6 +72,34 @@ class PredictionLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.loc["pred-stats", "actual_total_corners"], 11)
         self.assertEqual(ledger.loc["pred-stats", "actual_total_yellow_cards"], 3)
 
+    def test_reconciliation_updates_actuals_when_provider_corrects_a_result(self):
+        storage.save_prediction_records([self.record("pred-corrected", 104)])
+        initial = pd.DataFrame([{
+            "fixture_id": 104, "status": "FT", "home_goals": 1, "away_goals": 0,
+        }])
+        corrected = pd.DataFrame([{
+            "fixture_id": 104, "status": "FT", "home_goals": 1, "away_goals": 2,
+        }])
+
+        self.assertEqual(storage.reconcile_prediction_records(initial), 1)
+        self.assertEqual(storage.reconcile_prediction_records(corrected), 0)
+        ledger = storage.load_prediction_records().set_index("prediction_id")
+        self.assertEqual(ledger.loc["pred-corrected", "actual_1x2"], "Away")
+        self.assertEqual(ledger.loc["pred-corrected", "actual_correct_score"], "1-2")
+        self.assertTrue(bool(ledger.loc["pred-corrected", "actual_btts_yes"]))
+
+    def test_duplicate_completed_fixture_rows_use_last_provider_record(self):
+        storage.save_prediction_records([self.record("pred-duplicate", 105)])
+        fixtures = pd.DataFrame([
+            {"fixture_id": 105, "status": "FT", "home_goals": 2, "away_goals": 0},
+            {"fixture_id": 105, "status": "FT", "home_goals": 0, "away_goals": 3},
+        ])
+
+        self.assertEqual(storage.reconcile_prediction_records(fixtures), 1)
+        ledger = storage.load_prediction_records().set_index("prediction_id")
+        self.assertEqual(ledger.loc["pred-duplicate", "actual_1x2"], "Away")
+        self.assertEqual(ledger.loc["pred-duplicate", "actual_correct_score"], "0-3")
+
     def test_reconciliation_is_idempotent(self):
         storage.save_prediction_records([self.record("pred-1", 101)])
         fixtures = pd.DataFrame([
