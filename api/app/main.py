@@ -2745,8 +2745,35 @@ def update_platform_setting(setting_key: str, request: PlatformSettingUpdate, ad
 
 @app.get("/ready")
 def readiness(conn=Depends(db_connection)):
-    """Readiness probe: checks database connectivity and reports optional integrations safely."""
+    """Readiness probe: verify PostgreSQL and the schema required by API workflows."""
     conn.execute("SELECT 1").fetchone()
+    required_tables = [
+        "kfi_fixtures", "kfi_prediction_ledger",
+        "kfi_subscriptions", "kfi_payment_orders", "kfi_admin_users",
+        "kfi_service_catalog", "kfi_notifications", "kfi_email_outbox",
+        "kfi_ad_campaigns", "kfi_ad_events", "kfi_marketing_campaigns",
+        "kfi_marketing_events", "kfi_marketing_preferences",
+        "kfi_referral_codes", "kfi_referral_redemptions",
+    ]
+    rows = conn.execute(
+        """SELECT table_name FROM information_schema.tables
+           WHERE table_schema = 'public' AND table_name = ANY(%s)""",
+        (required_tables,),
+    ).fetchall()
+    present_tables = {
+        row["table_name"] if isinstance(row, dict) else row[0]
+        for row in rows
+    }
+    missing_tables = sorted(set(required_tables) - present_tables)
+    if missing_tables:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": "Database is reachable, but required KFI tables are missing. Apply the outstanding migrations and run the fixture/prediction bootstrap.",
+                "missing_tables": missing_tables,
+            },
+        )
+
     auth_configured = bool(settings.supabase_url and settings.supabase_anon_key)
     pesapal_configured = bool(
         settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id
@@ -2757,8 +2784,10 @@ def readiness(conn=Depends(db_connection)):
         "version": settings.app_version,
         "checks": {
             "database": "ok",
+            "database_schema": "ok",
             "authentication": "configured" if auth_configured else "not_configured",
             "payments": ("configured" if pesapal_configured else "not_configured") if settings.payments_enabled else "disabled",
         },
+        "required_tables": len(required_tables),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
