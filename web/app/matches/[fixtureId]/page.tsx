@@ -81,7 +81,7 @@ export default function MatchDetailPage() {
     ["Yellow cards Over 2.5", prediction.yellow_over_2_5],
     ["Yellow cards Over 3.5", prediction.yellow_over_3_5],
     ["Yellow cards Over 4.5", prediction.yellow_over_4_5],
-  ].filter(([, value]) => typeof value === "number") : [];
+  ] as [string, unknown][]).filter(([, value]) => typeof value === "number") : [];
 
   return <main className="section pageSection matchPage">
     <a className="brand" href="/">KFI<span>●</span></a>
