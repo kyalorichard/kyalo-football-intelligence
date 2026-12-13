@@ -735,6 +735,20 @@ class MarketingUnsubscribeRequest(BaseModel):
     token: str
 
 
+class ReferralCodeAdminUpdate(BaseModel):
+    status: str | None = None
+    reward_type: str | None = None
+    reward_value: int | None = None
+    max_redemptions: int | None = None
+    expires_at: datetime | None = None
+
+
+class ReferralRewardDecision(BaseModel):
+    status: str
+    fulfillment_reference: str | None = None
+    review_note: str | None = None
+
+
 class AdminServiceUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -1426,6 +1440,79 @@ def admin_referral_overview(
            GROUP BY rc.id ORDER BY rc.created_at DESC LIMIT 300"""
     ).fetchall()
     return {"items":[dict(row) for row in codes]}
+
+
+@app.patch("/v1/admin/referrals/{referral_code_id}")
+def admin_update_referral_code(
+    referral_code_id: uuid.UUID, request: ReferralCodeAdminUpdate,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one referral-code field to update.")
+    if "status" in changes and changes["status"] not in {"active", "paused", "expired"}:
+        raise HTTPException(status_code=422, detail="Referral code status must be active, paused or expired.")
+    if "reward_type" in changes and changes["reward_type"] not in {"none", "discount", "membership_days", "credit"}:
+        raise HTTPException(status_code=422, detail="Unsupported referral reward type.")
+    if "reward_value" in changes and (changes["reward_value"] < 0 or changes["reward_value"] > 1000000):
+        raise HTTPException(status_code=422, detail="Reward value must be between 0 and 1,000,000.")
+    if "max_redemptions" in changes and changes["max_redemptions"] is not None and changes["max_redemptions"] < 1:
+        raise HTTPException(status_code=422, detail="Maximum redemptions must be at least one.")
+    if changes.get("reward_type") == "none":
+        changes["reward_value"] = 0
+    if changes.get("reward_type") in {"discount", "membership_days", "credit"} and changes.get("reward_value", 0) < 1:
+        raise HTTPException(status_code=422, detail="Configured rewards require a positive reward value.")
+    allowed = {"status", "reward_type", "reward_value", "max_redemptions", "expires_at"}
+    assignments = [field + "=%s" for field in changes if field in allowed]
+    values = [changes[field] for field in changes if field in allowed]
+    row = conn.execute(
+        "UPDATE kfi_referral_codes SET " + ", ".join(assignments) +
+        " WHERE id=%s RETURNING id,code,status,reward_type,reward_value,max_redemptions,redemption_count,expires_at",
+        (*values, referral_code_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Referral code not found.")
+    _admin_audit(conn, admin, "referral.code_updated", "referral_code", str(referral_code_id),
+                 {key: str(value) if isinstance(value, datetime) else value for key, value in changes.items()})
+    conn.commit()
+    return dict(row)
+
+
+@app.patch("/v1/admin/referral-redemptions/{redemption_id}")
+def admin_decide_referral_reward(
+    redemption_id: uuid.UUID, request: ReferralRewardDecision,
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")),
+    conn=Depends(db_connection),
+):
+    if request.status not in {"rewarded", "rejected"}:
+        raise HTTPException(status_code=422, detail="Reward decision must be rewarded or rejected.")
+    reference = (request.fulfillment_reference or "").strip()
+    if request.status == "rewarded" and (not reference or len(reference) > 180):
+        raise HTTPException(status_code=422, detail="A fulfilment reference of 1 to 180 characters is required.")
+    if request.review_note and len(request.review_note) > 2000:
+        raise HTTPException(status_code=422, detail="Review note cannot exceed 2,000 characters.")
+    row = conn.execute(
+        """UPDATE kfi_referral_redemptions rr
+           SET status=%s, reward_issued_at=CASE WHEN %s='rewarded' THEN NOW() ELSE NULL END,
+               reward_issued_by=%s, reward_fulfillment_reference=%s,
+               reward_review_note=%s
+           FROM kfi_referral_codes rc
+           WHERE rr.id=%s AND rr.referral_code_id=rc.id
+             AND rr.status='qualified' AND rc.reward_type <> 'none'
+           RETURNING rr.id,rr.referral_code_id,rr.referred_user_id,rr.status,
+                     rr.reward_issued_at,rr.reward_fulfillment_reference,
+                     rr.reward_review_note""",
+        (request.status, request.status, admin.id, reference or None,
+         request.review_note, redemption_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=409, detail="Only qualified referrals with a configured reward can be fulfilled or rejected.")
+    _admin_audit(conn, admin, "referral.reward_" + request.status, "referral_redemption",
+                 str(redemption_id), {"fulfillment_reference": reference or None,
+                                      "review_note": request.review_note})
+    conn.commit()
+    return dict(row)
 
 
 @app.post("/v1/account/cancellation-requests", status_code=201)
