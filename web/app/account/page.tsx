@@ -43,7 +43,7 @@ export default function AccountPage() {
   const [cancellationReason, setCancellationReason] = useState("");
   const [refundPaymentId, setRefundPaymentId] = useState("");
   const [refundReason, setRefundReason] = useState("");
-  const [marketingPreferences, setMarketingPreferences] = useState<MarketingPreferences>({ email_marketing_opt_in: false, push_marketing_opt_in: false, in_app_marketing_opt_in: true });
+  const [marketingPreferences, setMarketingPreferences] = useState<MarketingPreferences>({ email_marketing_opt_in: false, push_marketing_opt_in: false, in_app_marketing_opt_in: false });
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     if (!API || !token) throw new Error("Your account service is not configured. Please try again later.");
