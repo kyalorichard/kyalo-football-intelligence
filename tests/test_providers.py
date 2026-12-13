@@ -26,14 +26,17 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(row["data_source"], "openfootball")
         self.assertIsNone(row["venue"])
 
-    def test_default_catalogue_covers_five_seasons(self):
+    def test_default_catalogue_is_limited_to_current_season(self):
+        from datetime import date
         from unittest.mock import patch
         with patch("kfi.providers._setting", return_value=""):
             urls = OpenFootballClient.dataset_urls()
+        current_start = date.today().year if date.today().month >= 7 else date.today().year - 1
+        current_season = f"{current_start}-{str(current_start + 1)[-2:]}"
         seasons = sorted({url.split("/")[-2] for url in urls})
-        self.assertEqual(seasons, ["2022-23", "2023-24", "2024-25", "2025-26", "2026-27"])
-        self.assertIn("2024-25/uefa.cl.json", "\n".join(urls))
-        self.assertIn("2024-25/eg.1.json", "\n".join(urls))
+        self.assertEqual(seasons, [current_season])
+        self.assertTrue(urls)
+        self.assertTrue(all(current_season in url for url in urls))
 
     def test_openfootball_accepts_root_list_payload(self):
         client = OpenFootballClient()
