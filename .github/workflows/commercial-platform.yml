@@ -1,4 +1,5 @@
 name: KFI commercial platform checks
+# Lockfile is committed; web CI now uses deterministic npm ci installs.
 
 on:
   pull_request:
