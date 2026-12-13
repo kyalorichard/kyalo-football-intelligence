@@ -790,14 +790,14 @@ def record_ad_click(campaign_id: uuid.UUID, conn=Depends(db_connection)):
            WHERE id = %s AND status = 'active'
              AND (starts_at IS NULL OR starts_at <= NOW())
              AND (ends_at IS NULL OR ends_at > NOW())
-           RETURNING id""",
+           RETURNING id, placement""",
         (campaign_id,),
     ).fetchone()
     if row:
         conn.execute(
             """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
-               VALUES (%s,'click',%s,'unknown') ON CONFLICT(event_key) DO NOTHING""",
-            (campaign_id, f"click:{uuid.uuid4()}"),
+               VALUES (%s,'click',%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+            (campaign_id, f"click:{uuid.uuid4()}", row["placement"]),
         )
     conn.commit()
     return {"recorded": bool(row)}
