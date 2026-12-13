@@ -1887,6 +1887,7 @@ async def create_checkout(
         raise HTTPException(status_code=503, detail="Pesapal IPN registration is not configured.")
 
     referral = None
+    existing_referral = None
     if request.referral_code and request.referral_code.strip():
         referral = conn.execute(
             """SELECT id,owner_user_id,status,max_redemptions,redemption_count,expires_at
@@ -1900,10 +1901,10 @@ async def create_checkout(
         if referral["expires_at"] and referral["expires_at"] <= datetime.now(timezone.utc):
             raise HTTPException(status_code=422, detail="This referral code has expired.")
         existing_referral = conn.execute(
-            "SELECT id FROM kfi_referral_redemptions WHERE referred_user_id=%s",
+            "SELECT id,status FROM kfi_referral_redemptions WHERE referred_user_id=%s",
             (user.id,),
         ).fetchone()
-        if existing_referral:
+        if existing_referral and existing_referral["status"] != "rejected":
             raise HTTPException(status_code=409, detail="A referral has already been recorded for this account.")
         pending_count = conn.execute(
             "SELECT COUNT(*) AS total FROM kfi_referral_redemptions WHERE referral_code_id=%s AND status='pending'",
@@ -1932,7 +1933,14 @@ async def create_checkout(
            VALUES (%s, %s, 'pesapal', %s, %s, %s, 'KES', 'pending', NOW(), NOW())""",
         (order_id, user.id, tx_ref, plan, amount * 100),
     )
-    if referral:
+    if referral and existing_referral:
+        conn.execute(
+            """UPDATE kfi_referral_redemptions SET referral_code_id=%s,
+               qualifying_payment_order_id=%s,status='pending',created_at=NOW()
+               WHERE id=%s""",
+            (referral["id"],order_id,existing_referral["id"]),
+        )
+    elif referral:
         conn.execute(
             """INSERT INTO kfi_referral_redemptions
                (referral_code_id,referred_user_id,qualifying_payment_order_id,status)
