@@ -40,3 +40,25 @@ def save_stats(rows):
 
 def load_stats():
     return pd.read_csv(STATS) if STATS.exists() else pd.DataFrame()
+
+
+# Backtest history is stored locally for convenience. Streamlit Community Cloud
+# files are ephemeral; use a managed database for durable production tracking.
+PERFORMANCE = DATA / "model_performance_history.csv"
+
+
+def save_performance_records(records):
+    incoming = pd.DataFrame(records)
+    if incoming.empty:
+        return 0
+    old = pd.read_csv(PERFORMANCE) if PERFORMANCE.exists() else pd.DataFrame()
+    merged = pd.concat([old, incoming], ignore_index=True)
+    keys = [c for c in ["model", "fixture_id", "date"] if c in merged.columns]
+    if keys:
+        merged = merged.drop_duplicates(keys, keep="last")
+    merged.to_csv(PERFORMANCE, index=False)
+    return len(incoming)
+
+
+def load_performance_records():
+    return pd.read_csv(PERFORMANCE) if PERFORMANCE.exists() else pd.DataFrame()
