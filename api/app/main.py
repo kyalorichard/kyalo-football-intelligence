@@ -28,7 +28,6 @@ class Settings(BaseSettings):
     flutterwave_base_url: str = "https://api.flutterwave.com/v3"
     web_base_url: str = "http://localhost:3000"
     plan_prices_kes_json: str = "{}"
-    flutterwave_plan_ids_json: str = "{}"
 
 
 settings = Settings()
@@ -214,8 +213,8 @@ async def create_checkout(
 
     tx_ref = f"KFI-{uuid.uuid4().hex}"
     order_id = str(uuid.uuid4())
-    plan_ids = _json_setting(settings.flutterwave_plan_ids_json)
-    payment_plan_id = plan_ids.get(plan)
+    if not user.email:
+        raise HTTPException(status_code=400, detail="Your account needs a verified email before checkout.")
     payload = {
         "tx_ref": tx_ref,
         "amount": amount,
@@ -227,10 +226,9 @@ async def create_checkout(
         "configuration": {"session_duration": 30, "max_retry_attempt": 3},
         "meta": {"kfi_order_id": order_id, "kfi_user_id": user.id, "kfi_plan": plan},
     }
-    # Add a recurring plan only after Flutterwave has provisioned and confirmed
-    # a KES-denominated plan for this Kenyan merchant account.
-    if payment_plan_id:
-        payload["payment_plan"] = int(payment_plan_id)
+    # KES recurring plan support is not assumed. Initial memberships are
+    # one-month terms with manual renewal until the merchant account is
+    # approved for KES-denominated card recurring plans.
 
     conn.execute(
         """INSERT INTO kfi_payment_orders
@@ -370,6 +368,11 @@ async def flutterwave_webhook(request: Request, conn=Depends(db_connection)):
         and float(verified.get("amount", 0)) >= expected_amount
     )
     if not valid:
+        if tx_ref and verified.get("status") in {"failed", "cancelled"}:
+            conn.execute(
+                "UPDATE kfi_payment_orders SET status = 'failed', updated_at = NOW() WHERE tx_ref = %s AND status = 'pending'",
+                (tx_ref,),
+            )
         conn.execute(
             """UPDATE kfi_payment_events SET processing_status = 'failed',
                processed_at = NOW() WHERE provider = 'flutterwave' AND provider_event_id = %s""",
