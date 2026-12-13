@@ -43,3 +43,23 @@ The account page displays current membership status and expiry, payment history,
 - The API filters all billing queries by the authenticated Supabase user ID; a customer cannot pass another user's ID to retrieve records.
 - The account billing page requires migrations 001 and 002 for subscriptions and payment orders. Support ticket functions additionally require migration 004.
 - No refund, cancellation, recurring renewal, card storage, or payment-method editing has been added.
+
+
+## Customer notification centre
+
+Migration `005_customer_notifications.sql` adds durable, customer-scoped in-app notifications. Apply it after migrations 001-004.
+
+### Included events and customer actions
+
+- A payment confirmation notification is created only after the Pesapal IPN handler has queried Pesapal and validated the paid transaction.
+- A support-reply notification is created when an administrator sends a reply to a customer's ticket.
+- Customers can list their latest 50 notifications, see the unread count, mark an individual notification as read, or mark all notifications as read.
+- Notification queries and updates are scoped to the authenticated Supabase user ID. The browser cannot request or update another customer's notifications.
+- Event keys make payment confirmation notification creation idempotent when a provider webhook is retried.
+
+### Boundaries
+
+- Notifications are currently in-app only. Email, SMS, push and WhatsApp delivery are not configured.
+- Subscription expiry and renewal notification types are reserved in the schema, but automated reminder scheduling and delivery are not implemented. A scheduled job and reminder policy must be added before these are advertised as active.
+- This is not a real-time push service; the account page loads notifications when opened.
+- The account notification centre requires migration 005 in addition to the existing account and support migrations.
