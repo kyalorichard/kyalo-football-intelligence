@@ -13,6 +13,8 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - Four-variant walk-forward forecast benchmark includes a stronger team-strength shrinkage ablation (prior strength 10 versus 5), tested on the same chronological fixtures as existing variants.
 - Scientific laboratory: descriptive match-goal distributions.
 - Model validation: chronological expanding-window, competition-specific backtest with multiclass Brier score, log loss and accuracy.
+- Forecast snapshots carry an explicit model version, active model specification, calibration status, training-data cutoff and per-market availability metadata. The Prediction Centre displays the model version and data cutoff alongside probabilities; unavailable corners/cards markets remain explicitly unavailable rather than inferred as zero.
+- Calibration experiments split strictly between distinct kickoff timestamps, keeping simultaneous fixtures together and preventing timestamp overlap between calibration and later holdout samples.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
 - Multi-provider fixture/result ingestion through OpenFootball, football-data.org and the retained opt-in API-Football adapter.
 - Corners/cards count distributions using Poisson or moment-matched Negative Binomial only when at least 20 fixture-level observations are available. These are global descriptive baselines, not yet team-specific or calibrated.
