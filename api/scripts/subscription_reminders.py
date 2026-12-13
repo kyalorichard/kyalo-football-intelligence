@@ -1,9 +1,10 @@
-"""Create idempotent in-app reminders for upcoming KFI subscription expiry.
+"""Process subscription expiry, in-app reminders and queued email events.
 
-Run once daily, for example with a managed scheduler:
+Run once daily in UTC:
     DATABASE_URL=... PYTHONPATH=api python api/scripts/subscription_reminders.py
 
-This job does not send email/SMS or charge/renew subscriptions.
+This job does not charge customers or automatically renew subscriptions.
+Expiry emails are queued for the separate email_outbox_worker.
 """
 from __future__ import annotations
 
