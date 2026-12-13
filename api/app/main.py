@@ -1801,17 +1801,17 @@ def request_payment_refund(
         raise HTTPException(status_code=404, detail="Payment order not found.")
     if payment["status"] != "paid":
         raise HTTPException(status_code=409, detail="Only confirmed paid transactions can be submitted for refund review.")
-    existing = conn.execute(
-        "SELECT id FROM kfi_refund_requests WHERE payment_order_id=%s",
-        (request.payment_order_id,),
-    ).fetchone()
-    if existing:
-        raise HTTPException(status_code=409, detail="A refund request already exists for this payment.")
+    # The unique payment_order_id constraint is the concurrency authority:
+    # two simultaneous requests cannot create duplicate refund reviews.
     row = conn.execute(
         """INSERT INTO kfi_refund_requests(user_id,payment_order_id,reason)
-           VALUES (%s,%s,%s) RETURNING id,status,created_at""",
+           VALUES (%s,%s,%s)
+           ON CONFLICT (payment_order_id) DO NOTHING
+           RETURNING id,status,created_at""",
         (user.id, request.payment_order_id, reason),
     ).fetchone()
+    if not row:
+        raise HTTPException(status_code=409, detail="A refund request already exists for this payment.")
     conn.commit()
     return dict(row)
 
