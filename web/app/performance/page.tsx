@@ -43,7 +43,8 @@ const pct = (value: number | null | undefined) =>
 export default function PerformancePage() {
   const [data, setData] = useState<Performance | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);\n  const [backtest, setBacktest] = useState<Backtest | null>(null);\n  const [backtestLoading, setBacktestLoading] = useState(false);\n  const [backtestError, setBacktestError] = useState("");\n  const [backtestCompetition, setBacktestCompetition] = useState("");\n  const [backtestWindow, setBacktestWindow] = useState("100");
+  const [loading, setLoading] = useState(true);
+  const [backtest, setBacktest] = useState<Backtest | null>(null);\n  const [backtestLoading, setBacktestLoading] = useState(false);\n  const [backtestError, setBacktestError] = useState("");\n  const [backtestCompetition, setBacktestCompetition] = useState("");\n  const [backtestWindow, setBacktestWindow] = useState("100");
 
   useEffect(() => {
     let active = true;
@@ -64,7 +65,7 @@ export default function PerformancePage() {
   }, []);
 
   async function runBacktest() {
-    const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+    const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
     if (!base) { setBacktestError("The KFI data API has not been configured."); return; }
     setBacktestLoading(true);
     setBacktestError("");
