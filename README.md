@@ -6,6 +6,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 
 - Executive overview of the fixtures currently stored.
 - Match intelligence: 1X2, totals, BTTS, double chance and scoreline probabilities.
+- Competition & team intelligence: results-derived competition tables, team profiles, last 5/10/20 match form, home/away scoring profiles and competition-local Elo ratings.
 - Scientific laboratory: descriptive match-goal distributions.
 - Model validation: chronological expanding-window, competition-specific backtest with multiclass Brier score, log loss and accuracy.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
@@ -29,7 +30,7 @@ KFI_DATA_PROVIDERS = "openfootball,football_data"
 # OPENFOOTBALL_DATASETS = '["https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json"]'
 ```
 
-OpenFootball fixtures provide a calendar date and sometimes a local kickoff time without a guaranteed timezone. KFI retains that local time separately and does not convert it to UTC or invent venue data, statistics or scores. Team/competition IDs generated from names are source-local identifiers, not official federation IDs. Exact `match_key` matches are reconciled across providers, preferring verified UTC kickoff times and retaining contributing source names/URLs. Team-name alias resolution is not yet a fully curated entity-resolution system.
+OpenFootball fixtures provide a calendar date and sometimes a local kickoff time without a guaranteed timezone. KFI retains that local time separately and does not convert it to UTC or invent venue data, statistics or scores. Team/competition IDs generated from names are source-local identifiers, not official federation IDs. Exact `match_key` matches are reconciled across providers, preferring verified UTC kickoff times and retaining contributing source names/URLs. Team-name alias resolution is not yet a fully curated entity-resolution system. The Competition & Team Intelligence workspace therefore uses team names within the selected competition and labels reconstructed tables as provisional where coverage may be incomplete. Elo ratings are competition-local descriptive indicators, not calibrated win probabilities.
 
 Provider records retain `data_source`, `source_url`, `source_fixture_id` and `kickoff_precision`. Missing corners/cards/player data remain null. Do not interpret absence as zero or assume these sources provide equivalent coverage.
 
