@@ -702,6 +702,27 @@ class AdminCampaignUpdate(BaseModel):
     currency: str | None = None
 
 
+class AdminMarketingCampaignCreate(BaseModel):
+    name: str
+    objective: str
+    channel: str
+    audience_segment: str = "all_opted_in"
+    message: str | None = None
+    landing_url: str | None = None
+    budget_minor: int | None = None
+    currency: str = "KES"
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+
+class AdminMarketingCampaignUpdate(BaseModel):
+    status: str | None = None
+    message: str | None = None
+    landing_url: str | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+
 class AdminServiceUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -801,6 +822,127 @@ def record_ad_click(campaign_id: uuid.UUID, conn=Depends(db_connection)):
         )
     conn.commit()
     return {"recorded": bool(row)}
+
+
+
+@app.get("/v1/admin/marketing/campaigns")
+def admin_marketing_campaigns(
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT c.*,
+             COUNT(e.id) FILTER (WHERE e.event_type='sent') AS sent,
+             COUNT(e.id) FILTER (WHERE e.event_type='opened') AS opened,
+             COUNT(e.id) FILTER (WHERE e.event_type='clicked') AS clicked,
+             COUNT(e.id) FILTER (WHERE e.event_type='signup') AS signups,
+             COUNT(e.id) FILTER (WHERE e.event_type='purchase') AS purchases
+           FROM kfi_marketing_campaigns c
+           LEFT JOIN kfi_marketing_events e ON e.campaign_id=c.id
+           GROUP BY c.id ORDER BY c.created_at DESC LIMIT 300"""
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.get("/v1/admin/marketing/analytics")
+def admin_marketing_analytics(
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin", "finance_admin")),
+    conn=Depends(db_connection),
+):
+    events = conn.execute(
+        """SELECT event_type, channel, COUNT(*) AS total,
+                  COALESCE(SUM(value_minor),0) AS value_minor,
+                  MAX(currency) AS currency
+           FROM kfi_marketing_events
+           WHERE created_at >= NOW() - INTERVAL '90 days'
+           GROUP BY event_type, channel ORDER BY channel, event_type"""
+    ).fetchall()
+    campaigns = conn.execute(
+        """SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE status='draft') AS drafts,
+                  COUNT(*) FILTER (WHERE status IN ('scheduled','active')) AS planned_or_active,
+                  COUNT(*) FILTER (WHERE status='completed') AS completed
+           FROM kfi_marketing_campaigns"""
+    ).fetchone()
+    audience = conn.execute(
+        """SELECT
+             COUNT(*) FILTER (WHERE p.email_marketing_opt_in) AS email_opted_in,
+             COUNT(*) FILTER (WHERE p.push_marketing_opt_in) AS push_opted_in,
+             COUNT(*) FILTER (WHERE p.in_app_marketing_opt_in) AS in_app_opted_in
+           FROM kfi_marketing_preferences p"""
+    ).fetchone()
+    return {"events": [dict(row) for row in events], "campaigns": dict(campaigns),
+            "consented_audiences": dict(audience), "window_days": 90,
+            "note": "Only recorded marketing events and explicit channel preferences are counted. No campaign messages are sent by these endpoints."}
+
+
+@app.post("/v1/admin/marketing/campaigns", status_code=201)
+def admin_create_marketing_campaign(
+    request: AdminMarketingCampaignCreate,
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    name = request.name.strip()
+    if not name or len(name) > 160:
+        raise HTTPException(status_code=422, detail="Campaign name must contain 1 to 160 characters.")
+    if request.objective not in {"acquisition","activation","conversion","retention","referral","brand_awareness"}:
+        raise HTTPException(status_code=422, detail="Unsupported marketing objective.")
+    if request.channel not in {"email","in_app","push","social","search","affiliate","content","cross_channel"}:
+        raise HTTPException(status_code=422, detail="Unsupported marketing channel.")
+    if request.audience_segment not in {"all_opted_in","free_users","active_subscribers","expired_subscribers","inactive_users","new_registrations","referral_participants"}:
+        raise HTTPException(status_code=422, detail="Unsupported audience segment.")
+    if request.currency not in {"KES","USD","ETB"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign currency.")
+    if request.budget_minor is not None and request.budget_minor < 0:
+        raise HTTPException(status_code=422, detail="Campaign budget cannot be negative.")
+    if request.starts_at and request.ends_at and request.ends_at <= request.starts_at:
+        raise HTTPException(status_code=422, detail="Campaign end must be after its start.")
+    if request.landing_url:
+        _validate_campaign_url(request.landing_url, "landing_url")
+    if request.message and len(request.message) > 5000:
+        raise HTTPException(status_code=422, detail="Campaign message cannot exceed 5,000 characters.")
+    row = conn.execute(
+        """INSERT INTO kfi_marketing_campaigns
+           (name,objective,channel,audience_segment,message,landing_url,budget_minor,currency,
+            starts_at,ends_at,created_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+        (name,request.objective,request.channel,request.audience_segment,request.message,
+         request.landing_url,request.budget_minor,request.currency,request.starts_at,
+         request.ends_at,admin.id),
+    ).fetchone()
+    _admin_audit(conn,admin,"marketing.campaign_created","marketing_campaign",str(row["id"]),
+                 {"objective":request.objective,"channel":request.channel,"audience":request.audience_segment})
+    conn.commit()
+    return dict(row)
+
+
+@app.patch("/v1/admin/marketing/campaigns/{campaign_id}")
+def admin_update_marketing_campaign(
+    campaign_id: uuid.UUID, request: AdminMarketingCampaignUpdate,
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide campaign fields to update.")
+    if changes.get("status") not in {None,"draft","scheduled","active","paused","completed","cancelled"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign status.")
+    if changes.get("message") is not None and len(changes["message"]) > 5000:
+        raise HTTPException(status_code=422, detail="Campaign message cannot exceed 5,000 characters.")
+    if "landing_url" in changes:
+        _validate_campaign_url(changes["landing_url"], "landing_url")
+    fields = list(changes)
+    assignments = [f"{field}=%({field})s" for field in fields]
+    changes["campaign_id"] = campaign_id
+    row = conn.execute(
+        f"UPDATE kfi_marketing_campaigns SET {', '.join(assignments)},updated_at=NOW() "
+        "WHERE id=%(campaign_id)s RETURNING id,name,status,updated_at", changes
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Marketing campaign not found.")
+    _admin_audit(conn,admin,"marketing.campaign_updated","marketing_campaign",str(campaign_id),changes)
+    conn.commit()
+    return dict(row)
 
 
 @app.get("/v1/admin/summary")
