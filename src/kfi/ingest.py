@@ -66,9 +66,15 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
             elif isinstance(client, FootballDataClient):
                 raw = client.historical_fixtures(date_from, date_to)
             elif isinstance(client, APIFootballClient):
-                # API-Football remains opt-in; retrieve only the selected date
-                # through its supported adapter rather than assuming bulk access.
-                raw = []
+                # This adapter has date/team endpoints but no catalogue method.
+                # Report it as skipped instead of a false successful zero-row import.
+                provider_reports.append({
+                    "provider": client.source_name,
+                    "status": "skipped",
+                    "fixtures_returned": 0,
+                    "reason": "Provider supports date/team endpoints, not bulk catalogue ingestion.",
+                })
+                continue
             else:
                 raw = client.historical_fixtures(date_from, date_to)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
@@ -115,7 +121,12 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     return len(combined)
 
 
-def sync_date(day: str, timezone: str = "Africa/Nairobi"):
+def sync_date(
+    day: str,
+    timezone: str = "Africa/Nairobi",
+    *,
+    skip_sources: set[str] | None = None,
+):
     """Synchronise one date from every configured provider.
 
     Provider failures are isolated: a healthy source can still update KFI if
@@ -123,9 +134,13 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi"):
     multiple providers are collapsed, preferring a verified UTC kickoff.
     """
     clients = get_configured_providers()
+    skipped = {str(name).strip().lower() for name in (skip_sources or set())}
+    clients = [client for client in clients if str(client.source_name).lower() not in skipped]
+    if not clients and skipped:
+        return 0
     if not clients:
         raise RuntimeError(
-            "No football data provider is configured. OpenFootball is enabled by default; "
+            "No football data provider is configured. OpenFootball is enabled by default;
             "add FOOTBALL_DATA_TOKEN for football-data.org or configure KFI_DATA_PROVIDERS."
         )
     combined, errors = {}, []
