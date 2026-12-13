@@ -13,6 +13,20 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+
+def render_remote_logo(value, width: int = 64) -> bool:
+    """Render only a usable remote image URL; ignore null or malformed provider values."""
+    if not isinstance(value, str):
+        return False
+    url = value.strip()
+    if not url.startswith(("https://", "http://")):
+        return False
+    try:
+        st.image(url, width=width)
+        return True
+    except Exception:
+        return False
+
 px.defaults.template = "plotly_white"
 px.defaults.color_discrete_sequence = ["#0B3045", "#16803C", "#3478D1", "#72B8DC", "#657487"]
 
@@ -54,6 +68,10 @@ html,body,[data-testid="stAppViewContainer"]{background:var(--kfi-bg);color:var(
 [data-testid="stSidebar"]{background:linear-gradient(180deg,#EEF3F7 0%,#F7F9FB 100%);border-right:1px solid var(--kfi-line)}
 [data-testid="stSidebar"]>div:first-child{padding-top:1.4rem}
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,[data-testid="stSidebar"] label{color:#405368}
+[data-testid="stSidebar"] [data-testid="stButton"]>button{width:100%;text-align:left;justify-content:flex-start;padding-left:13px;border-radius:8px;background:#fff;border-color:#D5DFE7;color:#17384E!important}
+[data-testid="stSidebar"] [data-testid="stButton"]>button:hover{background:#E7F0F6;border-color:#9BB8CA;transform:translateY(-1px)}
+[data-testid="stSidebar"] [data-testid="stAlert"]{border-radius:8px}
+[data-testid="stSidebar"] hr{border-color:#DCE4EC;margin:.75rem 0}
 .kfi-brand-mark{display:flex;align-items:center;gap:11px;padding:8px 0 15px;border-bottom:1px solid var(--kfi-line);margin-bottom:10px}
 .kfi-brand-ball{display:grid;place-items:center;width:42px;height:42px;border-radius:8px;background:var(--kfi-navy);color:#fff;font:800 1.35rem var(--kfi-display)}
 .kfi-brand-name{color:var(--kfi-navy);font:800 1.05rem var(--kfi-display);letter-spacing:.12em;line-height:1.1}
@@ -815,23 +833,20 @@ elif page == "Match intelligence":
     st.markdown('<div class="kfi-eyebrow">MATCH CENTRE  /  FIXTURE ANALYSIS</div>', unsafe_allow_html=True)
     head_home, head_mid, head_away = st.columns([2, 1, 2], vertical_alignment="center")
     with head_home:
-        if match.get("home_logo"):
-            st.image(match["home_logo"], width=76)
+        render_remote_logo(match.get("home_logo"), width=76)
         st.markdown(f"### {match['home_team']}")
         st.caption("HOME")
     with head_mid:
         st.markdown("<div style='text-align:center;font-size:1.1rem;font-weight:800;color:#64748B'>VS</div>", unsafe_allow_html=True)
         st.caption(str(match.get("date", "")))
     with head_away:
-        if match.get("away_logo"):
-            st.image(match["away_logo"], width=76)
+        render_remote_logo(match.get("away_logo"), width=76)
         st.markdown(f"### {match['away_team']}")
         st.caption("AWAY")
     meta_bits = [str(match.get("league", "")), str(match.get("country", ""))]
     if match.get("venue"):
         meta_bits.append(str(match["venue"]))
-    if match.get("league_logo"):
-        st.image(match["league_logo"], width=42)
+    render_remote_logo(match.get("league_logo"), width=42)
     st.caption("  ·  ".join(bit for bit in meta_bits if bit))
     st.divider()
 
