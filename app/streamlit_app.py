@@ -13,7 +13,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history
+from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history, get_last_catalog_report
 from kfi.providers import configured_provider_names
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
@@ -238,7 +238,12 @@ with st.sidebar:
             with st.spinner("Importing available season fixtures and recent results from configured providers…"):
                 count = sync_fixture_catalog()
             get_data.clear()
-            st.success(f"Fixture catalogue refreshed: {count:,} records retrieved across the configured five-season target. Open Data quality to inspect coverage.")
+            st.success(f"Fixture catalogue refreshed: {count:,} records retrieved across the configured five-season target.")
+            report = get_last_catalog_report()
+            if report.get("providers"):
+                st.dataframe(pd.DataFrame(report["providers"]), use_container_width=True, hide_index=True)
+            if report.get("provider_errors"):
+                st.warning("One or more providers failed: " + " | ".join(report["provider_errors"]))
             st.rerun()
         except Exception as exc:
             st.error(f"Fixture import failed: {exc}")
