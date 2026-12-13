@@ -72,12 +72,11 @@ class OpenFootballClient:
 
         today = date.today()
         current_start = today.year if today.month >= 7 else today.year - 1
-        seasons = [
-            f"{year}-{str(year + 1)[-2:]}"
-            for year in range(current_start - 4, current_start + 1)
-        ]
+        # Keep interactive imports bounded: load the current season's core
+        # competitions by default. Historical seasons can be supplied explicitly
+        # through OPENFOOTBALL_DATASETS when a separate research backfill is needed.
+        season = f"{current_start}-{str(current_start + 1)[-2:]}"
         catalogues = {
-            # Files verified in the upstream football.json season directories.
             "2022-23": ("at.1", "de.1", "de.2", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
             "2023-24": ("at.1", "de.1", "de.2", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
             "2024-25": ("at.1", "at.2", "au.1", "be.1", "de.1", "de.2", "dz.1", "eg.1",
@@ -89,18 +88,20 @@ class OpenFootballClient:
                         "nl.1", "pt.1", "sco.1", "tr.1"),
             "2026-27": ("de.1", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
         }
-        urls = []
-        for season in seasons:
-            codes = catalogues.get(season, catalogues.get("2026-27", ()))
-            urls.extend(
-                f"{OpenFootballClient.base_url}/{season}/{code}.json"
-                for code in codes
+        codes = catalogues.get(season, ())
+        if not codes:
+            raise ValueError(
+                f"No default OpenFootball catalogue is configured for {season}. "
+                "Set OPENFOOTBALL_DATASETS to an explicit list of dataset URLs."
             )
-        return urls
+        return [
+            f"{OpenFootballClient.base_url}/{season}/{code}.json"
+            for code in codes
+        ]
 
     @lru_cache(maxsize=32)
     def _load(self, url):
-        response = self.session.get(url, timeout=25)
+        response = self.session.get(url, timeout=(4, 10))
         if response.status_code == 404:
             return {}
         response.raise_for_status()
