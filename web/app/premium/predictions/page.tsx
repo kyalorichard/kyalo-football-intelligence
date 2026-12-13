@@ -15,18 +15,24 @@ const num = (value: unknown) => typeof value === "number" && Number.isFinite(val
 function marketValues(p: Forecast): { group: Market; label: string; value: string }[] {
   const fields: [Market, string, string][] = [
     ["1x2", "Home win", "p_home"], ["1x2", "Draw", "p_draw"], ["1x2", "Away win", "p_away"],
-    ["goals", "Over 0.5 goals", "p_over_0_5"], ["goals", "Under 0.5 goals", "p_under_0_5"],\n    ["goals", "Over 1.5 goals", "p_over_1_5"], ["goals", "Under 1.5 goals", "p_under_1_5"], ["goals", "Over 2.5 goals", "p_over_2_5"],
+    ["goals", "Over 0.5 goals", "p_over_0_5"], ["goals", "Under 0.5 goals", "p_under_0_5"],
+    ["goals", "Over 1.5 goals", "p_over_1_5"], ["goals", "Under 1.5 goals", "p_under_1_5"], ["goals", "Over 2.5 goals", "p_over_2_5"],
     ["goals", "Under 2.5 goals", "under_2_5"], ["goals", "Over 3.5 goals", "over_3_5"],
-    ["goals", "Under 3.5 goals", "under_3_5"],\n    ["goals", "Over 4.5 goals", "p_over_4_5"], ["goals", "Under 4.5 goals", "p_under_4_5"],\n    ["goals", "Over 5.5 goals", "p_over_5_5"], ["goals", "Under 5.5 goals", "p_under_5_5"],
+    ["goals", "Under 3.5 goals", "under_3_5"],
+    ["goals", "Over 4.5 goals", "p_over_4_5"], ["goals", "Under 4.5 goals", "p_under_4_5"],
+    ["goals", "Over 5.5 goals", "p_over_5_5"], ["goals", "Under 5.5 goals", "p_under_5_5"],
     ["btts", "BTTS — Yes", "p_btts_yes"], ["btts", "BTTS — No", "btts_no"],
     ["double", "Home or Draw", "home_or_draw"], ["double", "Away or Draw", "away_or_draw"],
     ["double", "Home or Away", "home_or_away"],
-    ["corners", "Corners Over 7.5", "corners_over_7_5"],\n    ["corners", "Corners Over 8.5", "corners_over_8_5"],
+    ["corners", "Corners Over 7.5", "corners_over_7_5"],
+    ["corners", "Corners Over 8.5", "corners_over_8_5"],
     ["corners", "Corners Over 9.5", "corners_over_9_5"],
     ["corners", "Corners Over 10.5", "corners_over_10_5"], ["corners", "Corners Over 11.5", "corners_over_11_5"],
-    ["cards", "Yellow cards Over 1.5", "yellow_over_1_5"],\n    ["cards", "Yellow cards Over 2.5", "yellow_over_2_5"],
+    ["cards", "Yellow cards Over 1.5", "yellow_over_1_5"],
+    ["cards", "Yellow cards Over 2.5", "yellow_over_2_5"],
     ["cards", "Yellow cards Over 3.5", "yellow_over_3_5"],
-    ["cards", "Yellow cards Over 4.5", "yellow_over_4_5"], ["cards", "Yellow cards Over 5.5", "yellow_over_5_5"],\n    ["cards", "Red cards Over 0.5", "red_over_0_5"], ["cards", "Red cards Over 1.5", "red_over_1_5"],
+    ["cards", "Yellow cards Over 4.5", "yellow_over_4_5"], ["cards", "Yellow cards Over 5.5", "yellow_over_5_5"],
+    ["cards", "Red cards Over 0.5", "red_over_0_5"], ["cards", "Red cards Over 1.5", "red_over_1_5"],
   ];
   return fields.flatMap(([group, label, key]) => {
     const alias: Record<string, string> = {
@@ -114,7 +120,8 @@ export default function PremiumPredictionsPage() {
           {values.length > 0 && <div className="marketProbabilityGrid">{values.map((x) => <div className="marketProbability" key={x.label}><span>{x.label}</span><strong>{x.value}</strong></div>)}</div>}
           {(market === "all" || market === "score") && <div className="premiumExtra">
             {p.top_scores ? <p><b>Top scorelines:</b> {String(p.top_scores)}</p> : null}
-            {p.top_score ? <p><b>Most likely score:</b> {String(p.top_score)}</p> : null}\n            {Array.isArray(p.top_score_candidates) && <p><b>Top score probabilities:</b> {(p.top_score_candidates as Array<Record<string, unknown>>).slice(0, 5).map(x => `${String(x.score)} (${pct(x.probability)})`).join(" · ")}</p>}
+            {p.top_score ? <p><b>Most likely score:</b> {String(p.top_score)}</p> : null}
+            {Array.isArray(p.top_score_candidates) && <p><b>Top score probabilities:</b> {(p.top_score_candidates as Array<Record<string, unknown>>).slice(0, 5).map(x => `${String(x.score)} (${pct(x.probability)})`).join(" · ")}</p>}
             {typeof p.home_xg_model === "number" && <span>Home xG: {num(p.home_xg_model)}</span>}
             {typeof p.away_xg_model === "number" && <span>Away xG: {num(p.away_xg_model)}</span>}
             {typeof p.expected_corners === "number" && <span>Expected corners: {num(p.expected_corners)}</span>}
