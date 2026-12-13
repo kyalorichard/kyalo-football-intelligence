@@ -62,3 +62,68 @@ def save_performance_records(records):
 
 def load_performance_records():
     return pd.read_csv(PERFORMANCE) if PERFORMANCE.exists() else pd.DataFrame()
+
+
+# User-generated forecast snapshots. CSV is convenient for the prototype; it is
+# not durable on Streamlit Community Cloud and should later move to PostgreSQL.
+PREDICTIONS = DATA / "prediction_ledger.csv"
+
+
+def save_prediction_records(records):
+    incoming = pd.DataFrame(records)
+    if incoming.empty:
+        return 0
+    required = {"prediction_id", "fixture_id", "generated_at_utc", "model_version"}
+    missing = required - set(incoming.columns)
+    if missing:
+        raise ValueError(f"Prediction records are missing required fields: {sorted(missing)}")
+    old = pd.read_csv(PREDICTIONS) if PREDICTIONS.exists() else pd.DataFrame()
+    merged = pd.concat([old, incoming], ignore_index=True)
+    merged = merged.drop_duplicates("prediction_id", keep="last")
+    merged.to_csv(PREDICTIONS, index=False)
+    return len(incoming)
+
+
+def load_prediction_records():
+    return pd.read_csv(PREDICTIONS) if PREDICTIONS.exists() else pd.DataFrame()
+
+
+def reconcile_prediction_records(fixtures):
+    """Attach completed scores to saved forecasts; never infer results for unfinished fixtures."""
+    ledger = load_prediction_records()
+    if ledger.empty or fixtures is None or fixtures.empty:
+        return 0
+    required = {"fixture_id", "status", "home_goals", "away_goals"}
+    if not required.issubset(fixtures.columns):
+        return 0
+    results = fixtures[list(required)].copy()
+    results["fixture_id"] = pd.to_numeric(results["fixture_id"], errors="coerce")
+    results["home_goals"] = pd.to_numeric(results["home_goals"], errors="coerce")
+    results["away_goals"] = pd.to_numeric(results["away_goals"], errors="coerce")
+    results["status"] = results["status"].astype(str).str.upper()
+    results = results[
+        results["status"].isin(["FT", "AET", "PEN"])
+        & results["home_goals"].notna()
+        & results["away_goals"].notna()
+    ].drop_duplicates("fixture_id", keep="last")
+    if results.empty:
+        return 0
+    ledger["fixture_id"] = pd.to_numeric(ledger["fixture_id"], errors="coerce")
+    before = ledger.get("actual_home_goals", pd.Series(index=ledger.index, dtype=float)).notna()
+    merged = ledger.drop(columns=["actual_home_goals", "actual_away_goals", "actual_1x2",
+                                  "actual_over_2_5", "actual_btts_yes"], errors="ignore")
+    merged = merged.merge(results[["fixture_id", "home_goals", "away_goals"]],
+                          on="fixture_id", how="left")
+    settled = merged["home_goals"].notna() & merged["away_goals"].notna()
+    merged["actual_home_goals"] = merged["home_goals"].where(settled)
+    merged["actual_away_goals"] = merged["away_goals"].where(settled)
+    merged["actual_1x2"] = pd.Series(pd.NA, index=merged.index, dtype="object")
+    merged.loc[settled & (merged["home_goals"] > merged["away_goals"]), "actual_1x2"] = "Home"
+    merged.loc[settled & (merged["home_goals"] == merged["away_goals"]), "actual_1x2"] = "Draw"
+    merged.loc[settled & (merged["home_goals"] < merged["away_goals"]), "actual_1x2"] = "Away"
+    merged["actual_over_2_5"] = ((merged["home_goals"] + merged["away_goals"]) > 2.5).where(settled)
+    merged["actual_btts_yes"] = ((merged["home_goals"] > 0) & (merged["away_goals"] > 0)).where(settled)
+    merged = merged.drop(columns=["home_goals", "away_goals"], errors="ignore")
+    newly_settled = int((settled & ~before.reindex(merged.index, fill_value=False)).sum())
+    merged.to_csv(PREDICTIONS, index=False)
+    return newly_settled
