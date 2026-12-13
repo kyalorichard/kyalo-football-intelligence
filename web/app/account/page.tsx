@@ -19,6 +19,7 @@ type Subscription = { plan: string; status: string; currency?: string | null; am
 type Billing = { subscription: Subscription; subscriptions: Subscription[]; payments: Payment[] };
 type Notification = { id: string; notification_type: string; title: string; message: string; href: string; is_read: boolean; created_at: string };
 type MarketingPreferences = { email_marketing_opt_in: boolean; push_marketing_opt_in: boolean; in_app_marketing_opt_in: boolean };
+type ReferralInfo = { code: { code: string; redemption_count: number; reward_type: string }; share_url: string; redemptions: { status: string; created_at: string }[] };
 
 const API = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 
@@ -44,6 +45,7 @@ export default function AccountPage() {
   const [refundPaymentId, setRefundPaymentId] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [marketingPreferences, setMarketingPreferences] = useState<MarketingPreferences>({ email_marketing_opt_in: false, push_marketing_opt_in: false, in_app_marketing_opt_in: false });
+  const [referralInfo, setReferralInfo] = useState<ReferralInfo | null>(null);
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     if (!API || !token) throw new Error("Your account service is not configured. Please try again later.");
@@ -80,6 +82,11 @@ export default function AccountPage() {
   const loadMarketingPreferences = useCallback(async () => {
     const body = await request("/v1/account/marketing-preferences");
     setMarketingPreferences({ email_marketing_opt_in: Boolean(body.email_marketing_opt_in), push_marketing_opt_in: Boolean(body.push_marketing_opt_in), in_app_marketing_opt_in: Boolean(body.in_app_marketing_opt_in) });
+  }, [request]);
+
+  const loadReferralInfo = useCallback(async () => {
+    const body = await request("/v1/referrals/me");
+    setReferralInfo(body);
   }, [request]);
 
   async function saveMarketingPreferences(event: FormEvent) {
@@ -186,7 +193,8 @@ export default function AccountPage() {
     loadNotifications().catch(e => setError(e instanceof Error ? e.message : "Could not load notifications."));
     loadRequestHistory().catch(e => setError(e instanceof Error ? e.message : "Could not load request history."));
     loadMarketingPreferences().catch(e => setError(e instanceof Error ? e.message : "Could not load marketing preferences."));
-  }, [token, loadTickets, loadBilling, loadNotifications, loadRequestHistory, loadMarketingPreferences]);
+    loadReferralInfo().catch(e => setError(e instanceof Error ? e.message : "Could not load your referral code."));
+  }, [token, loadTickets, loadBilling, loadNotifications, loadRequestHistory, loadMarketingPreferences, loadReferralInfo]);
 
   async function openTicket(ticket: Ticket) {
     setSelected(ticket);
@@ -258,6 +266,17 @@ export default function AccountPage() {
           <label><input type="checkbox" checked={marketingPreferences.in_app_marketing_opt_in} onChange={e => setMarketingPreferences(p => ({ ...p, in_app_marketing_opt_in: e.target.checked }))} /> Promotional messages inside KFI</label>
           <button className="checkoutButton" disabled={busy || !token}>Save communication preferences</button>
         </form>
+      </section>
+      <section className="accountPanel">
+        <div className="eyebrow">MEMBER REFERRALS</div><h3>Invite friends to KFI</h3>
+        <p className="accountMuted">Share your personal code. A referral is counted only after a new member completes a confirmed membership payment. No automatic rewards are issued at this stage.</p>
+        {referralInfo && <div className="accountReferral">
+          <strong>{referralInfo.code.code}</strong>
+          <button type="button" className="accountPrintButton" onClick={() => { void navigator.clipboard.writeText(referralInfo.share_url); setNotice("Your referral link has been copied."); }}>Copy invite link</button>
+          <span>{referralInfo.code.redemption_count} confirmed referrals</span>
+          <small>{referralInfo.share_url}</small>
+        </div>}
+        {referralInfo?.redemptions?.length ? <div className="accountSubscriptionList">{referralInfo.redemptions.map((item,index)=><div key={index}><strong>Referral</strong><span>{item.status}</span><small>{dateLabel(item.created_at)}</small></div>)}</div> : <p className="accountMuted">No referral activity yet.</p>}
       </section>
       <section className="accountPanel notificationCentre" aria-label="Notifications">
         <div className="accountHistoryHead">
