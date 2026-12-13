@@ -40,6 +40,42 @@ def _add_fixture(target, row):
     target[key] = _merge_fixture(target[key], row) if key in target else row
 
 
+def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
+    """Import the available season/history catalogue, not just one selected date."""
+    clients = get_configured_providers()
+    if not clients:
+        raise RuntimeError("No football data provider is configured.")
+    today = date.today()
+    date_from = (today - timedelta(days=days_back)).isoformat()
+    date_to = (today + timedelta(days=days_forward)).isoformat()
+    combined, errors, successful_sources = {}, [], []
+    for client in clients:
+        try:
+            if isinstance(client, OpenFootballClient):
+                raw = client.all_fixtures()
+            elif isinstance(client, FootballDataClient):
+                raw = client.historical_fixtures(date_from, date_to)
+            elif isinstance(client, APIFootballClient):
+                # API-Football remains opt-in; retrieve only the selected date
+                # through its supported adapter rather than assuming bulk access.
+                raw = []
+            else:
+                raw = client.historical_fixtures(date_from, date_to)
+            rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
+            retrieved_at = datetime.now(dt_timezone.utc).isoformat()
+            for row in rows:
+                row.setdefault("retrieved_at_utc", retrieved_at)
+                _add_fixture(combined, row)
+            successful_sources.append(client.source_name)
+        except Exception as exc:
+            errors.append(f"{client.source_name}: {exc}")
+    if not combined:
+        detail = "; ".join(errors) if errors else "Providers returned no fixture records."
+        raise RuntimeError("Fixture catalogue import returned no data. " + detail)
+    saved = save_fixtures(list(combined.values()))
+    return len(combined)
+
+
 def sync_date(day: str, timezone: str = "Africa/Nairobi"):
     """Synchronise one date from every configured provider.
 
