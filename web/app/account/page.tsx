@@ -14,7 +14,7 @@ type Ticket = {
   updated_at: string;
 };
 type Message = { author_role: string; message: string; created_at: string };
-type Payment = { tx_ref: string; plan: string; amount_minor: number; currency: string; status: string; provider: string; payment_method?: string | null; created_at: string; paid_at?: string | null };
+type Payment = { id: string; tx_ref: string; plan: string; amount_minor: number; currency: string; status: string; provider: string; payment_method?: string | null; created_at: string; paid_at?: string | null };
 type Subscription = { plan: string; status: string; currency?: string | null; amount_minor?: number | null; current_period_start?: string | null; current_period_end?: string | null; created_at: string };
 type Billing = { subscription: Subscription; subscriptions: Subscription[]; payments: Payment[] };
 type Notification = { id: string; notification_type: string; title: string; message: string; href: string; is_read: boolean; created_at: string };
@@ -37,6 +37,9 @@ export default function AccountPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cancellationReason, setCancellationReason] = useState("");
+  const [refundPaymentId, setRefundPaymentId] = useState("");
+  const [refundReason, setRefundReason] = useState("");
 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     if (!API || !token) throw new Error("Your account service is not configured. Please try again later.");
@@ -83,6 +86,36 @@ export default function AccountPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not update notifications.");
     }
+  }
+
+  async function requestCancellation(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await request("/v1/account/cancellation-requests", {
+        method: "POST", body: JSON.stringify({ reason: cancellationReason }),
+      });
+      setCancellationReason("");
+      setNotice("Your cancellation request has been submitted. Your current access remains active while it is reviewed.");
+      await loadNotifications();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not submit the cancellation request.");
+    } finally { setBusy(false); }
+  }
+
+  async function requestRefund(event: FormEvent) {
+    event.preventDefault();
+    if (!refundPaymentId) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await request("/v1/account/refund-requests", {
+        method: "POST", body: JSON.stringify({ payment_order_id: refundPaymentId, reason: refundReason }),
+      });
+      setRefundPaymentId(""); setRefundReason("");
+      setNotice("Your refund request has been submitted for review. No refund is issued automatically.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not submit the refund request.");
+    } finally { setBusy(false); }
   }
 
   const money = (minor: number, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format((minor || 0) / 100);
@@ -181,7 +214,14 @@ export default function AccountPage() {
           <p>Status: <strong className="accountStatus">{billing?.subscription?.status || "inactive"}</strong></p>
           <p>Renewal / expiry: <strong>{dateLabel(billing?.subscription?.current_period_end)}</strong></p>
         </div>
-        <a className="checkoutButton" href="/subscribe">View membership plans</a>
+        <div className="accountMembershipActions">
+          <a className="checkoutButton" href="/subscribe">View membership plans / renew</a>
+          {billing?.subscription?.status === "active" && <form className="accountForm" onSubmit={requestCancellation}>
+            <label>Request cancellation<textarea required maxLength={2000} rows={2} value={cancellationReason} onChange={e => setCancellationReason(e.target.value)} placeholder="Tell us why you want to cancel..." /></label>
+            <button type="submit" className="accountPrintButton" disabled={busy || !cancellationReason.trim()}>Submit cancellation request</button>
+            <small className="accountMuted">Your membership remains active until KFI reviews and completes the request.</small>
+          </form>}
+        </div>
       </section>
 
       <section className="accountPanel paymentHistory">
@@ -199,7 +239,15 @@ export default function AccountPage() {
             <div className="accountPaymentAmount"><strong>{money(payment.amount_minor, payment.currency)}</strong><span className={`paymentStatus paymentStatus-${payment.status}`}>{payment.status.replaceAll("_", " ")}</span></div>
             <div className="accountPaymentReceipt">
               <span>Paid date: {dateLabel(payment.paid_at)}</span>
-              {payment.status === "paid" && <button type="button" onClick={() => window.print()}>Print receipt</button>}
+              {payment.status === "paid" && <div className="accountPaymentActions">
+                <button type="button" onClick={() => window.print()}>Print receipt</button>
+                <button type="button" onClick={() => { setRefundPaymentId(payment.id); setRefundReason(""); }}>Request refund review</button>
+              </div>}
+              {refundPaymentId === payment.id && <form className="accountForm" onSubmit={requestRefund}>
+                <label>Reason for refund request<textarea required maxLength={2000} rows={2} value={refundReason} onChange={e => setRefundReason(e.target.value)} /></label>
+                <button type="submit" className="accountPrintButton" disabled={busy || !refundReason.trim()}>Submit refund request</button>
+                <button type="button" className="accountPrintButton" onClick={() => setRefundPaymentId("")}>Close</button>
+              </form>}
             </div>
           </article>)}
         </div> : <p className="accountMuted">No payment transactions are recorded for this account yet.</p>}
