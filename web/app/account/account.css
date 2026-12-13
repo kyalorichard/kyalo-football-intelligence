@@ -26,3 +26,30 @@
 .accountMessage p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65;margin:8px 0 0}
 .accountDisclaimer{font-size:11px;color:var(--muted);line-height:1.6;margin-top:24px}
 @media(max-width:760px){.accountGrid{grid-template-columns:1fr}.accountMembership{align-items:flex-start;flex-direction:column}.accountMembership .checkoutButton{width:100%}}
+
+
+.accountHistoryHead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.accountHistoryHead h3{margin:8px 0}
+.accountHistoryHead p{margin:0}
+.accountPrintButton,.accountPaymentReceipt button{border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:#102632;color:var(--text);font:600 11px "DM Sans",sans-serif;cursor:pointer}
+.accountPrintButton:hover,.accountPaymentReceipt button:hover{border-color:var(--green);color:var(--green)}
+.accountStatus{text-transform:capitalize;color:var(--green)}
+.accountPaymentList{display:grid;gap:10px;margin-top:18px}
+.accountPayment{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:16px;border:1px solid var(--line);border-radius:10px;background:#091923}
+.accountPaymentMain{display:grid;gap:6px;min-width:0}
+.accountPaymentMain strong{font-size:14px}
+.accountPaymentMain small,.accountPaymentReceipt span{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+.accountPaymentAmount{display:flex;align-items:flex-end;flex-direction:column;gap:8px}
+.accountPaymentAmount>strong{font:700 17px Manrope;color:var(--green)}
+.paymentStatus{font-size:10px;text-transform:capitalize;padding:4px 8px;border:1px solid var(--line);border-radius:30px;color:var(--muted)}
+.paymentStatus-paid{border-color:#2c6549;color:var(--green);background:#0b241b}
+.paymentStatus-pending{border-color:#7a6631;color:#e8d18a;background:#2c2614}
+.paymentStatus-failed,.paymentStatus-reversed{border-color:#743b42;color:#ffb8be;background:#32191d}
+.accountPaymentReceipt{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:10px;border-top:1px solid #ffffff0d}
+.accountSubscriptionList{display:grid;gap:9px;margin-top:16px}
+.accountSubscriptionList>div{display:grid;grid-template-columns:1fr auto;gap:6px;padding:13px;border:1px solid var(--line);border-radius:9px;background:#091923}
+.accountSubscriptionList strong{font-size:13px}
+.accountSubscriptionList span{font-size:11px;color:var(--green);text-transform:capitalize}
+.accountSubscriptionList small{grid-column:1/-1;font-size:10px;color:var(--muted)}
+@media(max-width:600px){.accountHistoryHead{flex-direction:column}.accountPrintButton{width:100%}.accountPayment{grid-template-columns:1fr}.accountPaymentAmount{align-items:flex-start;flex-direction:row;justify-content:space-between}.accountPaymentReceipt{align-items:flex-start;flex-direction:column}}
+@media print{body{background:#fff!important;color:#111!important}.workspaceNav,.accountGrid,.accountConversation,.accountMembership,.accountDisclaimer,.accountPrintButton,.accountPaymentReceipt button{display:none!important}.pageSection{max-width:none!important;padding:0!important}.accountPanel{background:#fff!important;border:0!important;color:#111!important;padding:0!important}.accountPayment{background:#fff!important;border:1px solid #bbb!important;break-inside:avoid}.accountPaymentMain small,.accountPaymentReceipt span,.accountMuted{color:#444!important}.paymentStatus{color:#111!important;border-color:#777!important}.accountPaymentAmount>strong{color:#111!important}}
