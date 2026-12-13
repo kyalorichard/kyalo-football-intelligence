@@ -10,4 +10,10 @@
 ## Kenya payments
 Apply migrations `001_commercial_platform.sql` through `006_commercial_lifecycle.sql` in numeric order. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
 
-Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are manual until recurring-card enrollment is explicitly enabled and tested with the merchant account.
+Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
+
+## Commercial lifecycle workers
+- Run `PYTHONPATH=api python api/scripts/subscription_reminders.py` once daily in UTC to deactivate expired terms, create 7/3/1-day reminders and queue expiry emails.
+- Run `PYTHONPATH=api python api/scripts/email_outbox_worker.py` every 1-5 minutes to deliver queued messages through Resend. Configure `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, and `EMAIL_FROM` as server-side secrets only.
+- See `docs/PHASE_2_COMMERCIAL_OPERATIONS.md` for customer cancellation/refund requests, admin approvals, settlement reconciliation and commercial analytics.
+- Refunds are manually executed in the provider portal; the API records approval and completion references but does not claim to issue provider refunds automatically.
