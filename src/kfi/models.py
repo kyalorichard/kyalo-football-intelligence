@@ -23,7 +23,7 @@ def prior_fixture_mask(history: pd.DataFrame, target) -> pd.Series:
         ) else "date"
     target_exact = target_precision == "datetime"
 
-    history_dates = pd.to_datetime(history["date"], errors="coerce", utc=True)
+    history_dates = pd.to_datetime(history["date"], format="mixed", errors="coerce", utc=True)
     earlier_day = history_dates.dt.date < target_date.date()
     same_day = history_dates.dt.date == target_date.date()
 
@@ -108,7 +108,7 @@ def calculate_elo_ratings(history: pd.DataFrame, k_factor: float = 20.0,
     if history.empty or not required.issubset(history.columns):
         return {}
     data = history.dropna(subset=list(required)).copy()
-    data["date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
     sort_columns = ["date"] + (["fixture_id"] if "fixture_id" in data else [])
     data = data.dropna(subset=["date"]).sort_values(sort_columns, kind="stable")
     ratings = {}
@@ -265,7 +265,9 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
     required = {"date","league_id","fixture_id","home_id","away_id","home_goals","away_goals"}
     if completed.empty or not required.issubset(completed.columns):
         return {"n_test": 0, "message": "Required historical fields are unavailable."}, pd.DataFrame()
-    data = completed.dropna(subset=list(required)).sort_values("date").copy()
+    data = completed.copy()
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
+    data = data.dropna(subset=list(required)).sort_values("date").copy()
     if len(data) <= minimum_train:
         return {"n_test": 0, "message": f"Need more than {minimum_train} completed matches."}, pd.DataFrame()
     records = []
