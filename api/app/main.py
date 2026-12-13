@@ -708,27 +708,38 @@ def admin_customers(
     conn=Depends(db_connection),
 ):
     rows = conn.execute(
-        """SELECT user_id,
-                  COUNT(*) FILTER (WHERE source = 'subscription') AS subscription_records,
-                  COUNT(*) FILTER (WHERE source = 'payment' AND status = 'paid') AS paid_orders,
-                  COALESCE(SUM(amount_minor) FILTER (WHERE source = 'payment' AND status = 'paid'), 0) AS lifetime_paid_minor,
-                  MAX(currency) FILTER (WHERE source = 'payment' AND status = 'paid') AS currency,
-                  MAX(plan) FILTER (WHERE source = 'subscription') AS latest_plan,
-                  MAX(status) FILTER (WHERE source = 'subscription') AS latest_subscription_status,
-                  MIN(created_at) AS first_seen_at,
-                  MAX(created_at) AS last_seen_at
-           FROM (
-             SELECT user_id, 'subscription'::text AS source, NULL::text AS status,
-                    plan, NULL::bigint AS amount_minor, NULL::char(3) AS currency, created_at
-             FROM kfi_subscriptions
-             UNION ALL
-             SELECT user_id, 'payment'::text AS source, status, plan,
-                    amount_minor, currency, created_at
-             FROM kfi_payment_orders
-           ) records
-           GROUP BY user_id ORDER BY last_seen_at DESC LIMIT %s OFFSET %s""",
+        """WITH activity AS (
+             SELECT user_id, MIN(created_at) AS first_seen_at, MAX(created_at) AS last_seen_at
+             FROM (
+               SELECT user_id, created_at FROM kfi_subscriptions
+               UNION ALL
+               SELECT user_id, created_at FROM kfi_payment_orders
+             ) all_activity GROUP BY user_id
+           ), subscription_counts AS (
+             SELECT user_id, COUNT(*) AS subscription_records
+             FROM kfi_subscriptions GROUP BY user_id
+           ), latest_subscription AS (
+             SELECT DISTINCT ON (user_id) user_id, plan, status
+             FROM kfi_subscriptions ORDER BY user_id, created_at DESC
+           ), payment_totals AS (
+             SELECT user_id,
+                    COUNT(*) FILTER (WHERE status = 'paid') AS paid_orders,
+                    COALESCE(SUM(amount_minor) FILTER (WHERE status = 'paid'), 0) AS lifetime_paid_minor,
+                    MAX(currency) FILTER (WHERE status = 'paid') AS currency
+             FROM kfi_payment_orders GROUP BY user_id
+           )
+           SELECT a.user_id, COALESCE(s.subscription_records, 0) AS subscription_records,
+                  COALESCE(p.paid_orders, 0) AS paid_orders,
+                  COALESCE(p.lifetime_paid_minor, 0) AS lifetime_paid_minor,
+                  p.currency, ls.plan AS latest_plan, ls.status AS latest_subscription_status,
+                  a.first_seen_at, a.last_seen_at
+           FROM activity a
+           LEFT JOIN subscription_counts s USING (user_id)
+           LEFT JOIN latest_subscription ls USING (user_id)
+           LEFT JOIN payment_totals p USING (user_id)
+           ORDER BY a.last_seen_at DESC LIMIT %s OFFSET %s""",
         (limit, offset),
-    ).fetchall()
+fetchall()
     return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
 
 
