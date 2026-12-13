@@ -72,10 +72,13 @@ class OpenFootballClient:
 
         today = date.today()
         current_start = today.year if today.month >= 7 else today.year - 1
-        # Keep interactive imports bounded: load the current season's core
-        # competitions by default. Historical seasons can be supplied explicitly
-        # through OPENFOOTBALL_DATASETS when a separate research backfill is needed.
-        season = f"{current_start}-{str(current_start + 1)[-2:]}"
+        current_season = f"{current_start}-{str(current_start + 1)[-2:]}"
+        # Default research coverage spans the five most recent seasons.
+        # Operators can narrow/expand this list without editing application code.
+        configured_seasons = _setting("OPENFOOTBALL_SEASONS", "2022-23,2023-24,2024-25,2025-26,2026-27")
+        seasons = [item.strip() for item in configured_seasons.split(",") if item.strip()]
+        if not seasons:
+            seasons = [current_season]
         catalogues = {
             "2022-23": ("at.1", "de.1", "de.2", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
             "2023-24": ("at.1", "de.1", "de.2", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
@@ -88,15 +91,17 @@ class OpenFootballClient:
                         "nl.1", "pt.1", "sco.1", "tr.1"),
             "2026-27": ("de.1", "en.1", "en.2", "es.1", "fr.1", "it.1", "nl.1", "pt.1"),
         }
-        codes = catalogues.get(season, ())
-        if not codes:
+        unknown = [season for season in seasons if season not in catalogues]
+        if unknown:
             raise ValueError(
-                f"No default OpenFootball catalogue is configured for {season}. "
-                "Set OPENFOOTBALL_DATASETS to an explicit list of dataset URLs."
+                "No default OpenFootball catalogue is configured for season(s): "
+                + ", ".join(unknown)
+                + ". Set OPENFOOTBALL_SEASONS or OPENFOOTBALL_DATASETS."
             )
         return [
             f"{OpenFootballClient.base_url}/{season}/{code}.json"
-            for code in codes
+            for season in seasons
+            for code in catalogues[season]
         ]
 
     @lru_cache(maxsize=32)
@@ -149,24 +154,30 @@ class OpenFootballClient:
         return rows
 
     def all_fixtures(self):
+        from concurrent.futures import ThreadPoolExecutor
+
         rows, errors = [], []
         urls = self.dataset_urls()
         loaded, missing = 0, 0
-        for url in urls:
-            try:
-                payload = self._load(url)
-                if payload:
-                    loaded += 1
-                    rows.extend(self._rows(payload, url))
-                else:
-                    missing += 1
-            except Exception as exc:
-                errors.append(f"{url}: {type(exc).__name__}: {exc}")
+        # Historical backfills involve dozens of small files. Fetch concurrently
+        # so the expanded catalogue does not turn a refresh into a long serial wait.
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            payloads = executor.map(self._load, urls)
+            for url, payload in zip(urls, payloads):
+                try:
+                    if payload:
+                        loaded += 1
+                        rows.extend(self._rows(payload, url))
+                    else:
+                        missing += 1
+                except Exception as exc:
+                    errors.append(f"{url}: {type(exc).__name__}: {exc}")
         self.last_report = {
             "requested_datasets": len(urls),
             "loaded_datasets": loaded,
             "missing_datasets": missing,
             "fixture_rows": len(rows),
+            "seasons_requested": sorted({url.split("/")[-2] for url in urls}),
             "errors": errors,
         }
         if not rows:
