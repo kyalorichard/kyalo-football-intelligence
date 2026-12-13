@@ -1316,7 +1316,7 @@ def account(user: UserContext = Depends(current_user), conn=Depends(db_connectio
         (user.id,),
     ).fetchone()
     payments = conn.execute(
-        """SELECT tx_ref, plan, amount_minor, currency, status, provider,
+        """SELECT id, tx_ref, plan, amount_minor, currency, status, provider,
                   payment_method, created_at, paid_at
            FROM kfi_payment_orders
            WHERE user_id = %s
