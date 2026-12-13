@@ -105,5 +105,55 @@ class IngestionOrchestrationTests(unittest.TestCase):
         save_fixtures.assert_not_called()
         save_stats.assert_not_called()
 
+    def test_merge_fills_missing_country_and_season_from_refresh(self):
+        existing = {
+            "fixture_id": 1, "match_key": "same", "data_source": "openfootball",
+            "kickoff_precision": "date", "country": None, "season": None,
+            "league": "Italian Serie A", "status": "NS",
+            "home_goals": None, "away_goals": None,
+        }
+        incoming = {
+            "fixture_id": 2, "match_key": "same", "data_source": "football-data.org",
+            "kickoff_precision": "datetime", "country": "Italy", "season": "2026-27",
+            "league": "Italian Serie A", "status": "NS",
+            "home_goals": None, "away_goals": None,
+        }
+        merged = _merge_fixture(existing, incoming)
+        self.assertEqual(merged["country"], "Italy")
+        self.assertEqual(merged["season"], "2026-27")
+        self.assertEqual(merged["kickoff_precision"], "datetime")
+
+    def test_merge_does_not_regress_completed_score_to_scheduled(self):
+        completed = {
+            "fixture_id": 1, "match_key": "same", "data_source": "provider-a",
+            "kickoff_precision": "date", "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+        }
+        scheduled = {
+            "fixture_id": 2, "match_key": "same", "data_source": "provider-b",
+            "kickoff_precision": "datetime", "status": "NS",
+            "home_goals": None, "away_goals": None,
+        }
+        merged = _merge_fixture(completed, scheduled)
+        self.assertEqual(merged["status"], "FT")
+        self.assertEqual(merged["home_goals"], 2)
+        self.assertEqual(merged["away_goals"], 1)
+
+    def test_merge_accepts_new_completed_score(self):
+        scheduled = {
+            "fixture_id": 1, "match_key": "same", "data_source": "provider-a",
+            "kickoff_precision": "date", "status": "NS",
+            "home_goals": None, "away_goals": None,
+        }
+        completed = {
+            "fixture_id": 2, "match_key": "same", "data_source": "provider-b",
+            "kickoff_precision": "datetime", "status": "FT",
+            "home_goals": 3, "away_goals": 0,
+        }
+        merged = _merge_fixture(scheduled, completed)
+        self.assertEqual(merged["status"], "FT")
+        self.assertEqual(merged["home_goals"], 3)
+        self.assertEqual(merged["away_goals"], 0)
+
 if __name__ == "__main__":
     unittest.main()
