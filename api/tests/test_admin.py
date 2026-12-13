@@ -1,0 +1,49 @@
+import pytest
+from fastapi import HTTPException
+
+from app.main import UserContext, require_admin, _admin_audit
+
+
+class FakeAdminConnection:
+    def __init__(self, row=None):
+        self.row = row
+        self.calls = []
+        self.committed = False
+
+    def execute(self, query, params):
+        self.calls.append((query, params))
+        return self
+
+    def fetchone(self):
+        return self.row
+
+    def commit(self):
+        self.committed = True
+
+
+def test_active_admin_is_authorized_and_role_is_returned():
+    conn = FakeAdminConnection({"role": "finance_admin"})
+    user = UserContext(id="00000000-0000-0000-0000-000000000001", email="admin@example.test")
+    result = require_admin(user=user, conn=conn)
+    assert result.id == user.id
+    assert result.plan == "finance_admin"
+
+
+def test_non_admin_is_denied():
+    conn = FakeAdminConnection(None)
+    user = UserContext(id="00000000-0000-0000-0000-000000000002")
+    with pytest.raises(HTTPException) as exc:
+        require_admin(user=user, conn=conn)
+    assert exc.value.status_code == 403
+
+
+def test_admin_audit_writes_actor_action_and_details():
+    conn = FakeAdminConnection()
+    user = UserContext(id="00000000-0000-0000-0000-000000000003", plan="super_admin")
+    _admin_audit(conn, user, "service.updated", "service", "service-1", {"status": "inactive"})
+    query, params = conn.calls[0]
+    assert "INSERT INTO kfi_admin_audit_log" in query
+    assert params[0] == user.id
+    assert params[1] == "service.updated"
+    assert params[2] == "service"
+    assert '"status": "inactive"' in params[4]
