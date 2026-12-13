@@ -154,59 +154,64 @@ def sync_team_history(
     max_teams: int = 8,
     max_stat_fixtures: int = 15,
 ):
-    """Refresh available historical results without assuming every provider has stats."""
+    """Fetch team-specific history only from providers that expose that endpoint.
+
+    The season catalogue is already stored by sync_fixture_catalog. Re-downloading
+    every OpenFootball season file here duplicates work and can make a sidebar
+    action appear to hang. football-data.org's current adapter is date-window
+    based, not team-history based, so it is intentionally not called here.
+    """
     selected_ids = sorted({int(value) for value in team_ids if value})[:max_teams]
     combined, stat_rows, errors = {}, [], []
     clients = get_configured_providers()
+    history_clients = [
+        client for client in clients
+        if (
+            str(getattr(client, "source_name", "")).lower()
+            in {"api-football", "api_football", "apifootball"}
+            or isinstance(client, APIFootballClient)
+        )
+    ]
     if not clients:
         raise RuntimeError("No football data provider is configured.")
+    if not history_clients:
+        # Existing stored fixtures remain the source for local form/history features.
+        return 0, 0
 
-    for client in clients:
+    for client in history_clients:
         try:
-            source_name = str(getattr(client, "source_name", "")).lower()
             retrieved_at = datetime.now(dt_timezone.utc).isoformat()
-            if source_name in {"api-football", "api_football", "apifootball"} or isinstance(client, APIFootballClient):
-                provider_rows = {}
-                for team_id in selected_ids:
-                    for raw in client.team_recent_fixtures(team_id, last=last):
-                        row = normalize_fixture(raw)
-                        if row["status"] in {"FT", "AET", "PEN"} and row["home_goals"] is not None and row["away_goals"] is not None:
-                            provider_rows[row["fixture_id"]] = row
-                for row in provider_rows.values():
-                    row.setdefault("retrieved_at_utc", retrieved_at)
-                    _add_fixture(combined, row)
-                if include_stats:
-                    recent_ids = [
-                        row["fixture_id"] for row in sorted(
-                            provider_rows.values(), key=lambda item: item["date"], reverse=True
-                        )
-                    ][:max_stat_fixtures]
-                    for fixture_id in recent_ids:
-                        try:
-                            stat_rows.extend(extract_team_match_stats(client, fixture_id))
-                        except Exception:
-                            # Missing match statistics remain missing, never zero-filled.
-                            continue
-            elif source_name in {"openfootball", "open-football"} or isinstance(client, OpenFootballClient):
-                for row in client.historical_fixtures():
-                    row.setdefault("retrieved_at_utc", retrieved_at)
-                    _add_fixture(combined, row)
-            elif source_name in {"football-data.org", "football_data", "football-data"} or isinstance(client, FootballDataClient):
-                end = date.today()
-                # Keep this optional API request inside a compact window;
-                # OpenFootball provides the broader season history.
-                start = end - timedelta(days=5)
-                for row in client.historical_fixtures(start.isoformat(), end.isoformat()):
-                    row.setdefault("retrieved_at_utc", retrieved_at)
-                    _add_fixture(combined, row)
-            else:
-                raise ValueError(f"Unsupported historical provider: {getattr(client, 'source_name', type(client).__name__)}")
+            provider_rows = {}
+            for team_id in selected_ids:
+                for raw in client.team_recent_fixtures(team_id, last=last):
+                    row = normalize_fixture(raw)
+                    if (
+                        row["status"] in {"FT", "AET", "PEN"}
+                        and row["home_goals"] is not None
+                        and row["away_goals"] is not None
+                    ):
+                        provider_rows[row["fixture_id"]] = row
+            for row in provider_rows.values():
+                row.setdefault("retrieved_at_utc", retrieved_at)
+                _add_fixture(combined, row)
+            if include_stats:
+                recent_ids = [
+                    row["fixture_id"] for row in sorted(
+                        provider_rows.values(), key=lambda item: item["date"], reverse=True
+                    )
+                ][:max_stat_fixtures]
+                for fixture_id in recent_ids:
+                    try:
+                        stat_rows.extend(extract_team_match_stats(client, fixture_id))
+                    except Exception:
+                        continue
         except Exception as exc:
             errors.append(f"{client.source_name}: {exc}")
 
     if not combined and errors:
         raise RuntimeError("Historical refresh failed: " + "; ".join(errors))
-    save_fixtures(list(combined.values()))
+    if combined:
+        save_fixtures(list(combined.values()))
     if stat_rows:
         save_stats(stat_rows)
     return len(combined), len(stat_rows)
