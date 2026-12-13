@@ -1,0 +1,51 @@
+# KFI Customer Experience and Fixture Discovery
+
+## Customer-facing routes
+
+- `/`: public product landing page.
+- `/login` and `/signup`: Supabase customer authentication.
+- `/dashboard`: authenticated customer workspace with membership details, catalogue metrics and upcoming fixtures.
+- `/fixtures`: public fixture discovery with team, country, competition, status and date filters.
+- `/predictions`: public prediction feed with market and team/competition filters.
+- `/account`: authenticated membership status.
+- `/subscribe`: membership plan selection. Checkout remains disabled until the merchant configuration and payment test gates are complete.
+
+## Fixture API
+
+### `GET /v1/fixtures`
+
+Supported query parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `days` | Default forward window when explicit dates are omitted (1–365). |
+| `date_from`, `date_to` | Inclusive ISO calendar dates. |
+| `competition` | Partial, case-insensitive competition match. |
+| `country` | Partial, case-insensitive country match. |
+| `status` | Exact normalized status (for example NS, LIVE, FT, PST). |
+| `q` | Partial, case-insensitive home or away team match. |
+| `limit`, `offset` | Bounded pagination controls. |
+
+The API returns the matching fixture records, total match count and applied date window. Query values are parameterized; no client-supplied SQL is accepted.
+
+### `GET /v1/competitions`
+
+Returns the competition and country facets represented in the current fixture catalogue. Facets are data-driven: a competition or country is not displayed as covered unless it is present in stored records.
+
+### `GET /v1/overview`
+
+Returns catalogue-wide counts for stored fixtures, upcoming fixtures, live fixtures, represented competitions and published predictions. These are operational catalogue counts, not claims of complete global coverage.
+
+## Data and coverage rules
+
+1. The existing KFI ingestion and PostgreSQL fixture ledger remain the source of truth.
+2. The commercial API reads stored records; it does not start provider scraping or model training during customer page requests.
+3. OpenFootball coverage is limited to the published competitions/seasons configured in the existing ingestion module. Optional provider coverage depends on credentials, plan limits and provider availability.
+4. A blank country field remains blank. KFI must not infer a country from a competition name.
+5. A missing kickoff time is displayed as unavailable; date-only sources must not be presented as precise kickoff times.
+6. Empty catalogues and API failures must be shown as clear empty/error states, never as fabricated fixtures.
+7. Forecasts are estimates and must not be described as guaranteed outcomes.
+
+## Authentication and payment boundary
+
+The customer dashboard requires a valid Supabase session. Fixture and overview endpoints remain read-only catalogue endpoints. Payment initiation is controlled independently by the server-side `PAYMENTS_ENABLED` flag, which defaults to false. No browser redirect can activate a membership; provider confirmation remains a server-side requirement.
