@@ -718,6 +718,47 @@ def _admin_audit(conn, actor: UserContext, action: str, entity_type: str,
     )
 
 
+@app.get("/v1/ad-campaigns")
+def public_ad_campaigns(
+    placement: str = Query(..., max_length=30),
+    limit: int = Query(default=2, ge=1, le=5),
+    conn=Depends(db_connection),
+):
+    """Return active, in-window campaigns for a labelled sponsored placement."""
+    if placement not in {"homepage", "dashboard", "fixtures", "predictions", "performance"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert placement.")
+    rows = conn.execute(
+        """UPDATE kfi_ad_campaigns
+           SET impressions = impressions + 1
+           WHERE id IN (
+             SELECT id FROM kfi_ad_campaigns
+             WHERE placement = %s AND status = 'active'
+               AND (starts_at IS NULL OR starts_at <= NOW())
+               AND (ends_at IS NULL OR ends_at > NOW())
+             ORDER BY created_at DESC LIMIT %s
+           )
+           RETURNING id, name, advertiser, format, creative_url,
+                     destination_url, headline, body, placement""",
+        (placement, limit),
+    ).fetchall()
+    conn.commit()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/v1/ad-campaigns/{campaign_id}/click")
+def record_ad_click(campaign_id: uuid.UUID, conn=Depends(db_connection)):
+    row = conn.execute(
+        """UPDATE kfi_ad_campaigns SET clicks = clicks + 1
+           WHERE id = %s AND status = 'active'
+             AND (starts_at IS NULL OR starts_at <= NOW())
+             AND (ends_at IS NULL OR ends_at > NOW())
+           RETURNING id""",
+        (campaign_id,),
+    ).fetchone()
+    conn.commit()
+    return {"recorded": bool(row)}
+
+
 @app.get("/v1/admin/summary")
 def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
     counts = conn.execute(
