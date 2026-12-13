@@ -3,10 +3,19 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.providers import OpenFootballClient, FootballDataClient
+from kfi.providers import OpenFootballClient, FootballDataClient, _build_http_session
 
 
 class MultiProviderNormalizationTests(unittest.TestCase):
+    def test_http_session_retries_transient_get_statuses(self):
+        session = _build_http_session(retries=2)
+        retry = session.get_adapter("https://").max_retries
+        self.assertEqual(retry.total, 2)
+        self.assertEqual(retry.status_forcelist, frozenset({429, 500, 502, 503, 504}))
+        self.assertIn("GET", retry.allowed_methods)
+        self.assertTrue(retry.respect_retry_after_header)
+        session.close()
+
     def test_openfootball_preserves_completed_score_and_date_precision(self):
         client = OpenFootballClient()
         payload = {
