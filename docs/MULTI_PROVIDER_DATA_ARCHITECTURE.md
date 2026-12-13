@@ -35,7 +35,7 @@ Adapters map source payloads into the existing KFI fixture schema and retain pro
 
 - `fixture_id`: stable numeric source-scoped identifier compatible with the existing prototype store.
 - `source_fixture_id`: provider's native match identifier, where supplied.
-- `match_key`: deterministic candidate key derived from date and normalised home/away names; it supports future cross-provider reconciliation but is not a full team-alias resolver.
+- `match_key`: deterministic key derived from date and normalised home/away names; exact matches are reconciled across providers, but this is not a full team-alias resolver.
 - `data_source` and `source_url`: provenance.
 - `kickoff_precision`: `datetime`, `local_time_timezone_unknown` or `date`; a local time without a known timezone must not be converted to UTC or treated as a verified timestamp.
 - Competition, season, team identifiers/names, status, goals and available branding.
@@ -49,7 +49,7 @@ Provider-specific team and competition IDs are not interchangeable. Do not join 
 - If all configured sources fail, an actionable error is raised.
 - `sync_team_history` imports available OpenFootball season data and a rolling one-year football-data.org result window. API-Football history/statistics remain available only when explicitly enabled.
 - Missing corners, cards, lineups, player statistics and scores remain null. They are never converted to zero.
-- Existing storage deduplicates by provider-scoped `fixture_id`. Cross-provider duplicate resolution using `match_key` is a subsequent data-governance task.
+- Storage deduplicates provider-scoped `fixture_id` values and exact `match_key` matches. When sources disagree on kickoff precision, the most precise timestamp is preferred and contributing source names/URLs are retained. Team-name alias resolution remains a data-governance task.
 
 ## Scientific and operational safeguards
 
