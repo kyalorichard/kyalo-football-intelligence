@@ -557,11 +557,21 @@ elif page == "Prediction centre":
         except Exception as exc:
             st.error(f"This match could not be modelled: {exc}")
             st.stop()
-        st.markdown(
-            f'<div class="kfi-match-banner"><div class="kfi-match-side"><small>HOME</small><div class="kfi-match-team">{selected_match["home_team"]}</div></div>'
-            f'<div class="kfi-match-vs">VS</div><div class="kfi-match-side"><small>AWAY</small><div class="kfi-match-team">{selected_match["away_team"]}</div></div></div>',
-            unsafe_allow_html=True,
-        )
+        # Fixture identity panel: render team crests separately from text so
+        # unavailable provider logos never break the forecast view.
+        st.markdown('<div class="kfi-match-banner">', unsafe_allow_html=True)
+        home_col, versus_col, away_col = st.columns([2, 1, 2], vertical_alignment="center")
+        with home_col:
+            render_remote_logo(selected_match.get("home_logo"), width=82)
+            st.markdown(f'<div class="kfi-match-team">{selected_match["home_team"]}</div><small>HOME</small>', unsafe_allow_html=True)
+        with versus_col:
+            st.markdown('<div class="kfi-match-vs" style="text-align:center;font-size:1.15rem">VS</div>', unsafe_allow_html=True)
+        with away_col:
+            render_remote_logo(selected_match.get("away_logo"), width=82)
+            st.markdown(f'<div class="kfi-match-team">{selected_match["away_team"]}</div><small>AWAY</small>', unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+        if selected_match.get("league_logo"):
+            render_remote_logo(selected_match.get("league_logo"), width=34)
         st.caption(f"{selected_match.get('league', 'Competition')} · {selected_match.get('country', '')} · {format_fixture_kickoff(selected_match)}")
         if len(prior_matches) < 30:
             st.warning(f"Limited historical sample: {len(prior_matches)} earlier matches from this competition. Treat estimates as exploratory.")
@@ -593,6 +603,11 @@ elif page == "Prediction centre":
         x1, x2 = st.columns(2)
         x1.metric("Home expected goals", f"{forecast['home_xg_model']:.2f}")
         x2.metric("Away expected goals", f"{forecast['away_xg_model']:.2f}")
+        xg_fig = go.Figure()
+        xg_fig.add_trace(go.Bar(name=selected_match["home_team"], x=[forecast["home_xg_model"]], y=["Expected goals"], orientation="h", marker_color="#0B3045"))
+        xg_fig.add_trace(go.Bar(name=selected_match["away_team"], x=[forecast["away_xg_model"]], y=["Expected goals"], orientation="h", marker_color="#72B8DC"))
+        xg_fig.update_layout(barmode="group", height=145, margin=dict(l=8,r=8,t=8,b=8), xaxis_title="Modelled expected goals", yaxis=dict(visible=False), legend=dict(orientation="h",y=1.18,x=0), showlegend=True)
+        st.plotly_chart(xg_fig, use_container_width=True, config={"displayModeBar": False})
         st.write(f"**Most likely scorelines:** {forecast['top_scores']}")
         st.markdown("#### Additional markets")
         c1, c2, c3 = st.columns(3)
