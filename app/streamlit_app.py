@@ -494,6 +494,36 @@ if page == "Daily predictions":
             key="daily_prediction_types",
             help="Choose the markets to show in the results table. The ranking market above remains the basis for sorting fixtures.",
         )
+        quality_col, probability_col, evidence_col = st.columns([1.1, 1.1, 2])
+        with quality_col:
+            display_min_history = st.select_slider(
+                "Minimum evidence matches",
+                options=[0, 5, 10, 20, 30, 50, 75, 100],
+                value=0,
+                key="daily_display_min_history",
+                help="Filters forecasts by the number of earlier completed matches used as historical evidence.",
+            )
+        with probability_col:
+            minimum_probability = st.slider(
+                "Minimum selected-market probability",
+                min_value=0, max_value=95, value=0, step=5,
+                key="daily_min_probability",
+                help="Filters by the probability of the market selected above. This is not a betting-value threshold.",
+            )
+        evidence_options = [
+            "Strong history (30+)",
+            "Moderate history (10–29)",
+            "Limited history (1–9)",
+            "League baseline (0)",
+        ]
+        with evidence_col:
+            selected_evidence_tiers = st.multiselect(
+                "Evidence quality",
+                options=evidence_options,
+                default=evidence_options,
+                key="daily_evidence_tiers",
+                help="Evidence tiers describe historical sample depth, not calibrated model confidence.",
+            )
     if selected_country != "All countries":
         daily_fixtures = daily_fixtures[daily_fixtures["country"].astype(str) == selected_country]
     if selected_competition != "All competitions":
@@ -608,16 +638,44 @@ if page == "Daily predictions":
 
     daily_result = st.session_state.get("kfi_daily_predictions")
     if daily_result is not None and not daily_result.empty and st.session_state.get("kfi_daily_market") == selected_market:
+        daily_result = daily_result.copy()
+        daily_result["Evidence quality"] = np.select(
+            [
+                filtered_result["Prior matches"].ge(30),
+                filtered_result["Prior matches"].between(10, 29),
+                filtered_result["Prior matches"].between(1, 9),
+                filtered_result["Prior matches"].eq(0),
+            ],
+            [
+                "Strong history (30+)",
+                "Moderate history (10–29)",
+                "Limited history (1–9)",
+                "League baseline (0)",
+            ],
+            default="Unclassified",
+        )
+        filtered_result = daily_result[
+            (filtered_result["Prior matches"] >= display_min_history)
+            & (daily_result["Selected market probability"] >= minimum_probability / 100)
+            & (daily_result["Evidence quality"].isin(selected_evidence_tiers))
+        ].copy()
         st.markdown("### Ranked probability estimates")
-        top = daily_result.iloc[0]
+        st.caption(
+            f"Showing {len(filtered_result):,} of {len(filtered_result):,} generated forecasts after evidence and probability filters. "
+            "Evidence quality measures historical sample depth; it is not a calibrated confidence rating."
+        )
+        if filtered_result.empty:
+            st.info("No forecasts match the current filters. Reduce the evidence or probability threshold, or select more evidence tiers.")
+        else:
+            top = filtered_result.iloc[0]
         a, b, c = st.columns(3)
-        a.metric("Fixtures analysed", f"{len(daily_result):,}")
+        a.metric("Fixtures analysed", f"{len(filtered_result):,}")
         b.metric("Highest selected-market probability", f'{top["Selected market probability"]:.1%}')
-        c.metric("Median prior-match sample", f'{daily_result["Prior matches"].median():.0f}')
-        if (daily_result["Prior matches"] == 0).any():
+        c.metric("Median prior-match sample", f'{filtered_result["Prior matches"].median():.0f}')
+        if (filtered_result["Prior matches"] == 0).any():
             st.warning("Some forecasts have no earlier completed matches in their competition. These use generic league baseline goal rates and should be treated as exploratory, not team-informed forecasts.")
         daily_lookup = future.set_index("fixture_id", drop=False)
-        card_rows = daily_result.head(12)
+        card_rows = filtered_result.head(12)
         st.markdown("#### Fixture cards")
         for start in range(0, len(card_rows), 3):
             card_cols = st.columns(3)
@@ -653,7 +711,7 @@ if page == "Daily predictions":
         display_columns = [column for column in fixed_result_columns + visible_market_columns
                            if column in daily_result.columns]
         st.dataframe(
-            daily_result[display_columns].style.format({
+            filtered_result[display_columns].style.format({
                 column: "{:.1%}" for column in
                 ["Home win", "Draw", "Away win", "Over 1.5", "Over 2.5", "Over 3.5",
                  "Under 2.5", "BTTS Yes", "BTTS No", "1X", "X2", "12",
@@ -667,7 +725,7 @@ if page == "Daily predictions":
             st.success(f"{saved_count:,} forecast snapshots saved to the tracking ledger.")
         st.download_button(
             "Download daily predictions (CSV)",
-            daily_result.to_csv(index=False),
+            filtered_result.to_csv(index=False),
             file_name=f"kfi_daily_predictions_{selected_day.isoformat()}.csv",
             mime="text/csv", use_container_width=True
         )
