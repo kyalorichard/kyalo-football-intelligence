@@ -97,7 +97,7 @@ export default function MatchDetailPage() {
             </div>
           </>
         }
-        <p className="fine">Probabilities are statistical estimates, not guarantees. Some markets may be unavailable where the underlying match statistics are insufficient.</p>
+        <p className="fine">Probabilities are statistical estimates, not guarantees. Some markets may be unavailable where the underlying match statistics are insufficient. Detailed scoreline, double-chance, corners and cards analysis is reserved for authenticated subscribers.</p>
       </>}
   </main>;
 }
