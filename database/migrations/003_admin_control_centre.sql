@@ -57,7 +57,7 @@ VALUES
  ('advanced_analysis', 'Advanced analysis', 'Premium match intelligence and detailed markets', 'intelligence', 'professional', 30),
  ('performance', 'Model performance', 'Settled prediction evaluation and diagnostics', 'intelligence', 'public', 40),
  ('api_access', 'Developer API', 'Programmatic access to eligible KFI data services', 'developer', 'enterprise', 50),
- ('research_backtesting', 'Research backtesting', 'Authenticated walk-forward model evaluation', 'research', 'admin', 60)
+ ('research_backtesting', 'Research backtesting', 'Walk-forward model evaluation for eligible members', 'research', 'professional', 60)
 ON CONFLICT (service_key) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS kfi_admin_audit_log (
