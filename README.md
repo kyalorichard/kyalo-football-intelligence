@@ -12,7 +12,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - Predictive team strength workspace: chronological Elo ratings, recency-weighted attack/defence estimates shrunk toward competition baselines, approximate uncertainty intervals and downloadable strength ratings. These remain exploratory descriptive inputs until validated out of sample.
 - Four-variant walk-forward forecast benchmark includes a stronger team-strength shrinkage ablation (prior strength 10 versus 5), tested on the same chronological fixtures as existing variants.
 - Scientific laboratory: descriptive match-goal distributions.
-- Model validation: chronological expanding-window, competition-specific backtest with multiclass Brier score, log loss and accuracy.
+- Model validation: chronological expanding-window, competition-specific backtest with multiclass Brier score, log loss and accuracy, plus separate binary market backtests for Over 1.5/2.5/3.5 goals and BTTS Yes.
 - Forecast snapshots carry an explicit model version, active model specification, calibration status, training-data cutoff and per-market availability metadata. The Prediction Centre displays the model version and data cutoff alongside probabilities; unavailable corners/cards markets remain explicitly unavailable rather than inferred as zero.
 - Calibration experiments split strictly between distinct kickoff timestamps, keeping simultaneous fixtures together and preventing timestamp overlap between calibration and later holdout samples.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
