@@ -161,9 +161,17 @@ class OpenFootballClient:
         loaded, missing = 0, 0
         # Historical backfills involve dozens of small files. Fetch concurrently
         # so the expanded catalogue does not turn a refresh into a long serial wait.
+        def load_one(url):
+            try:
+                return self._load(url), None
+            except Exception as exc:
+                return None, exc
+
         with ThreadPoolExecutor(max_workers=8) as executor:
-            payloads = executor.map(self._load, urls)
-            for url, payload in zip(urls, payloads):
+            for url, (payload, error) in zip(urls, executor.map(load_one, urls)):
+                if error is not None:
+                    errors.append(f"{url}: {type(error).__name__}: {error}")
+                    continue
                 try:
                     if payload:
                         loaded += 1
