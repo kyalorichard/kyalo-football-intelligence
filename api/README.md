@@ -27,3 +27,9 @@ Checkout amounts are selected from backend configuration; the browser never supp
 - Operations administrators publish an email campaign explicitly through `/v1/admin/marketing/campaigns/{campaign_id}/publish`. Only opted-in users in supported segments are queued. Delivery re-checks consent and campaign status at send time.
 - Marketing emails include a single-use unsubscribe URL. The public confirmation page `/unsubscribe` posts the token to `/v1/marketing/unsubscribe`; the token is stored hashed and email consent is switched off.
 - The current delivery implementation supports email only. Push, social, search and in-app campaigns remain planning/tracking channels. Scheduled future dispatch, A/B testing and automatic referral rewards are not enabled.
+
+## Referral programme
+- Members obtain a personal share code from `GET /v1/referrals/me`; the account workspace displays a shareable subscribe link.
+- The subscribe page accepts an optional referral code and sends it with the checkout request. Self-referrals, inactive/expired codes, duplicate referrals and redemption-limit violations are rejected.
+- Referral records remain pending until the Pesapal IPN handler confirms the qualifying payment. Failed checkouts are rejected; payment reversals reverse the qualified count.
+- `GET /v1/admin/referrals` provides the administrator referral register. Rewards default to `none`; discounts, credits or membership days are not automatically granted by this implementation.
