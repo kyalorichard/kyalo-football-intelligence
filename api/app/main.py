@@ -1318,3 +1318,215 @@ async def pesapal_ipn(
     return {"orderNotificationType": notification_type,
             "orderTrackingId": order_tracking_id,
             "orderMerchantReference": merchant_reference, "status": 200}
+
+# Commercial operations extension (migration 004).
+class AdvertInvoiceCreate(BaseModel):
+    campaign_id: uuid.UUID | None = None
+    advertiser: str
+    description: str
+    amount_minor: int
+    currency: str = "KES"
+    due_at: datetime | None = None
+    notes: str | None = None
+
+class AdvertInvoiceUpdate(BaseModel):
+    status: str
+    payment_reference: str | None = None
+    notes: str | None = None
+
+class SupportTicketCreate(BaseModel):
+    subject: str
+    category: str = "general"
+    message: str
+
+class SupportMessageCreate(BaseModel):
+    message: str
+
+class SupportTicketUpdate(BaseModel):
+    status: str | None = None
+    priority: str | None = None
+    assigned_to: uuid.UUID | None = None
+
+class AdminUserCreate(BaseModel):
+    user_id: uuid.UUID
+    role: str
+    status: str = "active"
+
+class AdminUserUpdate(BaseModel):
+    role: str | None = None
+    status: str | None = None
+
+class PlatformSettingUpdate(BaseModel):
+    setting_value: dict | list | str | int | float | bool | None
+
+def _new_ticket_number():
+    return "KFI-SUP-" + datetime.now(timezone.utc).strftime("%y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
+
+@app.post("/v1/support/tickets", status_code=201)
+def create_support_ticket(request: SupportTicketCreate, user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    subject, message = request.subject.strip(), request.message.strip()
+    if not subject or len(subject)>180 or not message or len(message)>10000:
+        raise HTTPException(status_code=422, detail="Subject (max 180) and message (max 10,000) are required.")
+    if request.category not in {"general","account","subscription","payment","technical","prediction"}:
+        raise HTTPException(status_code=422, detail="Unsupported support category.")
+    row=conn.execute("INSERT INTO kfi_support_tickets(ticket_number,user_id,subject,category) VALUES (%s,%s,%s,%s) RETURNING id,ticket_number,status,created_at",
+        (_new_ticket_number(),user.id,subject,request.category)).fetchone()
+    conn.execute("INSERT INTO kfi_support_messages(ticket_id,author_user_id,author_role,message) VALUES (%s,%s,'customer',%s)",(row["id"],user.id,message))
+    conn.commit()
+    return dict(row)
+
+@app.get("/v1/support/tickets")
+def list_my_support_tickets(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT id,ticket_number,subject,category,priority,status,created_at,updated_at FROM kfi_support_tickets WHERE user_id=%s ORDER BY updated_at DESC LIMIT 100",(user.id,)).fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.get("/v1/support/tickets/{ticket_id}")
+def get_my_support_ticket(ticket_id: uuid.UUID, user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    ticket=conn.execute("SELECT * FROM kfi_support_tickets WHERE id=%s AND user_id=%s",(ticket_id,user.id)).fetchone()
+    if not ticket: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    messages=conn.execute("SELECT author_role,message,created_at FROM kfi_support_messages WHERE ticket_id=%s ORDER BY created_at",(ticket_id,)).fetchall()
+    return {"ticket":dict(ticket),"messages":[dict(r) for r in messages]}
+
+@app.post("/v1/support/tickets/{ticket_id}/messages",status_code=201)
+def reply_to_my_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCreate, user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    msg=request.message.strip()
+    if not msg or len(msg)>10000: raise HTTPException(status_code=422,detail="Message must contain 1 to 10,000 characters.")
+    ticket=conn.execute("SELECT status FROM kfi_support_tickets WHERE id=%s AND user_id=%s FOR UPDATE",(ticket_id,user.id)).fetchone()
+    if not ticket: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    if ticket["status"]=="closed": raise HTTPException(status_code=409,detail="This ticket is closed.")
+    conn.execute("INSERT INTO kfi_support_messages(ticket_id,author_user_id,author_role,message) VALUES (%s,%s,'customer',%s)",(ticket_id,user.id,msg))
+    conn.execute("UPDATE kfi_support_tickets SET status='open',updated_at=NOW() WHERE id=%s",(ticket_id,))
+    conn.commit()
+    return {"sent":True}
+
+@app.get("/v1/admin/support/tickets")
+def admin_support_tickets(status: str | None = Query(default=None,max_length=30), admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("""SELECT id,ticket_number,user_id,subject,category,priority,status,assigned_to,created_at,updated_at FROM kfi_support_tickets
+      WHERE (%s::text IS NULL OR status=%s) ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,updated_at DESC LIMIT 300""",(status,status)).fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.get("/v1/admin/support/tickets/{ticket_id}")
+def admin_get_support_ticket(ticket_id: uuid.UUID, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    ticket=conn.execute("SELECT * FROM kfi_support_tickets WHERE id=%s",(ticket_id,)).fetchone()
+    if not ticket: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    messages=conn.execute("SELECT author_user_id,author_role,message,created_at FROM kfi_support_messages WHERE ticket_id=%s ORDER BY created_at",(ticket_id,)).fetchall()
+    return {"ticket":dict(ticket),"messages":[dict(r) for r in messages]}
+
+@app.post("/v1/admin/support/tickets/{ticket_id}/messages",status_code=201)
+def admin_reply_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCreate, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    msg=request.message.strip()
+    if not msg or len(msg)>10000: raise HTTPException(status_code=422,detail="Message must contain 1 to 10,000 characters.")
+    if not conn.execute("SELECT id FROM kfi_support_tickets WHERE id=%s",(ticket_id,)).fetchone(): raise HTTPException(status_code=404,detail="Support ticket not found.")
+    conn.execute("INSERT INTO kfi_support_messages(ticket_id,author_user_id,author_role,message) VALUES (%s,%s,'admin',%s)",(ticket_id,admin.id,msg))
+    conn.execute("UPDATE kfi_support_tickets SET status='waiting_customer',updated_at=NOW() WHERE id=%s",(ticket_id,))
+    _admin_audit(conn,admin,"support.reply_sent","support_ticket",str(ticket_id),{})
+    conn.commit()
+    return {"sent":True}
+
+@app.patch("/v1/admin/support/tickets/{ticket_id}")
+def admin_update_support_ticket(ticket_id: uuid.UUID, request: SupportTicketUpdate, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    changes=request.model_dump(exclude_unset=True)
+    if not changes: raise HTTPException(status_code=422,detail="Provide ticket fields to update.")
+    if changes.get("status") not in {None,"open","in_progress","waiting_customer","resolved","closed"}: raise HTTPException(status_code=422,detail="Unsupported ticket status.")
+    if changes.get("priority") not in {None,"low","normal","high","urgent"}: raise HTTPException(status_code=422,detail="Unsupported ticket priority.")
+    sets=[f"{k}=%({k})s" for k in changes]
+    if changes.get("status") in {"resolved","closed"}: sets.append("resolved_at=COALESCE(resolved_at,NOW())")
+    changes["ticket_id"]=ticket_id
+    row=conn.execute(f"UPDATE kfi_support_tickets SET {', '.join(sets)},updated_at=NOW() WHERE id=%(ticket_id)s RETURNING id,status,priority,assigned_to",changes).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    _admin_audit(conn,admin,"support.ticket_updated","support_ticket",str(ticket_id),changes)
+    conn.commit()
+    return dict(row)
+
+@app.get("/v1/admin/advertiser-invoices")
+def admin_advertiser_invoices(admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT * FROM kfi_advertiser_invoices ORDER BY created_at DESC LIMIT 500").fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.post("/v1/admin/advertiser-invoices",status_code=201)
+def create_advertiser_invoice(request: AdvertInvoiceCreate, admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    advertiser,description=request.advertiser.strip(),request.description.strip()
+    if not advertiser or not description or request.amount_minor<=0: raise HTTPException(status_code=422,detail="Advertiser, description and positive amount are required.")
+    if request.currency not in {"KES","USD","ETB"}: raise HTTPException(status_code=422,detail="Unsupported currency.")
+    if request.campaign_id and not conn.execute("SELECT id FROM kfi_ad_campaigns WHERE id=%s",(request.campaign_id,)).fetchone(): raise HTTPException(status_code=404,detail="Linked campaign not found.")
+    number="KFI-INV-"+datetime.now(timezone.utc).strftime("%Y%m")+"-"+uuid.uuid4().hex[:6].upper()
+    row=conn.execute("""INSERT INTO kfi_advertiser_invoices(invoice_number,campaign_id,advertiser,description,amount_minor,currency,due_at,notes,created_by)
+      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",(number,request.campaign_id,advertiser,description,request.amount_minor,request.currency,request.due_at,request.notes,admin.id)).fetchone()
+    _admin_audit(conn,admin,"advertiser.invoice_created","advertiser_invoice",str(row["id"]),{"invoice_number":number})
+    conn.commit()
+    return dict(row)
+
+@app.patch("/v1/admin/advertiser-invoices/{invoice_id}")
+def update_advertiser_invoice(invoice_id: uuid.UUID, request: AdvertInvoiceUpdate, admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    if request.status not in {"draft","issued","paid","void","overdue"}: raise HTTPException(status_code=422,detail="Unsupported invoice status.")
+    if request.status=="paid" and not (request.payment_reference or "").strip(): raise HTTPException(status_code=422,detail="Verified payment reference is required.")
+    row=conn.execute("""UPDATE kfi_advertiser_invoices SET status=%s,
+      issued_at=CASE WHEN %s='issued' THEN COALESCE(issued_at,NOW()) ELSE issued_at END,
+      paid_at=CASE WHEN %s='paid' THEN NOW() ELSE paid_at END,
+      payment_reference=COALESCE(%s,payment_reference),notes=COALESCE(%s,notes),updated_at=NOW()
+      WHERE id=%s RETURNING *""",(request.status,request.status,request.status,request.payment_reference,request.notes,invoice_id)).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Advertiser invoice not found.")
+    _admin_audit(conn,admin,"advertiser.invoice_updated","advertiser_invoice",str(invoice_id),{"status":request.status})
+    conn.commit()
+    return dict(row)
+
+@app.get("/v1/admin/revenue")
+def admin_revenue(admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    subs=conn.execute("""SELECT currency,COUNT(*) FILTER(WHERE status='paid') AS paid_orders,COALESCE(SUM(amount_minor) FILTER(WHERE status='paid'),0) AS paid_minor,
+      COUNT(*) FILTER(WHERE status='pending') AS pending_orders FROM kfi_payment_orders GROUP BY currency ORDER BY currency""").fetchall()
+    ads=conn.execute("""SELECT currency,COUNT(*) FILTER(WHERE status='paid') AS paid_invoices,COALESCE(SUM(amount_minor) FILTER(WHERE status='paid'),0) AS paid_minor,
+      COUNT(*) FILTER(WHERE status IN ('draft','issued','overdue')) AS outstanding_invoices,COALESCE(SUM(amount_minor) FILTER(WHERE status IN ('issued','overdue')),0) AS outstanding_minor
+      FROM kfi_advertiser_invoices GROUP BY currency ORDER BY currency""").fetchall()
+    monthly=conn.execute("""SELECT date_trunc('month',paid_at)::date AS month,currency,SUM(amount_minor) AS paid_minor,COUNT(*) AS transactions
+      FROM kfi_payment_orders WHERE status='paid' AND paid_at IS NOT NULL GROUP BY 1,2 ORDER BY 1 DESC,currency LIMIT 36""").fetchall()
+    return {"subscriptions":[dict(r) for r in subs],"advertising":[dict(r) for r in ads],"monthly_subscriptions":[dict(r) for r in monthly],
+      "note":"Revenue is separated by currency; amounts are not converted or combined. Advertising revenue counts only invoices marked paid after reconciliation."}
+
+@app.get("/v1/admin/users")
+def list_admin_users(admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT user_id,role,status,created_at,created_by FROM kfi_admin_users ORDER BY created_at DESC").fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.post("/v1/admin/users",status_code=201)
+def provision_admin_user(request: AdminUserCreate, admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    if request.role not in {"operations_admin","finance_admin","content_admin","support_admin"}:
+        raise HTTPException(status_code=422,detail="Only scoped admin roles can be provisioned here; super-admin bootstrap remains manual.")
+    if request.status!="active": raise HTTPException(status_code=422,detail="New administrator accounts must be active.")
+    row=conn.execute("""INSERT INTO kfi_admin_users(user_id,role,status,created_by) VALUES (%s,%s,'active',%s)
+      ON CONFLICT(user_id) DO NOTHING RETURNING user_id,role,status,created_at""",(request.user_id,request.role,admin.id)).fetchone()
+    if not row: raise HTTPException(status_code=409,detail="User already exists in the administrator registry.")
+    _admin_audit(conn,admin,"admin.user_provisioned","admin_user",str(request.user_id),{"role":request.role})
+    conn.commit()
+    return dict(row)
+
+@app.patch("/v1/admin/users/{user_id}")
+def update_admin_user(user_id: uuid.UUID, request: AdminUserUpdate, admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    changes=request.model_dump(exclude_unset=True)
+    if not changes or set(changes)-{"role","status"}: raise HTTPException(status_code=422,detail="Provide a supported role or status.")
+    if changes.get("role") not in {None,"operations_admin","finance_admin","content_admin","support_admin"}: raise HTTPException(status_code=422,detail="Super-admin changes remain manual.")
+    if changes.get("status") not in {None,"active","suspended"}: raise HTTPException(status_code=422,detail="Unsupported administrator status.")
+    if str(user_id)==admin.id and changes.get("status")=="suspended": raise HTTPException(status_code=409,detail="You cannot suspend your own admin account.")
+    sets=[f"{k}=%({k})s" for k in changes]; changes["user_id"]=user_id
+    row=conn.execute(f"UPDATE kfi_admin_users SET {', '.join(sets)} WHERE user_id=%(user_id)s RETURNING user_id,role,status",changes).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Administrator account not found.")
+    _admin_audit(conn,admin,"admin.user_updated","admin_user",str(user_id),changes); conn.commit()
+    return dict(row)
+
+@app.get("/v1/admin/settings")
+def get_platform_settings(admin: UserContext = Depends(require_admin_roles("super_admin","operations_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT setting_key,setting_value,description,updated_at FROM kfi_platform_settings WHERE is_sensitive=FALSE ORDER BY setting_key").fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.patch("/v1/admin/settings/{setting_key}")
+def update_platform_setting(setting_key: str, request: PlatformSettingUpdate, admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    allowed={"maintenance_mode","support_contact","advertising_enabled","default_currency"}
+    if setting_key not in allowed: raise HTTPException(status_code=404,detail="Setting not found or not editable.")
+    value=request.setting_value
+    if setting_key=="default_currency" and value not in {"KES","USD","ETB"}: raise HTTPException(status_code=422,detail="Unsupported currency.")
+    if setting_key in {"maintenance_mode","advertising_enabled"} and not isinstance(value,bool): raise HTTPException(status_code=422,detail="Boolean value required.")
+    if setting_key=="support_contact" and (not isinstance(value,dict) or set(value)-{"email","url"}): raise HTTPException(status_code=422,detail="Only email and URL fields are accepted.")
+    row=conn.execute("UPDATE kfi_platform_settings SET setting_value=%s::jsonb,updated_by=%s,updated_at=NOW() WHERE setting_key=%s RETURNING setting_key,setting_value,updated_at",
+      (json.dumps(value),admin.id,setting_key)).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Setting not found.")
+    _admin_audit(conn,admin,"platform.setting_updated","platform_setting",setting_key,{"value":value}); conn.commit()
+    return dict(row)
