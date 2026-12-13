@@ -39,3 +39,13 @@ def test_pesapal_payment_amount_must_match_exact_order_amount():
     assert not _payment_amount_matches("400.01", 40000)
     assert not _payment_amount_matches("not-a-number", 40000)
     assert not _payment_amount_matches(None, 40000)
+
+
+def test_payment_confirmation_only_transitions_pending_orders():
+    from app.main import _payment_can_be_confirmed
+
+    assert _payment_can_be_confirmed(True, "pending")
+    assert not _payment_can_be_confirmed(True, "reversed")
+    assert not _payment_can_be_confirmed(True, "failed")
+    assert not _payment_can_be_confirmed(True, "cancelled")
+    assert not _payment_can_be_confirmed(False, "pending")
