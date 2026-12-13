@@ -2120,12 +2120,26 @@ async def pesapal_ipn(
                WHERE user_id = %s AND provider = 'pesapal' AND status = 'active'""",
             (order["user_id"],),
         )
+        reversed_referral = conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='qualified'
+               RETURNING referral_code_id""", (order["id"],)
+        ).fetchone()
+        if reversed_referral:
+            conn.execute(
+                """UPDATE kfi_referral_codes SET redemption_count=GREATEST(0,redemption_count-1)
+                   WHERE id=%s""", (reversed_referral["referral_code_id"],)
+            )
         processing_status = "processed"
     elif status_code in {"2", "0"}:
         conn.execute(
             """UPDATE kfi_payment_orders SET status = 'failed', updated_at = NOW()
                WHERE id = %s AND status = 'pending'""",
             (order["id"],),
+        )
+        conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='pending'""", (order["id"],)
         )
         processing_status = "processed"
     else:
