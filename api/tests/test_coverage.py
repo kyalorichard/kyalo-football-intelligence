@@ -44,4 +44,4 @@ def test_coverage_reports_only_stored_catalogue_dimensions():
     assert result["countries"][0]["country"] == "Kenya"
     assert result["competitions"][0]["competition"] == "Premier League"
     assert result["sources"][0] == {"source": "openfootball", "fixtures": 125}
-    assert "not a claim of complete worldwide" in result["coverage_note"]
+    assert "do not represent all competitions available worldwide" in result["coverage_note"]
