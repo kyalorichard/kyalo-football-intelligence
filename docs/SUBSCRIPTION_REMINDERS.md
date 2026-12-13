@@ -20,7 +20,7 @@ The worker is safe to retry: each reminder has a unique event key containing the
 
 - Only subscriptions with status `active` and a non-null `current_period_end` are considered.
 - Expiry dates are evaluated in UTC; reminders are generated at 7, 3 and 1 calendar days before expiry.
-- Notifications are in-app only and appear when the customer opens the account page.
-- This worker does not send email, SMS, push or WhatsApp messages.
+- In-app notifications appear when the customer opens the account page. Expiry emails are also queued in migration 006 outbox and are delivered only when the separately configured email worker is running.
+- This worker does not directly send email, SMS, push or WhatsApp messages. It queues transactional expiry email for the Resend outbox worker; SMS, push and WhatsApp are not configured.
 - It does not renew subscriptions, charge customers, or change subscription status.
 - The worker requires migration 005. Payments should remain disabled until the separate payment-provider staging checks are completed.
