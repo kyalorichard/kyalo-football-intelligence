@@ -13,6 +13,9 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+px.defaults.template = "plotly_white"
+px.defaults.color_discrete_sequence = ["#0B3045", "#16803C", "#3478D1", "#72B8DC", "#657487"]
+
 from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history
 import kfi.ingest as ingest_module
 from kfi.providers import configured_provider_names
@@ -51,6 +54,17 @@ html,body,[data-testid="stAppViewContainer"]{background:var(--kfi-bg);color:var(
 [data-testid="stSidebar"]{background:linear-gradient(180deg,#EEF3F7 0%,#F7F9FB 100%);border-right:1px solid var(--kfi-line)}
 [data-testid="stSidebar"]>div:first-child{padding-top:1.4rem}
 [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,[data-testid="stSidebar"] label{color:#405368}
+.kfi-brand-mark{display:flex;align-items:center;gap:11px;padding:8px 0 15px;border-bottom:1px solid var(--kfi-line);margin-bottom:10px}
+.kfi-brand-ball{display:grid;place-items:center;width:42px;height:42px;border-radius:8px;background:var(--kfi-navy);color:#fff;font:800 1.35rem var(--kfi-display)}
+.kfi-brand-name{color:var(--kfi-navy);font:800 1.05rem var(--kfi-display);letter-spacing:.12em;line-height:1.1}
+.kfi-brand-sub{color:var(--kfi-green);font:600 .55rem var(--kfi-mono);letter-spacing:.08em;margin-top:4px}
+.kfi-sidebar-section{color:var(--kfi-green);font:700 .64rem var(--kfi-mono);letter-spacing:.13em;margin:12px 0 8px}
+[data-testid="stSidebar"] [data-testid="stRadio"] [role="radiogroup"]{gap:3px}
+[data-testid="stSidebar"] [data-testid="stRadio"] label{padding:7px 9px;border:1px solid transparent;transition:background .15s ease}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked){background:#E2EFE8;border-color:#C8DFD0}
+.kfi-hero{position:relative;overflow:hidden}
+.kfi-hero:after{content:"";position:absolute;right:-48px;top:-100px;width:270px;height:270px;border:1px solid rgba(255,255,255,.12);border-radius:50%;box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025)}
+.kfi-hero-title,.kfi-hero-copy,.kfi-hero-foot{position:relative;z-index:1}
 .kfi-eyebrow{color:var(--kfi-green);font:700 .68rem var(--kfi-mono);letter-spacing:.16em;text-transform:uppercase;margin-bottom:.45rem}
 .kfi-subtitle{color:var(--kfi-muted);font-size:.98rem;margin-top:-.55rem}
 h1,h2,h3{color:var(--kfi-navy);font-family:var(--kfi-display);letter-spacing:-.035em}
@@ -177,14 +191,11 @@ if not fixtures.empty:
             fixtures[col] = safe_num(fixtures[col])
 
 with st.sidebar:
-    st.markdown('<div class="kfi-eyebrow">KYALO SPORTS INTELLIGENCE</div>', unsafe_allow_html=True)
-    st.title("⚽ KFI")
-    st.caption("Football analytics platform")
-    page = st.radio(
-        "WORKSPACE",
-        ["Daily predictions", "Prediction centre", "Prediction tracking", "Executive overview", "Match intelligence", "Competition & team intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"],
-        label_visibility="visible",
-    )
+    st.markdown('<div class="kfi-brand-mark"><span class="kfi-brand-ball">K</span><div><div class="kfi-brand-name">KYALO</div><div class="kfi-brand-sub">FOOTBALL INTELLIGENCE</div></div></div>', unsafe_allow_html=True)
+    st.caption("GLOBAL FOOTBALL · ANALYTICS")
+    workspace_options = ["Daily predictions", "Prediction centre", "Prediction tracking", "Executive overview", "Match intelligence", "Competition & team intelligence", "Scientific laboratory", "Model validation", "Model performance", "Data quality"]
+    page = st.radio("NAVIGATION", workspace_options, label_visibility="visible")
+    st.markdown('<div class="kfi-sidebar-section">DATA OPERATIONS</div>', unsafe_allow_html=True)
     st.divider()
     st.subheader("Data operations")
     sync_day = st.date_input("Fixture date", value=date.today())
@@ -242,10 +253,23 @@ with st.sidebar:
     st.caption("KFI · Research build 0.2")
 
 
-st.markdown('<div class="kfi-eyebrow">KYALO SPORTS INTELLIGENCE  /  GLOBAL FOOTBALL</div>', unsafe_allow_html=True)
-st.title("Kyalo Football Intelligence")
-st.markdown('<div class="kfi-subtitle">A professional workspace for match intelligence, probability forecasting and transparent model evaluation.</div>', unsafe_allow_html=True)
-st.write("")
+workspace_content = {
+    "Daily predictions": ("PREDICTION DESK", "Daily predictions", "Explore upcoming fixtures through transparent probability forecasts and goal-market estimates."),
+    "Prediction centre": ("MATCH FORECASTING", "Prediction centre", "Analyse an individual fixture, inspect model outputs and save a timestamped forecast."),
+    "Prediction tracking": ("FORECAST AUDIT", "Prediction tracking", "Track saved forecasts against completed results and evaluate performance over time."),
+    "Executive overview": ("PLATFORM OVERVIEW", "Executive overview", "A concise view of football coverage, competition activity, model outputs and data readiness."),
+    "Match intelligence": ("FIXTURE RESEARCH", "Match intelligence", "Investigate team form, head-to-head context and pre-match indicators without temporal leakage."),
+    "Competition & team intelligence": ("TEAM ANALYTICS", "Competition & team intelligence", "Compare competitions, team performance, venue effects and estimated team strength."),
+    "Scientific laboratory": ("RESEARCH WORKSPACE", "Scientific laboratory", "Explore statistical distributions, model assumptions and analytical diagnostics."),
+    "Model validation": ("OUT-OF-SAMPLE EVALUATION", "Model validation", "Evaluate forecasts chronologically using proper scoring rules and transparent test windows."),
+    "Model performance": ("CALIBRATION & BENCHMARKING", "Model performance", "Compare model variants, inspect reliability and assess calibration on later holdout data."),
+    "Data quality": ("DATA GOVERNANCE", "Data quality", "Inspect provider coverage, provenance, missingness, freshness and kickoff-time precision."),
+}
+hero_kicker, hero_title, hero_copy = workspace_content[page]
+st.markdown(
+    f'<section class="kfi-hero"><div class="kfi-hero-kicker">{hero_kicker}</div><div class="kfi-hero-title">{hero_title}</div><div class="kfi-hero-copy">{hero_copy}</div><div class="kfi-hero-foot">KYALO FOOTBALL INTELLIGENCE / DATA-LED FOOTBALL ANALYSIS</div></section>',
+    unsafe_allow_html=True,
+)
 
 if fixtures.empty:
     st.info("The analytical workspace is ready. OpenFootball is enabled as the default no-token data source. Add a football-data.org token for additional competition coverage, then synchronise fixtures from the sidebar.")
