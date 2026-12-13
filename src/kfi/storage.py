@@ -227,3 +227,39 @@ def reconcile_prediction_records(fixtures):
     newly_settled = int((settled & ~before.reindex(merged.index, fill_value=False)).sum())
     _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
     return newly_settled
+
+
+
+def check_database_connection():
+    """Test configured PostgreSQL connectivity without exposing credentials."""
+    if not _database_url():
+        return {"configured": False, "connected": False, "message": "DATABASE_URL is not configured."}
+    try:
+        import psycopg
+        with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT current_database(), current_user, NOW()")
+                database, role, checked_at = cur.fetchone()
+                tables = []
+                for table in (
+                    "kfi_fixtures", "kfi_team_match_stats",
+                    "kfi_model_performance", "kfi_prediction_ledger"
+                ):
+                    cur.execute(
+                        "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
+                        "WHERE table_schema = current_schema() AND table_name = %s)",
+                        (table,),
+                    )
+                    if cur.fetchone()[0]:
+                        tables.append(table)
+        return {
+            "configured": True, "connected": True, "database": database,
+            "role": role, "checked_at_utc": checked_at.isoformat(),
+            "tables_found": tables,
+            "message": "PostgreSQL connection successful."
+        }
+    except Exception as exc:
+        return {
+            "configured": True, "connected": False,
+            "message": f"{type(exc).__name__}: {exc}"
+        }
