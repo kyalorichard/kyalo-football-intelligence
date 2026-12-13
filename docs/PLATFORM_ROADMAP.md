@@ -8,6 +8,8 @@
 - Pooled corners/cards count distribution withheld below minimum sample size.
 
 ## Release 0.3 — Data platform
+- Advanced team performance analytics: competition-relative attack and defence indices, points per match, win-rate Wilson intervals, goal-difference volatility, home/away splits and team comparisons.
+- Enforce minimum-sample eligibility for rankings; retain low-sample teams with an explicit insufficient-sample status.
 - Competition and Team Intelligence workspace: results-derived tables, team profiles, last 5/10/20 form, home/away scoring profiles and competition-local Elo ratings.
 - Clearly label reconstructed standings as provisional when source coverage may be incomplete.
 - Team identity registry with normalized keys, verified CSV alias mappings, provider provenance and collision review; fuzzy matching remains human-reviewed.
