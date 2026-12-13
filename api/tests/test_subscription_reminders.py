@@ -4,8 +4,12 @@ from scripts.subscription_reminders import create_expiry_reminders
 
 
 class FakeResult:
-    def __init__(self, rowcount=0):
+    def __init__(self, rowcount=0, rows=None):
         self.rowcount = rowcount
+        self.rows = rows or []
+
+    def fetchall(self):
+        return self.rows
 
 
 class FakeConnection:
@@ -17,6 +21,8 @@ class FakeConnection:
 
     def execute(self, query, params):
         self.calls.append((query, params))
+        if "UPDATE kfi_subscriptions" in query:
+            return FakeResult(rows=[])
         if "SELECT id, user_id, plan" in query:
             return self
         return FakeResult(self.insert_rowcounts.pop(0) if self.insert_rowcounts else 1)
@@ -40,8 +46,8 @@ def test_creates_due_reminders_for_one_three_and_seven_day_windows():
     ]
     conn = FakeConnection(rows)
     assert create_expiry_reminders(conn, now) == 3
-    assert len(conn.calls) == 4
-    assert all("ON CONFLICT (event_key) DO NOTHING" in call[0] for call in conn.calls[1:])
+    assert len(conn.calls) == 5
+    assert "UPDATE kfi_subscriptions" in conn.calls[0][0]\n    assert all("ON CONFLICT (event_key) DO NOTHING" in call[0] for call in conn.calls[2:])
     assert conn.committed
 
 
