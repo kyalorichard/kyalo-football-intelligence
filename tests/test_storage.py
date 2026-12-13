@@ -7,7 +7,8 @@ from unittest.mock import patch
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.storage import save_fixtures
+from kfi.storage import save_fixtures, _save_fixture_rows_postgres
+import psycopg
 
 
 class FixtureStorageReconciliationTests(unittest.TestCase):
@@ -40,6 +41,14 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
             self.assertEqual(save_fixtures([]), 0)
             writer.assert_not_called()
 
+
+    def test_postgres_fixture_write_retries_transient_lock_contention(self):
+        incoming = pd.DataFrame([{'fixture_id': 1}])
+        with patch('kfi.storage._save_fixture_rows_postgres_once',
+                   side_effect=[psycopg.errors.LockNotAvailable('busy'), 1]) as writer, \
+             patch('kfi.storage.time.sleep'):
+            self.assertEqual(_save_fixture_rows_postgres(incoming), 1)
+        self.assertEqual(writer.call_count, 2)
 
 if __name__ == "__main__":
     unittest.main()
