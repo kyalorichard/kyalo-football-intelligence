@@ -405,7 +405,9 @@ async def pesapal_ipn(
         now = datetime.now(timezone.utc)
         period_end = now + timedelta(days=30)
         method_text = str(verified.get("payment_method") or "").lower()
-        payment_method = "mpesa" if "mpesa" in method_text else "card" if method_text else "unknown"
+        payment_method = ("mpesa" if "mpesa" in method_text else
+                          "card" if any(token in method_text for token in ("visa", "mastercard", "amex", "card"))
+                          else "unknown")
         conn.execute(
             """UPDATE kfi_payment_orders SET status = 'paid', provider_transaction_id = %s,
                payment_method = %s, paid_at = NOW(), updated_at = NOW() WHERE id = %s""",
