@@ -238,15 +238,30 @@ def predict_match(fixture: dict, history: pd.DataFrame,
     score_candidates = sorted(
         ((int(i), int(j), float(matrix[i, j])) for i in range(12) for j in range(12)),
         key=lambda item: item[2], reverse=True)[:5]
+    over_lines = {
+        f"over_{line}_5": float(matrix[total_goals >= threshold].sum())
+        for line, threshold in ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6))
+    }
+    under_lines = {
+        key.replace("over_", "under_", 1): 1.0 - probability
+        for key, probability in over_lines.items()
+    }
+    top_score_details = [
+        {"score": f"{home}-{away}", "home_goals": home, "away_goals": away,
+         "probability": probability}
+        for home, away, probability in score_candidates
+    ]
     result = {
         **fixture, "home_xg_model": round(home_rate, 3), "away_xg_model": round(away_rate, 3),
         "home_win": home_win, "draw": draw, "away_win": away_win,
+        **over_lines, **under_lines,
         "over_1_5": over15, "over_2_5": over25, "over_3_5": over35,
         "under_2_5": 1-over25, "under_3_5": 1-over35, "btts_yes": btts, "btts_no": 1-btts,
         "home_or_draw": home_win+draw, "away_or_draw": away_win+draw,
         "home_or_away": home_win+away_win,
         "top_scores": ", ".join(f"{i}-{j} ({p:.1%})" for i,j,p in score_candidates),
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
+        "top_score_candidates": top_score_details,
         "score_matrix": matrix.tolist(), "history_n": int(len(history)),
         "model_version": MODEL_VERSION,
         "model_family": (
@@ -274,15 +289,26 @@ def predict_match(fixture: dict, history: pd.DataFrame,
     result.update({
         "expected_corners": corners["mean"] if corners else None,
         "corners_model_family": corners["family"] if corners else "Insufficient data",
+        "corners_over_7_5": _count_survival(corners, 7) if corners else None,
         "corners_over_8_5": _count_survival(corners, 8) if corners else None,
         "corners_over_9_5": _count_survival(corners, 9) if corners else None,
         "corners_over_10_5": _count_survival(corners, 10) if corners else None,
+        "corners_over_11_5": _count_survival(corners, 11) if corners else None,
+        "corners_under_8_5": 1 - _count_survival(corners, 8) if corners else None,
+        "corners_under_9_5": 1 - _count_survival(corners, 9) if corners else None,
         "expected_yellow_cards": yellows["mean"] if yellows else None,
         "cards_model_family": yellows["family"] if yellows else "Insufficient data",
+        "yellow_over_1_5": _count_survival(yellows, 1) if yellows else None,
         "yellow_over_2_5": _count_survival(yellows, 2) if yellows else None,
         "yellow_over_3_5": _count_survival(yellows, 3) if yellows else None,
         "yellow_over_4_5": _count_survival(yellows, 4) if yellows else None,
+        "yellow_over_5_5": _count_survival(yellows, 5) if yellows else None,
+        "yellow_under_3_5": 1 - _count_survival(yellows, 3) if yellows else None,
+        "yellow_under_4_5": 1 - _count_survival(yellows, 4) if yellows else None,
         "expected_red_cards": reds["mean"] if reds else None,
+        "red_cards_model_family": reds["family"] if reds else "Insufficient data",
+        "red_over_0_5": _count_survival(reds, 0) if reds else None,
+        "red_over_1_5": _count_survival(reds, 1) if reds else None,
     })
     return result
 
