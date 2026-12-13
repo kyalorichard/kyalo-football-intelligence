@@ -2148,6 +2148,10 @@ async def pesapal_ipn(
                 """UPDATE kfi_referral_codes SET redemption_count=GREATEST(0,redemption_count-1)
                    WHERE id=%s""", (reversed_referral["referral_code_id"],)
             )
+        conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='pending'""", (order["id"],)
+        )
         processing_status = "processed"
     elif status_code in {"2", "0"}:
         conn.execute(
