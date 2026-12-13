@@ -102,6 +102,23 @@ hr{border-color:var(--kfi-line)}
 .kfi-fixture-teams span{color:#94A3B8;font-size:.75rem;font-weight:650;padding:0 4px}
 .kfi-fixture-time{color:var(--kfi-muted);font-size:.75rem;margin-top:9px}
 
+.kfi-section-intro{color:var(--kfi-muted);font-size:.9rem;line-height:1.6;margin:-.35rem 0 1.1rem;max-width:900px}
+.kfi-control-panel{background:#fff;border:1px solid var(--kfi-line);border-radius:11px;padding:15px 17px 5px;margin:0 0 1.2rem;box-shadow:0 3px 12px rgba(11,48,69,.035)}
+.kfi-match-banner{display:flex;align-items:center;justify-content:space-between;gap:20px;background:linear-gradient(112deg,#0B3045,#164B68 72%,#3478D1);border-radius:12px;padding:22px 25px;margin:1rem 0;color:#fff}
+.kfi-match-team{color:#fff;font:800 clamp(1.05rem,2vw,1.55rem) var(--kfi-display);line-height:1.25}
+.kfi-match-side{flex:1;text-align:center}
+.kfi-match-side small{display:block;color:#B9D9E8;font:700 .62rem var(--kfi-mono);letter-spacing:.14em;margin-bottom:7px}
+.kfi-match-vs{color:#B9D9E8;font:700 .85rem var(--kfi-mono);padding:0 12px}
+.kfi-market-panel{background:#fff;border:1px solid var(--kfi-line);border-radius:10px;padding:15px 17px;margin-bottom:12px}
+.kfi-market-title{color:var(--kfi-navy);font:800 .9rem var(--kfi-display);margin-bottom:11px}
+.kfi-market-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #EDF1F5;padding:8px 0;color:#405368;font-size:.82rem}
+.kfi-market-row:last-child{border-bottom:0}
+.kfi-market-value{color:var(--kfi-navy);font:800 .9rem var(--kfi-display);white-space:nowrap}
+.kfi-market-track{height:7px;border-radius:8px;background:#E8EEF3;overflow:hidden;margin-top:6px}
+.kfi-market-fill{height:100%;border-radius:8px;background:linear-gradient(90deg,#3478D1,#72B8DC)}
+@media(max-width:768px){.kfi-match-banner{padding:16px 12px;gap:6px}.kfi-match-vs{padding:0 5px}}
+
+
 .kfi-overview-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;background:linear-gradient(120deg,#fff 0%,#F0F6FA 100%);border:1px solid var(--kfi-line);border-radius:13px;padding:25px 28px;margin:0 0 1.35rem;box-shadow:0 5px 18px rgba(11,48,69,.045)}
 .kfi-overview-heading{font:800 clamp(1.45rem,2.5vw,2.05rem) var(--kfi-display);letter-spacing:-.045em;color:var(--kfi-navy);line-height:1.2}
 .kfi-overview-description{color:var(--kfi-muted);font-size:.93rem;line-height:1.6;max-width:720px;margin-top:8px}
@@ -350,8 +367,9 @@ leagues = fixtures["league"].dropna().nunique() if "league" in fixtures else 0
 
 
 if page == "Daily predictions":
+    st.markdown('<div class="kfi-eyebrow">FORECAST DISCOVERY / DAILY SLATE</div>', unsafe_allow_html=True)
     st.subheader("Daily predictions")
-    st.write("Browse upcoming fixtures and compare model-estimated probabilities across matches. Rankings are probability-based, not guarantees or betting instructions.")
+    st.markdown('<div class="kfi-section-intro">Build a slate of upcoming match forecasts, compare probability estimates across markets and save timestamped snapshots for later evaluation.</div>', unsafe_allow_html=True)
     if upcoming.empty:
         st.info("No upcoming fixtures are currently stored. Use the data synchronisation controls in the sidebar to load fixtures.")
         st.stop()
@@ -363,34 +381,34 @@ if page == "Daily predictions":
 
     available_dates = sorted(future["date"].dt.date.unique().tolist())
     default_date = next((d for d in available_dates if d >= date.today()), available_dates[0])
-    selected_day = st.date_input("Fixture date", value=default_date, key="daily_prediction_date")
-    daily_fixtures = future[future["date"].dt.date == selected_day].copy()
-    if daily_fixtures.empty:
-        st.info("No stored fixtures for this date. Synchronise this date from the sidebar.")
-        st.stop()
-
-    competition_options = ["All competitions"] + sorted(daily_fixtures["league"].dropna().unique().tolist())
-    selected_competition = st.selectbox("Competition", competition_options, key="daily_competition")
+    with st.container(border=True):
+        date_col, comp_col = st.columns([1, 2])
+        with date_col:
+            selected_day = st.date_input("Fixture date", value=default_date, key="daily_prediction_date")
+        daily_fixtures = future[future["date"].dt.date == selected_day].copy()
+        with comp_col:
+            competition_options = ["All competitions"] + sorted(daily_fixtures["league"].dropna().unique().tolist())
+            selected_competition = st.selectbox("Competition", competition_options, key="daily_competition")
+        market_col, history_col, limit_col = st.columns([1.5, 1.4, 1])
+        market_labels = {
+            "Home win (1)": "home_win", "Draw (X)": "draw", "Away win (2)": "away_win",
+            "Over 1.5 goals": "over_1_5", "Over 2.5 goals": "over_2_5", "Over 3.5 goals": "over_3_5",
+            "Under 2.5 goals": "under_2_5", "BTTS — Yes": "btts_yes", "BTTS — No": "btts_no",
+            "Double chance — 1X": "home_or_draw", "Double chance — X2": "away_or_draw",
+            "Double chance — 12": "home_or_away",
+        }
+        with market_col:
+            selected_market = st.selectbox("Rank predictions by market", list(market_labels), key="daily_market")
+        with history_col:
+            minimum_history = st.select_slider("Minimum prior competition matches", options=[0, 10, 20, 30, 50, 75, 100], value=30)
+        with limit_col:
+            max_fixtures = st.slider("Maximum fixtures", min_value=5, max_value=100, value=min(40, max(5, len(daily_fixtures))), step=5)
     if selected_competition != "All competitions":
         daily_fixtures = daily_fixtures[daily_fixtures["league"] == selected_competition]
+    if daily_fixtures.empty:
+        st.info("No stored fixtures for this date and competition. Synchronise this date from the sidebar.")
+        st.stop()
 
-    market_labels = {
-        "Home win (1)": "home_win",
-        "Draw (X)": "draw",
-        "Away win (2)": "away_win",
-        "Over 1.5 goals": "over_1_5",
-        "Over 2.5 goals": "over_2_5",
-        "Over 3.5 goals": "over_3_5",
-        "Under 2.5 goals": "under_2_5",
-        "BTTS — Yes": "btts_yes",
-        "BTTS — No": "btts_no",
-        "Double chance — 1X": "home_or_draw",
-        "Double chance — X2": "away_or_draw",
-        "Double chance — 12": "home_or_away",
-    }
-    selected_market = st.selectbox("Rank predictions by market", list(market_labels), key="daily_market")
-    minimum_history = st.select_slider("Minimum prior matches in the same competition", options=[0, 10, 20, 30, 50, 75, 100], value=30)
-    max_fixtures = st.slider("Maximum fixtures to analyse", min_value=5, max_value=100, value=min(40, max(5, len(daily_fixtures))), step=5)
 
     if st.button("Generate daily predictions", type="primary", use_container_width=True):
         records = []
@@ -482,8 +500,9 @@ if page == "Daily predictions":
         st.info("Select the date, competition, market and minimum history, then choose Generate daily predictions.")
 
 elif page == "Prediction centre":
+    st.markdown('<div class="kfi-eyebrow">FIXTURE FORECAST / PROBABILITY ANALYSIS</div>', unsafe_allow_html=True)
     st.subheader("Match prediction centre")
-    st.write("Choose a date, competition and fixture to view estimated probabilities. No statistical expertise is required.")
+    st.markdown('<div class="kfi-section-intro">Select a fixture to inspect the model forecast, goal expectations and available secondary markets. Every probability is an estimate, not a guarantee.</div>', unsafe_allow_html=True)
     prediction_date = st.date_input("1. Match date", value=date.today(), key="prediction_date")
     day_matches = fixtures[fixtures["date"].dt.date == prediction_date].copy()
     if day_matches.empty:
@@ -520,8 +539,12 @@ elif page == "Prediction centre":
         except Exception as exc:
             st.error(f"This match could not be modelled: {exc}")
             st.stop()
-        st.markdown(f"### {selected_match['home_team']} vs {selected_match['away_team']}")
-        st.caption(f"{selected_match.get('league', 'Competition')} · {selected_match.get('country', '')} · {selected_match['date']}")
+        st.markdown(
+            f'<div class="kfi-match-banner"><div class="kfi-match-side"><small>HOME</small><div class="kfi-match-team">{selected_match["home_team"]}</div></div>'
+            f'<div class="kfi-match-vs">VS</div><div class="kfi-match-side"><small>AWAY</small><div class="kfi-match-team">{selected_match["away_team"]}</div></div></div>',
+            unsafe_allow_html=True,
+        )
+        st.caption(f"{selected_match.get('league', 'Competition')} · {selected_match.get('country', '')} · {format_fixture_kickoff(selected_match)}")
         if len(prior_matches) < 30:
             st.warning(f"Limited historical sample: {len(prior_matches)} earlier matches from this competition. Treat estimates as exploratory.")
         elif len(prior_matches) < 100:
@@ -533,6 +556,12 @@ elif page == "Prediction centre":
         p1.metric("Home win", f"{forecast['home_win']:.1%}")
         pdraw.metric("Draw", f"{forecast['draw']:.1%}")
         p2.metric("Away win", f"{forecast['away_win']:.1%}")
+        outcome_fig = go.Figure()
+        outcome_fig.add_trace(go.Bar(name="Home win", x=[forecast["home_win"]], y=["1X2"], orientation="h", marker_color="#0B3045"))
+        outcome_fig.add_trace(go.Bar(name="Draw", x=[forecast["draw"]], y=["1X2"], orientation="h", marker_color="#72B8DC"))
+        outcome_fig.add_trace(go.Bar(name="Away win", x=[forecast["away_win"]], y=["1X2"], orientation="h", marker_color="#16803C"))
+        outcome_fig.update_layout(barmode="stack", height=105, margin=dict(l=4,r=4,t=8,b=8), xaxis=dict(range=[0,1],tickformat=".0%",showgrid=False), yaxis=dict(visible=False), legend=dict(orientation="h",y=1.35,x=0), showlegend=True)
+        st.plotly_chart(outcome_fig, use_container_width=True, config={"displayModeBar": False})
         left, right = st.columns(2)
         with left:
             st.markdown("#### Goals markets")
