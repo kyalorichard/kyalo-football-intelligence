@@ -30,10 +30,10 @@ The API exposes `GET /v1/backtest` for an on-demand expanding-window comparison 
 Optional query parameters:
 
 - `competition`: partial competition-name filter.
-- `max_test`: number of most recent completed fixtures to consider (25–500; default 100).
+- `max_test`: number of most recent completed fixtures to consider (25–150; default 100).
 - `minimum_train`: minimum prior same-competition matches required per test fixture (10–200; default 30).
 
-The endpoint reads completed fixtures from the fixture catalogue, normalizes known score/date/competition aliases, and passes the historical rows to `walk_forward_model_comparison`. The model function enforces a strictly prior same-competition training set for each test fixture. Model variants are compared on the same available fixture intersection through `paired_model_comparison`.
+The endpoint requires a valid signed-in Supabase session and reads completed fixtures from the fixture catalogue, normalizes known score/date/competition aliases, and passes the historical rows to `walk_forward_model_comparison`. The model function enforces a strictly prior same-competition training set for each test fixture. Model variants are compared on the same available fixture intersection through `paired_model_comparison`.
 
 The response includes model-level accuracy, Brier score, log loss, test period, paired deltas, catalogue counts and up to 20 example forecast rows. An unavailable response is returned when the catalogue lacks the required team/competition identifiers or sufficient prior history. It does not manufacture metrics for missing data.
 
