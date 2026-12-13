@@ -51,3 +51,20 @@ def test_performance_handles_empty_ledger():
     assert result["available"] is False
     assert result["settled_predictions"] == 0
     assert result["calibration"]["status"] == "diagnostic_only"
+
+
+def test_performance_groups_competitions_and_model_versions():
+    rows = [
+        {**forecast(i), "competition": "League A", "model_version": "model-v1"}
+        for i in range(1, 5)
+    ] + [
+        {**forecast(i + 4, actual="Away"), "competition": "League B", "model_version": "model-v2",
+         "p_home": 0.1, "p_draw": 0.2, "p_away": 0.7}
+        for i in range(1, 5)
+    ]
+    result = prediction_performance(conn=FakeConnection(rows))
+    assert {row["name"] for row in result["competition_comparison_1x2"]} == {"League A", "League B"}
+    assert {row["name"] for row in result["model_comparison_1x2"]} == {"model-v1", "model-v2"}
+    assert all(row["sample_status"] == "descriptive_only"
+               for row in result["competition_comparison_1x2"])
+    assert "not a controlled head-to-head test" in result["comparison_note"]
