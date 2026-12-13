@@ -1567,7 +1567,7 @@ def admin_update_campaign(
         raise HTTPException(status_code=422, detail="Provide valid campaign fields to update.")
     if "status" in changes and changes["status"] not in {"draft", "scheduled", "active", "paused", "completed", "archived"}:
         raise HTTPException(status_code=422, detail="Unsupported campaign status.")
-    if "placement" in changes and changes["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "sidebar"}:
+    if "placement" in changes and changes["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "coverage", "premium", "sidebar"}:
         raise HTTPException(status_code=422, detail="Unsupported advert placement.")
     if "format" in changes and changes["format"] not in {"banner", "card", "sponsored_listing", "text"}:
         raise HTTPException(status_code=422, detail="Unsupported advert format.")
