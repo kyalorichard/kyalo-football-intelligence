@@ -1,5 +1,7 @@
 "use client";
 
+import WorkspaceNav from "@/components/WorkspaceNav";
+
 import { useEffect, useMemo, useState } from "react";
 import AdSlot from "@/components/AdSlot";
 
@@ -86,7 +88,7 @@ export default function PredictionsPage() {
   }, [items, market, query]);
 
   return <main className="section pageSection">
-    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/fixtures">Fixtures</a><a href="/predictions">Predictions</a><a href="/performance">Performance</a><a href="/coverage">Coverage</a><a href="/premium/predictions">Advanced</a><a href="/dashboard">Dashboard</a></div></nav>
+    <WorkspaceNav />
     <div className="eyebrow">MATCH INTELLIGENCE</div>
     <h2>Latest predictions</h2>
     <p className="sectionLead">Explore probability-led match forecasts. Filter by team, competition or prediction market.</p>
