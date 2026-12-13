@@ -515,6 +515,14 @@ if page == "Daily predictions":
                 st.info("No fixture produced a forecast. Check that selected fixtures have valid team identifiers, competition IDs and dates, and that completed results are available before kick-off.")
             st.caption("The model uses only completed matches available before each fixture's kick-off. It does not substitute future results or silently combine unrelated competitions.")
         else:
+            if skipped_history or modelling_errors:
+                with st.expander("Generation diagnostics", expanded=False):
+                    if skipped_history:
+                        st.caption(f"{len(skipped_history)} fixture(s) were below the selected history threshold.")
+                        st.dataframe(pd.DataFrame(skipped_history), hide_index=True, use_container_width=True)
+                    if modelling_errors:
+                        st.caption(f"{len(modelling_errors)} fixture(s) failed during estimation.")
+                        st.dataframe(pd.DataFrame(modelling_errors), hide_index=True, use_container_width=True)
             daily_result["Selected market probability"] = daily_result[market_labels[selected_market]]
             daily_result = daily_result.sort_values("Selected market probability", ascending=False).reset_index(drop=True)
             daily_result.insert(0, "Rank", np.arange(1, len(daily_result) + 1))
