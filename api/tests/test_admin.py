@@ -47,3 +47,24 @@ def test_admin_audit_writes_actor_action_and_details():
     assert params[1] == "service.updated"
     assert params[2] == "service"
     assert '"status": "inactive"' in params[4]
+
+
+def test_admin_role_dependency_restricts_finance_operations():
+    from app.main import require_admin_roles
+
+    finance_only = require_admin_roles("finance_admin")
+    finance_user = UserContext(id="00000000-0000-0000-0000-000000000004", plan="finance_admin")
+    assert finance_only(admin=finance_user).id == finance_user.id
+
+    content_user = UserContext(id="00000000-0000-0000-0000-000000000005", plan="content_admin")
+    with pytest.raises(HTTPException) as exc:
+        finance_only(admin=content_user)
+    assert exc.value.status_code == 403
+
+
+def test_super_admin_bypasses_scoped_role_list():
+    from app.main import require_admin_roles
+
+    dependency = require_admin_roles("finance_admin")
+    user = UserContext(id="00000000-0000-0000-0000-000000000006", plan="super_admin")
+    assert dependency(admin=user).id == user.id
