@@ -6,13 +6,12 @@ import hashlib
 
 import pandas as pd
 
-from .models import predict_match, prior_fixture_mask
+from .models import MODEL_VERSION, predict_match, prior_fixture_mask
 from .storage import (
     load_fixtures, load_stats, load_prediction_records,
     save_prediction_records, reconcile_prediction_records,
 )
 
-MODEL_VERSION = "kfi-markets-v2-provisional"
 COMPLETED_STATUSES = {"FT", "AET", "PEN"}
 UPCOMING_STATUSES = {"NS", "TBD", "SCHEDULED", "TIMED"}
 
@@ -28,14 +27,19 @@ def _prediction_record(fixture: dict, history: pd.DataFrame,
                        stats: pd.DataFrame, generated_at: str) -> dict:
     forecast = predict_match(fixture, history, stats)
     fixture_id = str(fixture["fixture_id"])
+    model_version = str(forecast.get("model_version") or MODEL_VERSION)
     prediction_id = hashlib.sha256(
-        f"{fixture_id}:{MODEL_VERSION}".encode("utf-8")
+        f"{fixture_id}:{model_version}".encode("utf-8")
     ).hexdigest()[:32]
     return {
         "prediction_id": prediction_id,
         "fixture_id": fixture_id,
         "generated_at_utc": generated_at,
-        "model_version": MODEL_VERSION,
+        "model_version": model_version,
+        "model_family": forecast.get("model_family"),
+        "calibration_status": forecast.get("calibration_status"),
+        "training_cutoff": forecast.get("training_cutoff"),
+        "market_availability": forecast.get("market_availability", {}),
         "model_status": forecast["model_status"],
         "home_team": fixture.get("home_team"),
         "away_team": fixture.get("away_team"),
@@ -62,7 +66,6 @@ def _prediction_record(fixture: dict, history: pd.DataFrame,
         "p_over_5_5": forecast["over_5_5"],
         "p_under_5_5": forecast["under_5_5"],
         "p_under_2_5": forecast["under_2_5"],
-        "p_under_3_5": forecast["under_3_5"],
         "p_btts_yes": forecast["btts_yes"],
         "p_btts_no": forecast["btts_no"],
         "p_home_or_draw": forecast["home_or_draw"],
