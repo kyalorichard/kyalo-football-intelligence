@@ -1,89 +1,79 @@
 # KFI Kenya Payment Integration
 
-## Provider decision
+## Provider selection and regulatory position
 
-**Primary: Flutterwave Kenya.** KFI will use one hosted checkout integration for KES payments with the available methods `card, mpesa`. Flutterwave's Kenya payment-method documentation maps KES to card and M-Pesa. Its Kenyan M-Pesa API supports KES charges. Its hosted checkout supports payment options and server-generated transaction references.
+**Primary integration: Pesapal Limited.** The Central Bank of Kenya's authorized PSP directory dated 10 August 2026 includes Pesapal Limited and approves merchant payment processing services. Pesapal also states that it is regulated by the CBK. It accepts local mobile money and international card brands and documents API 3.0 for custom websites.
 
-**Alternative: Pesapal Kenya.** Keep as the second provider option if Flutterwave merchant onboarding, pricing, settlement, or KES subscription capability is unsuitable. Pesapal is regulated by the Central Bank of Kenya, accepts mobile money and cards, and documents recurring card payments using tokenization.
+**Flutterwave: conditional alternative only.** Flutterwave has Kenyan terms and a Kenyan registered entity, but its legal entity was not found in the CBK 10 August 2026 authorized PSP directory reviewed for this implementation. Do not route KFI live payments through it unless Flutterwave provides written evidence of the applicable Kenyan authorization or the licensed acquiring/processing partner and contractual structure.
 
-**Cost benchmark: IntaSend.** Its Kenya docs show M-Pesa, cards and hosted checkout, and its published support page lists indicative fees of 1% M-Pesa, 3.5% local cards and 4.5% international cards. Obtain a written merchant quote and confirm recurring-card support before choosing it over Flutterwave.
+**IntaSend: not selected for launch.** Its API and pricing are interesting, but the current CBK directory status was not established in the evidence reviewed. Request written regulatory/partner details before using it for live Kenyan merchant collections.
 
-## Flutterwave published Kenya pricing (reviewed 13 Dec 2026)
-- Local cards: 3.2%.
-- International cards: 4.8%.
-- Wallets/mobile money: 2.9%.
-- Local settlements: published as next day.
-- International settlement: varies by region; international card proceeds are described as settled in local currency by default.
-- Transfer to bank or mobile money: KES 100 per transfer.
-- Fees exclude VAT and other applicable taxes.
+## Pesapal methods
+- M-Pesa and local mobile money.
+- Visa and Mastercard; Pesapal's merchant information also lists American Express.
+- International card acceptance is subject to merchant account activation, card acquiring and supported customer-country rules.
+- Recurring card subscriptions are documented using tokenization and customer consent. M-Pesa recurring debits are not assumed.
 
-Fees, payout timing, currency conversion and limits must be reconfirmed in the merchant dashboard/contract before launch.
-
-## Important subscription limitation
-The first production integration creates a one-month KES membership following a verified payment. Both card and M-Pesa are accepted through hosted checkout. **Renewals are manual in this release.**
-
-Flutterwave documents recurring payment plans, but the public payment-plan creation schema does not establish that KES recurring plans are enabled for this specific Kenyan merchant account. Do not configure a payment_plan ID until Flutterwave confirms KES recurring billing and provisions a KES plan. Once confirmed, implement recurring renewal and cancellation webhook events, then test them in sandbox. Pesapal separately documents recurring card subscriptions; M-Pesa should remain customer-initiated unless the provider explicitly supports a compliant recurring mandate.
-
-## Merchant onboarding checklist
-Flutterwave's Kenya onboarding guidance lists requirements depending on business type. Prepare:
-- Verifiable website showing KFI's actual service and contact details.
-- Business registration certificate if registered as a sole proprietorship or company.
-- KRA PIN certificate.
-- Owner/director identity documents and proof of address.
-- Business/operational address evidence.
-- Bank account or supported mobile-money payout details.
-- Estimated monthly turnover and a clear business profile.
-- For a company: incorporation documents, CR12, memorandum/articles, shareholder information and board resolution where requested.
-- If the owner is a foreign national, applicable Kenyan residence/work authorization may be required.
-
-Disclose KFI's actual sports analytics, prediction and any betting-related features to the provider during underwriting. Do not describe or disguise the service inaccurately. Obtain written approval for the business category before taking live payments.
+## Subscription approach
+Initial release: one-off KES payment for a 30-day membership, then customer-initiated renewal. Pesapal's recurring-card facility may be enabled after merchant approval and sandbox validation. Recurring must be an explicit opt-in, with clear renewal terms, cancellation and failed-payment handling. Do not represent M-Pesa as automatically recurring.
 
 ## Settlement architecture
-1. Customers pay in KES through Flutterwave hosted checkout.
-2. Flutterwave processes card or M-Pesa.
-3. Flutterwave sends a signed webhook to `POST /v1/webhooks/flutterwave`.
-4. KFI validates the `verif-hash` header using `FLUTTERWAVE_SECRET_HASH`.
-5. KFI independently verifies the transaction using `GET /v3/transactions/{id}/verify`.
-6. KFI matches the transaction reference, amount and currency to a server-created pending order.
-7. Only then does KFI activate a 30-day membership in `kfi_subscriptions`.
-8. Flutterwave settles proceeds to the approved Kenyan bank account or supported mobile-money payout destination under the merchant agreement.
-9. Reconcile the provider dashboard/payout statements against KFI's payment ledger at least daily.
+1. KFI creates a unique server-side payment order and calculates the amount from backend plan configuration.
+2. FastAPI obtains a short-lived Pesapal API 3.0 access token.
+3. FastAPI calls SubmitOrderRequest and stores the Pesapal tracking ID.
+4. Customer is redirected to Pesapal's hosted checkout to choose an available method.
+5. Pesapal redirects the customer to KFI and sends an IPN notification to `GET /v1/webhooks/pesapal`.
+6. KFI obtains a fresh access token and calls GetTransactionStatus using the tracking ID. The callback/IPN payload itself is not treated as proof of payment.
+7. KFI matches tracking ID, merchant reference, amount and KES currency against the pending order.
+8. Only a COMPLETED status activates 30 days of membership.
+9. Collections are settled to the approved Kenyan merchant bank account under the Pesapal merchant agreement. Pesapal's FAQ states settlements are requested by the merchant and can take up to 72 working hours (three working days).
+10. Reconcile the Pesapal merchant dashboard and bank statement daily.
 
-Do not treat a browser redirect or client callback as payment proof. Never store card numbers, CVV or raw card credentials.
+## Published settlement information
+Pesapal says funds are held in a trust account until the merchant requests settlement to a bank account in the country of registration. Its published FAQ gives a maximum of three working days for settlement after withdrawal request. Confirm settlement cut-offs, fees, reserve/hold terms, refund process and payout currency in the signed merchant agreement.
+
+## Merchant onboarding checklist
+Prepare the legal entity/sole-proprietor details, registration documents as applicable, KRA PIN, beneficial owner/director identification, proof of business and residential address, Kenyan bank settlement details, verifiable website, contact details, business description and estimated monthly turnover. Pesapal will provide the definitive onboarding checklist and merchant agreement.
+
+Disclose KFI's actual football analytics and prediction product, including any betting-related functionality. Obtain written approval for the product category; do not misdescribe it as unrelated software.
 
 ## Implemented API
-- `POST /v1/payments/checkout`: authenticated; amount and plan are server-controlled; returns hosted checkout URL.
+- `GET /v1/plans`: public plan catalogue with server-controlled KES prices.
+- `POST /v1/payments/checkout`: authenticated Pesapal hosted order creation.
 - `GET /v1/payments/{tx_ref}`: authenticated owner-only payment status.
-- `POST /v1/webhooks/flutterwave`: verifies signature and independently verifies transaction before membership activation.
+- `GET /v1/webhooks/pesapal`: IPN handler that independently queries Pesapal transaction status.
 
-## Database
-Apply migrations in order:
+## Database migrations
+Apply in order:
 1. `database/migrations/001_commercial_platform.sql`
-2. `database/migrations/002_flutterwave_payments.sql`
+2. `database/migrations/002_pesapal_payments.sql`
 
-The new `kfi_payment_orders` table stores transaction reference, user, plan, amount, currency, provider transaction ID and payment status. `kfi_payment_events` enforces provider event idempotency. Existing KFI fixture and prediction ledgers are unchanged.
+The payment order table stores the KFI merchant reference, Pesapal order tracking ID, amount, currency, verified payment method and provider confirmation code. IPN events are idempotent through the payment-event table. Existing fixture and prediction ledgers are unchanged.
 
-## API environment variables
-Configure only in the backend hosting provider's encrypted environment settings:
-- `DATABASE_URL`: Supabase PostgreSQL Session Pooler connection string if required by the host.
+## Environment variables
+Backend only:
+- `DATABASE_URL`
 - `SUPABASE_URL`
 - `SUPABASE_ANON_KEY`
-- `ALLOWED_ORIGINS`: exact production frontend origin(s).
-- `FLUTTERWAVE_SECRET_KEY`: TEST key first, LIVE key only after acceptance testing.
-- `FLUTTERWAVE_SECRET_HASH`: random webhook secret hash configured identically in Flutterwave dashboard.
-- `FLUTTERWAVE_BASE_URL=https://api.flutterwave.com/v3`
-- `WEB_BASE_URL`: deployed KFI web origin.
-- `KFI_PLAN_PRICES_KES_JSON`: server-controlled approved prices, e.g. `{"starter":400,"professional":900,"vip":1900}`. Those numbers are examples, not approved KFI prices.
+- `ALLOWED_ORIGINS`
+- `PESAPAL_CONSUMER_KEY`
+- `PESAPAL_CONSUMER_SECRET`
+- `PESAPAL_BASE_URL`: sandbox `https://cybqa.pesapal.com/pesapalv3`; live `https://pay.pesapal.com/v3`.
+- `PESAPAL_IPN_ID`: ID returned by IPN registration.
+- `PESAPAL_IPN_URL`: public FastAPI endpoint used by the registration script.
+- `WEB_BASE_URL`
+- `KFI_PLAN_PRICES_KES_JSON`: e.g. `{"starter":400,"professional":900,"vip":1900}`. These are examples, not approved KFI prices.
 
-Never commit live credentials. Never prefix secret keys with `NEXT_PUBLIC_`.
+Never commit merchant credentials. Never expose secrets in `NEXT_PUBLIC_*` variables.
 
-## Test and launch gates
-- Create and approve the Kenya merchant account.
-- Obtain test keys and confirm the business category is accepted.
-- Confirm KES checkout shows both card and M-Pesa.
-- Test successful, failed, cancelled, duplicate and delayed webhook delivery.
-- Verify amount/currency/reference mismatch is rejected.
-- Confirm M-Pesa callback and card verification.
-- Confirm settlement bank account, settlement currency, fee schedule, payout timing and refund process in writing.
-- Configure live keys only after sandbox tests and merchant approval.
-- Reconcile at least one live low-value transaction before public launch.
+## IPN registration
+Run `python api/scripts/register_pesapal_ipn.py` with Pesapal credentials and the public `PESAPAL_IPN_URL` configured. Copy the returned `ipn_id` into `PESAPAL_IPN_ID`. Register once per environment (sandbox and production separately).
+
+## Launch gates
+- Pesapal merchant account approved for KFI's actual product category.
+- Confirm M-Pesa, local cards and international card brands are enabled.
+- Confirm KES collection, bank settlement currency, fees, payout schedule and refund workflow.
+- Run sandbox cases: success, failed, reversed, delayed IPN, duplicate IPN, wrong amount, wrong currency and mismatched merchant reference.
+- Confirm the payment return page shows the verified backend status.
+- Test recurring card opt-in/cancellation separately before enabling it.
+- Switch to production credentials only after merchant approval and end-to-end tests.
