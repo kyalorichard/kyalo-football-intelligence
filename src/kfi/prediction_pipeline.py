@@ -203,7 +203,7 @@ def generate_fixture_predictions(
         "skipped_invalid": skipped_invalid,
         "fixtures_considered": int(len(upcoming)),
         "model_version": MODEL_VERSION,
-        "model_status": "Provisional, uncalibrated goal model; corner/card forecasts withheld without sufficient observations.",
+        "model_status": "Provisional, uncalibrated multi-market model; corner/card forecasts withheld without sufficient observations.",
     }
 
 
