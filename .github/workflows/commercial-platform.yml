@@ -1,0 +1,51 @@
+name: KFI commercial platform checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "web/**"
+      - "database/**"
+      - ".github/workflows/commercial-platform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "web/**"
+      - "database/**"
+      - ".github/workflows/commercial-platform.yml"
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install API test dependencies
+        run: pip install -r api/requirements-dev.txt
+      - name: Compile API
+        run: python -m compileall -q api/app
+      - name: Run API tests
+        run: pytest -q api/tests
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package.json
+      - name: Install dependencies
+        run: npm install
+      - name: Type check
+        run: npm run lint
+      - name: Build Next.js application
+        run: npm run build
