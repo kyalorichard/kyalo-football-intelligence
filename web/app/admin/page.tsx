@@ -455,7 +455,7 @@ export default function AdminPage() {
       </section>}
       {tab==="marketing" && <section className="adminPanel">
         <h3>Marketing growth centre</h3>
-        <p className="sectionLead">Plan acquisition, conversion, retention and referral campaigns. Campaigns are saved as drafts; this workspace does not send bulk messages or spend advertising budget.</p>
+        <p className="sectionLead">Plan acquisition, conversion, retention and referral campaigns. Publishing is currently enabled for email only; recipients must have opted in, and consent is checked again immediately before delivery. Other channels remain planning-only.</p>
         <div className="adminMetricGrid">
           <article className="adminMetric"><small>Campaigns</small><strong>{marketingAnalytics?.campaigns?.total ?? 0}</strong></article>
           <article className="adminMetric"><small>Drafts</small><strong>{marketingAnalytics?.campaigns?.drafts ?? 0}</strong></article>
@@ -477,6 +477,10 @@ export default function AdminPage() {
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Channel</th><th>Event</th><th>Count</th><th>Attributed value</th><th>Currency</th></tr></thead><tbody>
           {(marketingAnalytics?.events ?? []).map((event:any,i:number)=><tr key={i}><td>{event.channel}</td><td>{event.event_type}</td><td>{event.total}</td><td>{event.value_minor ? money(event.value_minor,event.currency ?? "KES") : "—"}</td><td>{event.currency ?? "—"}</td></tr>)}
         </tbody></table>{(marketingAnalytics?.events ?? []).length===0&&<p className="empty">No marketing events recorded yet. Performance metrics will populate as campaign tracking is integrated.</p>}</div>
+        <h4>Email delivery queue</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Queue status</th><th>Messages</th><th>Repeated failures (3+ attempts)</th><th>Oldest pending</th></tr></thead><tbody>
+          {(marketingAnalytics?.delivery ?? []).map((item:any)=><tr key={item.status}><td>{item.status}</td><td>{item.total}</td><td>{item.repeated_failures}</td><td>{item.oldest_pending ? new Date(item.oldest_pending).toLocaleString() : "—"}</td></tr>)}
+        </tbody></table>{(marketingAnalytics?.delivery ?? []).length===0&&<p className="empty">No marketing email delivery records yet.</p>}</div>
         <h4>Campaign register</h4>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Objective</th><th>Channel / audience</th><th>Status</th><th>Sent</th><th>Opens</th><th>Clicks</th><th>Signups</th><th>Purchases</th><th>Actions</th></tr></thead><tbody>
           {marketingCampaigns.map(item=><tr key={item.id}><td>{item.name}</td><td>{item.objective}</td><td>{item.channel}<small>{item.audience_segment}</small></td><td>{item.status}</td><td>{item.sent}</td><td>{item.opened}</td><td>{item.clicked}</td><td>{item.signups}</td><td>{item.purchases}</td><td><div className="adminActions">{["super_admin","operations_admin"].includes(summary?.role ?? "")&&(item.status==="draft"||item.status==="paused")&&item.channel==="email"&&<button disabled={saving} onClick={()=>void publishMarketingCampaign(item)}>Publish email</button>}{item.status!=="paused"&&item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"paused")}>Pause</button>}{item.status==="paused"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"draft")}>Return to draft</button>}{item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"completed")}>Complete</button>}</div></td></tr>)}
