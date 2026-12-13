@@ -641,10 +641,10 @@ if page == "Daily predictions":
         daily_result = daily_result.copy()
         daily_result["Evidence quality"] = np.select(
             [
-                filtered_result["Prior matches"].ge(30),
-                filtered_result["Prior matches"].between(10, 29),
-                filtered_result["Prior matches"].between(1, 9),
-                filtered_result["Prior matches"].eq(0),
+                daily_result["Prior matches"].ge(30),
+                daily_result["Prior matches"].between(10, 29),
+                daily_result["Prior matches"].between(1, 9),
+                daily_result["Prior matches"].eq(0),
             ],
             [
                 "Strong history (30+)",
@@ -655,81 +655,81 @@ if page == "Daily predictions":
             default="Unclassified",
         )
         filtered_result = daily_result[
-            (filtered_result["Prior matches"] >= display_min_history)
+            (daily_result["Prior matches"] >= display_min_history)
             & (daily_result["Selected market probability"] >= minimum_probability / 100)
             & (daily_result["Evidence quality"].isin(selected_evidence_tiers))
         ].copy()
         st.markdown("### Ranked probability estimates")
         st.caption(
-            f"Showing {len(filtered_result):,} of {len(filtered_result):,} generated forecasts after evidence and probability filters. "
+            f"Showing {len(filtered_result):,} of {len(daily_result):,} generated forecasts after evidence and probability filters. "
             "Evidence quality measures historical sample depth; it is not a calibrated confidence rating."
         )
         if filtered_result.empty:
             st.info("No forecasts match the current filters. Reduce the evidence or probability threshold, or select more evidence tiers.")
         else:
             top = filtered_result.iloc[0]
-        a, b, c = st.columns(3)
-        a.metric("Fixtures analysed", f"{len(filtered_result):,}")
-        b.metric("Highest selected-market probability", f'{top["Selected market probability"]:.1%}')
-        c.metric("Median prior-match sample", f'{filtered_result["Prior matches"].median():.0f}')
-        if (filtered_result["Prior matches"] == 0).any():
-            st.warning("Some forecasts have no earlier completed matches in their competition. These use generic league baseline goal rates and should be treated as exploratory, not team-informed forecasts.")
-        daily_lookup = future.set_index("fixture_id", drop=False)
-        card_rows = filtered_result.head(12)
-        st.markdown("#### Fixture cards")
-        for start in range(0, len(card_rows), 3):
-            card_cols = st.columns(3)
-            for col, (_, forecast_row) in zip(card_cols, card_rows.iloc[start:start + 3].iterrows()):
-                with col:
-                    source_match = daily_lookup.loc[forecast_row["fixture_id"]]
-                    st.markdown(f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{forecast_row["Competition"]}</div>', unsafe_allow_html=True)
-                    home_logo_col, teams_col, away_logo_col = st.columns([1, 3, 1], vertical_alignment="center")
-                    with home_logo_col:
-                        render_team_crest(forecast_row["Home"], source_match.get("home_logo"), width=38)
-                    with teams_col:
-                        st.markdown(f'<div class="kfi-fixture-teams" style="text-align:center">{forecast_row["Home"]} <span>vs</span> {forecast_row["Away"]}</div><div class="kfi-fixture-time" style="text-align:center">{forecast_row["Kick-off"]}</div>', unsafe_allow_html=True)
-                    with away_logo_col:
-                        render_team_crest(forecast_row["Away"], source_match.get("away_logo"), width=38)
-                    st.metric(selected_market, f'{forecast_row["Selected market probability"]:.1%}')
-                    st.markdown('</div>', unsafe_allow_html=True)
-        market_result_columns = {
-            "Home win (1)": "Home win", "Draw (X)": "Draw", "Away win (2)": "Away win",
-            "Over 1.5 goals": "Over 1.5", "Over 2.5 goals": "Over 2.5",
-            "Over 3.5 goals": "Over 3.5", "Under 2.5 goals": "Under 2.5",
-            "BTTS — Yes": "BTTS Yes", "BTTS — No": "BTTS No",
-            "Double chance — 1X": "1X", "Double chance — X2": "X2",
-            "Double chance — 12": "12",
-        }
-        visible_market_columns = [
-            market_result_columns[label] for label in selected_prediction_types
-            if market_result_columns[label] in daily_result.columns
-        ]
-        fixed_result_columns = [
-            "Rank", "Kick-off", "Competition", "Country", "Home", "Away",
-            "Selected market probability", "Expected goals", "Prior matches", "History status",
-        ]
-        display_columns = [column for column in fixed_result_columns + visible_market_columns
-                           if column in daily_result.columns]
-        st.dataframe(
-            filtered_result[display_columns].style.format({
-                column: "{:.1%}" for column in
-                ["Home win", "Draw", "Away win", "Over 1.5", "Over 2.5", "Over 3.5",
-                 "Under 2.5", "BTTS Yes", "BTTS No", "1X", "X2", "12",
-                 "Selected market probability"] if column in display_columns
-            }),
-            hide_index=True, use_container_width=True
-        )
-        saved_daily_records = st.session_state.get("kfi_daily_tracking_records", [])
-        if saved_daily_records and st.button("Save these forecasts to Prediction tracking", type="primary", use_container_width=True):
-            saved_count = save_prediction_records(saved_daily_records)
-            st.success(f"{saved_count:,} forecast snapshots saved to the tracking ledger.")
-        st.download_button(
-            "Download daily predictions (CSV)",
-            filtered_result.to_csv(index=False),
-            file_name=f"kfi_daily_predictions_{selected_day.isoformat()}.csv",
-            mime="text/csv", use_container_width=True
-        )
-        st.caption("Ranking is based on the selected market's raw model probability. It is not a calibrated confidence score, does not account for bookmaker odds, and does not establish expected value. Matches with insufficient prior competition history are excluded by the selected threshold.")
+            a, b, c = st.columns(3)
+            a.metric("Fixtures analysed", f"{len(filtered_result):,}")
+            b.metric("Highest selected-market probability", f'{top["Selected market probability"]:.1%}')
+            c.metric("Median prior-match sample", f'{filtered_result["Prior matches"].median():.0f}')
+            if (filtered_result["Prior matches"] == 0).any():
+                st.warning("Some forecasts have no earlier completed matches in their competition. These use generic league baseline goal rates and should be treated as exploratory, not team-informed forecasts.")
+            daily_lookup = future.set_index("fixture_id", drop=False)
+            card_rows = filtered_result.head(12)
+            st.markdown("#### Fixture cards")
+            for card_start in range(0, len(card_rows), 3):
+                card_cols = st.columns(3)
+                for col, (_, forecast_row) in zip(card_cols, card_rows.iloc[card_start:card_start + 3].iterrows()):
+                    with col:
+                        source_match = daily_lookup.loc[forecast_row["fixture_id"]]
+                        st.markdown(f'<div class="kfi-fixture-card"><div class="kfi-fixture-meta">{forecast_row["Competition"]}</div>', unsafe_allow_html=True)
+                        home_logo_col, teams_col, away_logo_col = st.columns([1, 3, 1], vertical_alignment="center")
+                        with home_logo_col:
+                            render_team_crest(forecast_row["Home"], source_match.get("home_logo"), width=38)
+                        with teams_col:
+                            st.markdown(f'<div class="kfi-fixture-teams" style="text-align:center">{forecast_row["Home"]} <span>vs</span> {forecast_row["Away"]}</div><div class="kfi-fixture-time" style="text-align:center">{forecast_row["Kick-off"]}</div>', unsafe_allow_html=True)
+                        with away_logo_col:
+                            render_team_crest(forecast_row["Away"], source_match.get("away_logo"), width=38)
+                        st.metric(selected_market, f'{forecast_row["Selected market probability"]:.1%}')
+                        st.markdown('</div>', unsafe_allow_html=True)
+            market_result_columns = {
+                "Home win (1)": "Home win", "Draw (X)": "Draw", "Away win (2)": "Away win",
+                "Over 1.5 goals": "Over 1.5", "Over 2.5 goals": "Over 2.5",
+                "Over 3.5 goals": "Over 3.5", "Under 2.5 goals": "Under 2.5",
+                "BTTS — Yes": "BTTS Yes", "BTTS — No": "BTTS No",
+                "Double chance — 1X": "1X", "Double chance — X2": "X2",
+                "Double chance — 12": "12",
+            }
+            visible_market_columns = [
+                market_result_columns[label] for label in selected_prediction_types
+                if market_result_columns[label] in filtered_result.columns
+            ]
+            fixed_result_columns = [
+                "Rank", "Kick-off", "Competition", "Country", "Home", "Away",
+                "Selected market probability", "Expected goals", "Prior matches", "Evidence quality", "History status",
+            ]
+            display_columns = [column for column in fixed_result_columns + visible_market_columns
+                               if column in filtered_result.columns]
+            st.dataframe(
+                filtered_result[display_columns].style.format({
+                    column: "{:.1%}" for column in
+                    ["Home win", "Draw", "Away win", "Over 1.5", "Over 2.5", "Over 3.5",
+                     "Under 2.5", "BTTS Yes", "BTTS No", "1X", "X2", "12",
+                     "Selected market probability"] if column in display_columns
+                }),
+                hide_index=True, use_container_width=True
+            )
+            saved_daily_records = st.session_state.get("kfi_daily_tracking_records", [])
+            if saved_daily_records and st.button("Save these forecasts to Prediction tracking", type="primary", use_container_width=True):
+                saved_count = save_prediction_records(saved_daily_records)
+                st.success(f"{saved_count:,} forecast snapshots saved to the tracking ledger.")
+            st.download_button(
+                "Download filtered daily predictions (CSV)",
+                filtered_result.to_csv(index=False),
+                file_name=f"kfi_predictions_filtered_{selected_day.isoformat()}.csv",
+                mime="text/csv", use_container_width=True
+            )
+        st.caption("Ranking uses raw model probability, not calibrated confidence or bookmaker value. Filters change the displayed slate; the original generated forecast snapshots remain available for tracking.")
     else:
         st.info("Select the date, competition, market and minimum history, then choose Generate daily predictions.")
 
