@@ -14,6 +14,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from kfi.ingest import sync_date, sync_team_history
+from kfi.providers import configured_provider_names
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout
@@ -194,7 +195,7 @@ with st.sidebar:
     timezone = st.text_input("Timezone", "Africa/Nairobi")
     if st.button("↻  Synchronise fixtures", use_container_width=True):
         try:
-            with st.spinner("Connecting to API-Football…"):
+            with st.spinner("Synchronising configured football data sources…"):
                 count = sync_date(sync_day.isoformat(), timezone)
             get_data.clear()
             st.success(f"{count} fixtures retrieved.")
@@ -212,12 +213,14 @@ with st.sidebar:
                     n_fix, n_stats = sync_team_history(ids, max_teams=8, max_stat_fixtures=15)
                 get_data.clear()
                 st.success(f"{n_fix} historical fixtures; {n_stats} team-stat rows.")
-                st.caption("Quota protection: this refresh is limited to 8 team-history requests and up to 15 fixture-statistics requests. It is a sample refresh, not a complete global historical archive.")
+                st.caption("Historical coverage depends on selected provider datasets and update schedules. Match statistics are collected only where supplied; unavailable values remain missing.")
                 st.rerun()
         except Exception as exc:
             st.error(str(exc))
     st.divider()
     st.caption("DATA STATUS")
+    active_sources = configured_provider_names()
+    st.write("Configured sources: **" + (", ".join(active_sources) if active_sources else "None") + "**")
     st.write(f"Fixtures stored: **{len(fixtures):,}**")
     st.write(f"Statistics rows: **{len(stat_history):,}**")
     st.caption("KFI · Research build 0.2")
@@ -229,7 +232,7 @@ st.markdown('<div class="kfi-subtitle">A professional workspace for match intell
 st.write("")
 
 if fixtures.empty:
-    st.info("The analytical workspace is ready. Connect your API-Football key in Streamlit Secrets, then synchronise a fixture date from the sidebar.")
+    st.info("The analytical workspace is ready. OpenFootball is enabled as the default no-token data source. Add a football-data.org token for additional competition coverage, then synchronise fixtures from the sidebar.")
     st.code('API_FOOTBALL_KEY = "your-private-api-key"', language="toml")
     st.markdown("### Platform modules")
     cols = st.columns(4)
