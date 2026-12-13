@@ -38,7 +38,7 @@ export default function DashboardPage() {
         if (authError) throw authError;
         const token = data.session?.access_token;
         if (!token) { window.location.assign("/login"); return; }
-        const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+        const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
         if (!base) throw new Error("The KFI data API has not been configured.");
         const headers = { Authorization: `Bearer ${token}` };
         const [accountResponse, overviewResponse, fixtureResponse, predictionResponse] = await Promise.all([
