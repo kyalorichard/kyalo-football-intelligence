@@ -1,18 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase";
 
 type PaymentStatus={status?:string;plan?:string;currency?:string;amount_minor?:number};
 
 export default function PaymentReturnPage(){
-  const params=useSearchParams();
-  const txRef=params.get("tx_ref")??"";
+  const [txRef,setTxRef]=useState("");
   const [state,setState]=useState<"checking"|"paid"|"pending"|"failed">("checking");
   const [detail,setDetail]=useState("Confirming your payment with the payment provider…");
 
+  useEffect(()=>{setTxRef(new URLSearchParams(window.location.search).get("tx_ref")??"");},[]);
+
   useEffect(()=>{
+    if(!txRef)return;
     let active=true;
     let attempts=0;
     async function check(){
