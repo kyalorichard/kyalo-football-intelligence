@@ -75,3 +75,42 @@ def tracked_operation(operation: str):
                     LOG.exception("Could not persist operational telemetry for %s", operation)
         return wrapped
     return decorate
+
+
+def record_provider_run(provider: str, operation: str, status: str, started_at,
+                        duration_ms: int, fixtures_returned: int = 0,
+                        error_summary: str | None = None, details: dict | None = None):
+    """Persist provider request telemetry; never store credentials or raw responses."""
+    try:
+        import os
+        import psycopg
+        url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
+        if not url:
+            return
+        safe_error = (error_summary or "")[:500] or None
+        with psycopg.connect(url, connect_timeout=8) as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS kfi_provider_runs (
+                        id BIGSERIAL PRIMARY KEY,
+                        provider TEXT NOT NULL,
+                        operation TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK (status IN ('success','partial','failed')),
+                        started_at TIMESTAMPTZ NOT NULL,
+                        finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        duration_ms BIGINT NOT NULL DEFAULT 0,
+                        fixtures_returned BIGINT NOT NULL DEFAULT 0,
+                        error_summary TEXT,
+                        details JSONB NOT NULL DEFAULT '{}'::jsonb
+                    )
+                """)
+                cur.execute("""
+                    INSERT INTO kfi_provider_runs
+                      (provider, operation, status, started_at, finished_at,
+                       duration_ms, fixtures_returned, error_summary, details)
+                    VALUES (%s,%s,%s,%s,NOW(),%s,%s,%s,%s::jsonb)
+                """, (provider, operation, status, started_at, max(0, int(duration_ms)),
+                      max(0, int(fixtures_returned)), safe_error,
+                      json.dumps(details or {}, default=str)[:4000]))
+    except Exception:
+        LOG.exception("Could not persist provider telemetry for %s", provider)
