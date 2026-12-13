@@ -164,10 +164,11 @@ def _save_fixture_rows_postgres_once(incoming):
         if row.get("match_key") not in (None, "", "nan")
     })
 
-    with psycopg.connect(_database_url(), connect_timeout=15) as conn:
+    with psycopg.connect(_database_url(), connect_timeout=20, application_name="kfi-fixture-ingest") as conn:
         with conn.cursor() as cur:
-            cur.execute("SET LOCAL statement_timeout = '180s'")
-            cur.execute("SET LOCAL lock_timeout = '20s'")
+            cur.execute("SET LOCAL statement_timeout = '300s'")
+            # Wait longer for competing dashboard/refresh transactions before retrying.
+            cur.execute("SET LOCAL lock_timeout = '60s'")
             cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
             cur.execute("SELECT pg_advisory_xact_lock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
             cur.execute("""CREATE TABLE IF NOT EXISTS kfi_fixtures (
@@ -204,20 +205,28 @@ def _save_fixture_rows_postgres_once(incoming):
     return len(incoming)
 
 
-def _save_fixture_rows_postgres(incoming, *, max_attempts=4):
-    """Retry the entire atomic fixture transaction when PostgreSQL reports lock contention."""
+def _save_fixture_rows_postgres(incoming, *, max_attempts=8):
+    """Retry the entire atomic fixture transaction when PostgreSQL reports transient contention."""
+    global _LAST_DATABASE_ERROR
     import psycopg
     import random
 
-    retryable = (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected)
+    retryable = (
+        psycopg.errors.LockNotAvailable,
+        psycopg.errors.DeadlockDetected,
+        psycopg.errors.SerializationFailure,
+    )
     for attempt in range(1, max_attempts + 1):
         try:
             return _save_fixture_rows_postgres_once(incoming)
         except retryable:
             if attempt >= max_attempts:
                 raise
-            delay = min(2 ** attempt, 12) + random.uniform(0, 0.5)
-            _LAST_DATABASE_ERROR = f"PostgreSQL fixture write lock contention; retry {attempt}/{max_attempts} in {delay:.1f}s"
+            delay = min(2 ** attempt, 30) + random.uniform(0, 1.0)
+            _LAST_DATABASE_ERROR = (
+                f"PostgreSQL fixture write contention ({type(__import__('sys').exc_info()[1]).__name__}); "
+                f"retry {attempt}/{max_attempts} in {delay:.1f}s"
+            )
             time.sleep(delay)
 
 
