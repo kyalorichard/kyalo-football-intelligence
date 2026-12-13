@@ -41,11 +41,11 @@ def _html(subject: str, payload: dict, *, marketing: bool = False) -> str:
         '<h2>Kyalo Football Intelligence</h2>'
         f'<h3>{escape(subject)}</h3><p>{message}</p>'
         f'<p><a href="{escape(action_url, quote=True)}">Open your KFI account</a></p>'
-        ('<p style="color:#667">You are receiving this marketing email because you opted in to KFI updates.</p>'
-         if marketing else
-         '<p style="color:#667">You received this message because of activity on your KFI account.</p>')
-        f'{unsubscribe_link}'
-        '</div>'
+        + ('<p style="color:#667">You are receiving this marketing email because you opted in to KFI updates.</p>'
+           if marketing else
+           '<p style="color:#667">You received this message because of activity on your KFI account.</p>')
+        + unsubscribe_link
+        + '</div>'
     )
 
 
