@@ -1,0 +1,2557 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+import hashlib
+import json
+import secrets
+import sys
+import uuid
+from urllib.parse import urlsplit
+
+import httpx
+import psycopg
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from psycopg.rows import dict_row
+
+# Resolve the repository root so the API can reuse the shared src/kfi model code.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    database_url: str = ""
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+    allowed_origins: str = "http://localhost:3000"
+    app_version: str = "0.3.0"
+    payments_enabled: bool = False
+    pesapal_consumer_key: str = ""
+    pesapal_consumer_secret: str = ""
+    pesapal_base_url: str = "https://cybqa.pesapal.com/pesapalv3"
+    pesapal_ipn_id: str = ""
+    web_base_url: str = "http://localhost:3000"
+    kfi_plan_prices_kes_json: str = "{}"
+
+
+settings = Settings()
+app = FastAPI(title="Kyalo Football Intelligence API", version=settings.app_version)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.allowed_origins.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "apikey"],
+)
+
+
+class UserContext(BaseModel):
+    id: str
+    email: str | None = None
+    plan: str = "free"
+
+
+def _create_notification(conn, user_id: str, notification_type: str, title: str, message: str, href: str, event_key: str, send_email: bool = False):
+    """Create one durable in-app notification; event_key makes webhook/retry delivery idempotent."""
+    conn.execute(
+        """INSERT INTO kfi_notifications
+           (user_id, notification_type, title, message, href, event_key)
+           VALUES (%s, %s, %s, %s, %s, %s)
+           ON CONFLICT (event_key) DO NOTHING""",
+        (user_id, notification_type, title, message, href, event_key),
+    )
+
+    # Queue email for transactional events; delivery is handled asynchronously.
+    if send_email or notification_type in {"payment_confirmed", "support_reply", "subscription_expiry"}:
+        conn.execute(
+            """INSERT INTO kfi_email_outbox
+               (user_id, template_key, subject, payload, event_key)
+               VALUES (%s, %s, %s, %s::jsonb, %s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (user_id, notification_type, title,
+             json.dumps({"message": message, "action_url": settings.web_base_url.rstrip("/") + href}),
+             f"email:{event_key}"),
+        )
+
+
+def db_connection():
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Database is not configured.")
+    try:
+        with psycopg.connect(settings.database_url, connect_timeout=8, row_factory=dict_row) as conn:
+            yield conn
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="Database temporarily unavailable.") from exc
+
+
+async def current_user(authorization: str | None = Header(default=None)) -> UserContext:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Sign in is required.")
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise HTTPException(status_code=503, detail="Authentication is not configured.")
+    token = authorization.split(" ", 1)[1].strip()
+    async with httpx.AsyncClient(timeout=8) as client:
+        response = await client.get(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
+            headers={"Authorization": f"Bearer {token}", "apikey": settings.supabase_anon_key},
+        )
+    if response.status_code != 200:
+        raise HTTPException(status_code=401, detail="Your session is invalid or expired.")
+    user = response.json()
+    return UserContext(id=user["id"], email=user.get("email"))
+
+
+def require_paid_user(user: UserContext = Depends(current_user),
+                      conn=Depends(db_connection)) -> UserContext:
+    row = conn.execute(
+        """SELECT plan FROM kfi_subscriptions
+           WHERE user_id = %s AND status = 'active'
+             AND (current_period_end IS NULL OR current_period_end > NOW())
+           ORDER BY created_at DESC LIMIT 1""",
+        (user.id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=403, detail="An active subscription is required.")
+    user.plan = row["plan"]
+    return user
+
+
+def require_service_access(service_key: str):
+    """Resolve service status and minimum membership tier from the admin catalogue."""
+    rank = {"free": 0, "starter": 1, "professional": 2, "vip": 3, "enterprise": 4}
+    def dependency(user: UserContext = Depends(current_user), conn=Depends(db_connection)) -> UserContext:
+        service = conn.execute(
+            "SELECT access_level, status FROM kfi_service_catalog WHERE service_key = %s",
+            (service_key,),
+        ).fetchone()
+        if not service or service["status"] != "active":
+            raise HTTPException(status_code=503, detail="This KFI service is currently unavailable.")
+        access = service["access_level"]
+        if access == "public":
+            return user
+        if access == "admin":
+            admin = conn.execute(
+                "SELECT role FROM kfi_admin_users WHERE user_id = %s AND status = 'active'",
+                (user.id,),
+            ).fetchone()
+            if not admin:
+                raise HTTPException(status_code=403, detail="Administrator access is required for this service.")
+            user.plan = admin["role"]
+            return user
+        subscription = conn.execute(
+            """SELECT plan FROM kfi_subscriptions
+               WHERE user_id = %s AND status = 'active'
+                 AND (current_period_end IS NULL OR current_period_end > NOW())
+               ORDER BY created_at DESC LIMIT 1""",
+            (user.id,),
+        ).fetchone()
+        if not subscription:
+            raise HTTPException(status_code=403, detail="An active KFI membership is required.")
+        user.plan = subscription["plan"]
+        if rank.get(user.plan, -1) < rank.get(access, 99):
+            raise HTTPException(status_code=403, detail=f"The {access} membership tier is required for this service.")
+        return user
+    return dependency
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "kfi-api", "version": settings.app_version,
+            "timestamp_utc": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/v1/fixtures")
+def fixtures(
+    days: int = Query(default=7, ge=1, le=365),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    competition: str | None = Query(default=None, max_length=120),
+    country: str | None = Query(default=None, max_length=100),
+    status: str | None = Query(default=None, max_length=20),
+    q: str | None = Query(default=None, max_length=100),
+    conn=Depends(db_connection),
+):
+    """Search the shared fixture catalogue with bounded, parameterized filters."""
+    today = datetime.now(timezone.utc).date()
+    start_date = (date_from or today).isoformat()
+    end_date = (date_to or (today + timedelta(days=days))).isoformat()
+    if end_date < start_date:
+        raise HTTPException(status_code=422, detail="date_to must be on or after date_from.")
+    pattern = f"%{q.strip()}%" if q and q.strip() else None
+    competition_pattern = f"%{competition.strip()}%" if competition and competition.strip() else None
+    country_pattern = f"%{country.strip()}%" if country and country.strip() else None
+    status_value = status.strip().upper() if status and status.strip() else None
+    status_values = {
+        "LIVE": ["LIVE", "IN_PLAY", "1H", "2H", "HT", "ET", "P"],
+        "NS": ["NS", "TBD", "SCHEDULED", "TIMED"],
+        "FT": ["FT", "AET", "PEN"],
+        "PST": ["PST", "POSTPONED"],
+    }.get(status_value, [status_value] if status_value else None)
+    where = """
+        COALESCE(payload->>'date', payload->>'fixture_date', '') >= %s
+        AND COALESCE(payload->>'date', payload->>'fixture_date', '') <= %s
+        AND (%s::text IS NULL OR COALESCE(payload->>'league', payload->>'competition', '') ILIKE %s)
+        AND (%s::text IS NULL OR COALESCE(payload->>'country', '') ILIKE %s)
+        AND (%s::text IS NULL OR UPPER(COALESCE(payload->>'status', '')) = ANY(%s))
+        AND (%s::text IS NULL OR
+             COALESCE(payload->>'home_team', '') ILIKE %s OR
+             COALESCE(payload->>'away_team', '') ILIKE %s)
+    """
+    params = (start_date, end_date, competition_pattern, competition_pattern,
+              country_pattern, country_pattern, status_value, status_values,
+              pattern, pattern, pattern)
+    count_row = conn.execute(f"SELECT COUNT(*) AS total FROM kfi_fixtures WHERE {where}", params).fetchone()
+    rows = conn.execute(
+        f"""SELECT payload FROM kfi_fixtures WHERE {where}
+            ORDER BY COALESCE(payload->>'date', payload->>'fixture_date', '') ASC,
+                     COALESCE(payload->>'kickoff_time_local', '') ASC
+            LIMIT %s OFFSET %s""",
+        (*params, limit, offset),
+    ).fetchall()
+    return {
+        "items": [row["payload"] for row in rows],
+        "count": int(count_row["total"]),
+        "limit": limit,
+        "offset": offset,
+        "date_from": start_date,
+        "date_to": end_date,
+    }
+
+
+@app.get("/v1/competitions")
+def competitions(conn=Depends(db_connection)):
+    """Return competition and country facets represented in the stored catalogue."""
+    rows = conn.execute(
+        """SELECT DISTINCT
+               COALESCE(NULLIF(payload->>'league', ''), NULLIF(payload->>'competition', '')) AS competition,
+               NULLIF(payload->>'country', '') AS country
+           FROM kfi_fixtures
+           WHERE COALESCE(payload->>'league', payload->>'competition', '') <> ''
+           ORDER BY competition, country"""
+    ).fetchall()
+    return {"items": [{"competition": row["competition"], "country": row["country"]}
+                      for row in rows]}
+
+
+@app.get("/v1/coverage")
+def coverage(conn=Depends(db_connection)):
+    """Report only country, competition, season and source data present in KFI's catalogue."""
+    summary = conn.execute(
+        """SELECT COUNT(*) AS fixtures,
+                  COUNT(DISTINCT NULLIF(payload->>'country', '')) AS countries,
+                  COUNT(DISTINCT COALESCE(NULLIF(payload->>'league', ''),
+                                          NULLIF(payload->>'competition', ''))) AS competitions,
+                  COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons,
+                  MAX(updated_at) AS last_database_update,
+                  MAX(NULLIF(payload->>'retrieved_at_utc', '')) AS last_provider_retrieval
+           FROM kfi_fixtures"""
+    ).fetchone()
+    country_rows = conn.execute(
+        """SELECT COALESCE(NULLIF(payload->>'country', ''), 'Unspecified') AS country,
+                  COUNT(*) AS fixtures,
+                  COUNT(DISTINCT COALESCE(NULLIF(payload->>'league', ''),
+                                          NULLIF(payload->>'competition', ''))) AS competitions,
+                  COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons
+           FROM kfi_fixtures
+           GROUP BY 1 ORDER BY fixtures DESC, country ASC"""
+    ).fetchall()
+    competition_rows = conn.execute(
+        """SELECT COALESCE(NULLIF(payload->>'country', ''), 'Unspecified') AS country,
+                  COALESCE(NULLIF(payload->>'league', ''),
+                           NULLIF(payload->>'competition', ''), 'Unspecified') AS competition,
+                  COUNT(*) AS fixtures,
+                  COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons,
+                  MAX(NULLIF(payload->>'retrieved_at_utc', '')) AS last_retrieval
+           FROM kfi_fixtures
+           GROUP BY 1, 2 ORDER BY country, competition"""
+    ).fetchall()
+    source_rows = conn.execute(
+        """SELECT source, COUNT(*) AS fixtures
+           FROM kfi_fixtures
+           CROSS JOIN LATERAL unnest(string_to_array(
+             COALESCE(NULLIF(payload->>'data_sources', ''),
+                      NULLIF(payload->>'data_source', ''), 'unattributed'), ';'
+           )) AS source_rows(source)
+           GROUP BY source ORDER BY fixtures DESC, source"""
+    ).fetchall()
+    return {
+        "summary": {
+            "fixtures": int(summary["fixtures"] or 0),
+            "countries": int(summary["countries"] or 0),
+            "competitions": int(summary["competitions"] or 0),
+            "seasons": int(summary["seasons"] or 0),
+            "last_database_update": summary["last_database_update"].isoformat()
+                if summary["last_database_update"] else None,
+            "last_provider_retrieval": summary["last_provider_retrieval"],
+        },
+        "countries": [
+            {"country": row["country"], "fixtures": int(row["fixtures"]),
+             "competitions": int(row["competitions"]), "seasons": int(row["seasons"])}
+            for row in country_rows
+        ],
+        "competitions": [
+            {"country": row["country"], "competition": row["competition"],
+             "fixtures": int(row["fixtures"]), "seasons": int(row["seasons"]),
+             "last_retrieval": row["last_retrieval"]}
+            for row in competition_rows
+        ],
+        "sources": [
+            {"source": row["source"].strip(), "fixtures": int(row["fixtures"])}
+            for row in source_rows
+        ],
+        "coverage_note": "Counts describe records currently stored in KFI. They do not represent all competitions available worldwide or prove provider uptime."
+    }
+
+
+@app.get("/v1/overview")
+def overview(conn=Depends(db_connection)):
+    """Compact dashboard metrics derived from the shared KFI fixture and forecast ledgers."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    fixture_stats = conn.execute(
+        """SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE COALESCE(payload->>'date', '') >= %s
+                    AND UPPER(COALESCE(payload->>'status', '')) IN ('NS', 'TBD', 'SCHEDULED', 'TIMED')) AS upcoming,
+                  COUNT(*) FILTER (WHERE UPPER(COALESCE(payload->>'status', '')) IN ('LIVE', 'IN_PLAY', '1H', '2H', 'HT', 'ET', 'P')) AS live,
+                  COUNT(DISTINCT COALESCE(payload->>'league', payload->>'competition', '')) AS competitions
+           FROM kfi_fixtures""",
+        (today,),
+    ).fetchone()
+    prediction_stats = conn.execute(
+        "SELECT COUNT(*) AS total FROM kfi_prediction_ledger"
+    ).fetchone()
+    return {
+        "fixtures": int(fixture_stats["total"]),
+        "upcoming": int(fixture_stats["upcoming"]),
+        "live": int(fixture_stats["live"]),
+        "competitions": int(fixture_stats["competitions"]),
+        "predictions": int(prediction_stats["total"]),
+        "as_of_utc": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.get("/v1/predictions")
+def predictions(
+    limit: int = Query(default=50, ge=1, le=200),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           ORDER BY payload->>'generated_at_utc' DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    # Public feed exposes only the basic market summary. Detailed model fields
+    # remain available to active subscribers through /v1/premium/predictions.
+    items = []
+    for row in rows:
+        p = row["payload"]
+        probabilities = {
+            "Home": p.get("p_home", 0),
+            "Draw": p.get("p_draw", 0),
+            "Away": p.get("p_away", 0),
+        }
+        prediction = max(probabilities, key=probabilities.get) if any(probabilities.values()) else None
+        item = {k: p.get(k) for k in (
+            "prediction_id", "fixture_id", "generated_at_utc", "model_version", "model_status", "history_n",
+            "home_team", "away_team", "competition", "fixture_date",
+            "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes"
+        ) if p.get(k) is not None}
+        if prediction:
+            item["prediction_1x2"] = prediction
+        items.append(item)
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/v1/premium/predictions")
+def premium_predictions(
+    limit: int = Query(default=100, ge=1, le=500),
+    user: UserContext = Depends(require_service_access("advanced_analysis")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           ORDER BY payload->>'generated_at_utc' DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    return {"items": [row["payload"] for row in rows], "count": len(rows),
+            "subscriber_plan": user.plan}
+
+
+@app.get("/v1/matches/{fixture_id}")
+def match_detail(fixture_id: str, conn=Depends(db_connection)):
+    """Return a fixture and the same limited forecast fields as the public feed."""
+    fixture_row = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY updated_at DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture_row:
+        raise HTTPException(status_code=404, detail="Fixture not found in the current KFI catalogue.")
+    prediction_row = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY payload->>'generated_at_utc' DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    prediction = prediction_row["payload"] if prediction_row else None
+    if prediction is not None:
+        public_fields = (
+            "prediction_id", "fixture_id", "generated_at_utc", "model_version",
+            "home_team", "away_team", "competition", "fixture_date",
+            "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
+            "prediction_1x2",
+        )
+        prediction = {key: prediction[key] for key in public_fields if key in prediction}
+    return {"fixture": fixture_row["payload"], "prediction": prediction}
+
+
+@app.get("/v1/premium/matches/{fixture_id}")
+def premium_match_detail(
+    fixture_id: str,
+    user: UserContext = Depends(require_paid_user),
+    conn=Depends(db_connection),
+):
+    """Return detailed model output only to an authenticated active subscriber."""
+    fixture_row = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY updated_at DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture_row:
+        raise HTTPException(status_code=404, detail="Fixture not found in the current KFI catalogue.")
+    prediction_row = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY payload->>'generated_at_utc' DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    return {
+        "fixture": fixture_row["payload"],
+        "prediction": prediction_row["payload"] if prediction_row else None,
+        "subscriber_plan": user.plan,
+    }
+
+
+@app.get("/v1/performance")
+def prediction_performance(conn=Depends(db_connection)):
+    """Evaluate settled forecasts, chronological holdout and probability reliability."""
+    rows = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           WHERE payload ? 'actual_1x2'
+             AND payload->>'actual_1x2' IN ('Home', 'Draw', 'Away')
+           ORDER BY payload->>'generated_at_utc' ASC"""
+    ).fetchall()
+    settled = [row["payload"] for row in rows]
+
+    def valid_1x2(item):
+        try:
+            p = [float(item.get(k)) for k in ("p_home", "p_draw", "p_away")]
+            return all(0 <= v <= 1 for v in p) and sum(p) > 0
+        except (TypeError, ValueError):
+            return False
+
+    def evaluate_1x2(items):
+        evaluated, correct, briers, losses, bins = 0, 0, [], [], [
+            {"lower": i / 5, "upper": (i + 1) / 5, "count": 0,
+             "mean_confidence": 0.0, "observed_frequency": 0.0}
+            for i in range(5)
+        ]
+        for item in items:
+            if item.get("actual_1x2") not in ("Home", "Draw", "Away") or not valid_1x2(item):
+                continue
+            p = [float(item[k]) for k in ("p_home", "p_draw", "p_away")]
+            total = sum(p)
+            p = [max(1e-12, min(1 - 1e-12, v / total)) for v in p]
+            actual = ("Home", "Draw", "Away").index(item["actual_1x2"])
+            evaluated += 1
+            correct += int(p.index(max(p)) == actual)
+            briers.append(sum((v - (1.0 if j == actual else 0.0)) ** 2
+                              for j, v in enumerate(p)) / 3)
+            losses.append(-__import__("math").log(p[actual]))
+            confidence = max(p)
+            bucket = bins[min(4, int(confidence * 5))]
+            bucket["count"] += 1
+            bucket["mean_confidence"] += confidence
+            bucket["observed_frequency"] += int(p.index(max(p)) == actual)
+        for bucket in bins:
+            if bucket["count"]:
+                bucket["mean_confidence"] /= bucket["count"]
+                bucket["observed_frequency"] /= bucket["count"]
+            else:
+                bucket["mean_confidence"] = None
+                bucket["observed_frequency"] = None
+        return {
+            "evaluated": evaluated,
+            "accuracy": correct / evaluated if evaluated else None,
+            "brier_score": sum(briers) / evaluated if evaluated else None,
+            "log_loss": sum(losses) / evaluated if evaluated else None,
+            "reliability": bins,
+        }
+
+    overall = evaluate_1x2(settled)
+    valid_rows = [item for item in settled if valid_1x2(item)]
+    split = int(len(valid_rows) * 0.7)
+    holdout = evaluate_1x2(valid_rows[split:]) if len(valid_rows) - split else evaluate_1x2([])
+    market_stats = {}
+    for market, actual_key, probability_key in (
+        ("over_2_5", "actual_over_2_5", "p_over_2_5"),
+        ("btts_yes", "actual_btts_yes", "p_btts_yes"),
+    ):
+        evaluated, correct, briers, losses = 0, 0, [], []
+        for item in settled:
+            actual = item.get(actual_key)
+            try:
+                probability = float(item.get(probability_key))
+            except (TypeError, ValueError):
+                continue
+            if actual is None or not 0 <= probability <= 1:
+                continue
+            actual_bool = actual if isinstance(actual, bool) else str(actual).lower() in ("true", "1", "yes")
+            target = int(actual_bool)
+            evaluated += 1
+            correct += int((probability >= 0.5) == actual_bool)
+            briers.append((probability - target) ** 2)
+            losses.append(-__import__("math").log(max(1e-12, probability if target else 1 - probability)))
+        market_stats[market] = {
+            "evaluated": evaluated,
+            "accuracy": correct / evaluated if evaluated else None,
+            "brier_score": sum(briers) / evaluated if evaluated else None,
+            "log_loss": sum(losses) / evaluated if evaluated else None,
+        }
+
+    def grouped_1x2(group_key):
+        groups = {}
+        for item in settled:
+            label = str(item.get(group_key) or "Unspecified")
+            groups.setdefault(label, []).append(item)
+        output = []
+        for label, items in groups.items():
+            metrics = evaluate_1x2(items)
+            output.append({
+                "name": label,
+                **metrics,
+                "sample_status": "descriptive_only" if metrics["evaluated"] < 30 else "reviewable_sample",
+                "minimum_sample_for_comparison": 30,
+            })
+        return sorted(output, key=lambda row: (row["evaluated"], row["name"]), reverse=True)
+
+    competition_comparison = grouped_1x2("competition")
+    model_comparison = grouped_1x2("model_version")
+    available = overall["evaluated"] > 0
+    return {
+        "available": available,
+        "settled_predictions": len(settled),
+        "evaluated_1x2": overall["evaluated"],
+        "accuracy_1x2": overall["accuracy"],
+        "brier_score_1x2": overall["brier_score"],
+        "log_loss_1x2": overall["log_loss"],
+        "markets": market_stats,
+        "competition_comparison_1x2": competition_comparison,
+        "model_comparison_1x2": model_comparison,
+        "comparison_note": "Group metrics are descriptive and are not a controlled head-to-head test. Groups with fewer than 30 settled forecasts are flagged descriptive-only; differences do not establish model superiority.",
+        "chronological_evaluation": {
+            "method": "First 70% of settled forecasts by generation time are development history; final 30% are untouched chronological holdout.",
+            "holdout": holdout,
+            "development_count": split,
+            "holdout_count": len(valid_rows) - split,
+        },
+        "calibration": {
+            "status": "diagnostic_only",
+            "method": "Five-bin reliability summary; no fitted calibration transform is applied.",
+            "minimum_settled_samples_for_calibrator": 200,
+            "note": "A calibration model will only be fitted from earlier settled forecasts and evaluated on later unseen forecasts after the sample threshold is met.",
+        },
+        "message": "Metrics are computed from reconciled forecasts and completed results. The chronological holdout is not used to fit a calibrator.",
+    }
+
+
+
+@app.get("/v1/backtest")
+def prediction_backtest(
+    competition: str | None = Query(default=None, max_length=120),
+    max_test: int = Query(default=100, ge=25, le=150),
+    minimum_train: int = Query(default=30, ge=10, le=200),
+    user: UserContext = Depends(require_service_access("research_backtesting")),
+    conn=Depends(db_connection),
+):
+    """Run bounded, membership-gated expanding-window model comparisons."""
+    rows = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT', 'AET', 'PEN', 'FINISHED')
+             AND COALESCE(payload->>'home_goals', payload->>'home_score') IS NOT NULL
+             AND COALESCE(payload->>'away_goals', payload->>'away_score') IS NOT NULL
+             AND (%s::text IS NULL OR
+                  COALESCE(payload->>'competition', payload->>'league', '') ILIKE %s)
+           ORDER BY COALESCE(payload->>'date', payload->>'fixture_date', '') ASC""",
+        (competition.strip() if competition and competition.strip() else None,
+         f"%{competition.strip()}%" if competition and competition.strip() else None),
+    ).fetchall()
+    completed = [row["payload"] for row in rows]
+    required = ("date", "league_id", "fixture_id", "home_id", "away_id",
+                "home_goals", "away_goals")
+    normalized = []
+    for source in completed:
+        item = dict(source)
+        aliases = {
+            "date": ("fixture_date",),
+            "league_id": ("competition_id", "league"),
+            "home_goals": ("home_score",),
+            "away_goals": ("away_score",),
+        }
+        for target, candidates in aliases.items():
+            if item.get(target) is None:
+                item[target] = next((item.get(key) for key in candidates if item.get(key) is not None), None)
+        normalized.append(item)
+    usable = [item for item in normalized if all(item.get(key) is not None for key in required)]
+    if not usable:
+        return {
+            "available": False, "message": "No completed fixtures with the team and competition identifiers required for walk-forward evaluation.",
+            "completed_catalogue_rows": len(completed), "usable_completed_fixtures": 0,
+            "competition_filter": competition, "max_test": max_test,
+            "minimum_train": minimum_train,
+        }
+
+    try:
+        import pandas as pd
+        from src.kfi.models import paired_model_comparison, walk_forward_model_comparison
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
+
+    frame = pd.DataFrame(usable)
+    summary, forecasts, message = walk_forward_model_comparison(
+        frame, max_test=max_test, minimum_train=minimum_train
+    )
+    if summary.empty or forecasts.empty:
+        return {
+            "available": False, "message": message or "Insufficient prior same-competition history for the selected test window.",
+            "completed_catalogue_rows": len(completed), "usable_completed_fixtures": len(usable),
+            "competition_filter": competition, "max_test": max_test,
+            "minimum_train": minimum_train, "models": [], "paired_comparisons": [],
+            "sample_forecasts": [],
+        }
+
+    paired = paired_model_comparison(forecasts)
+    summary_records = summary.copy()
+    for column in ("period_start", "period_end"):
+        if column in summary_records:
+            summary_records[column] = summary_records[column].astype(str)
+    forecast_records = forecasts.head(20).copy()
+    if "date" in forecast_records:
+        forecast_records["date"] = forecast_records["date"].astype(str)
+    return {
+        "available": True,
+        "message": "Research backtest only. Walk-forward results are historical diagnostics, not a guarantee of future predictive performance.",
+        "method": "Chronological expanding-window evaluation; same-competition training only; each test fixture uses strictly prior history.",
+        "completed_catalogue_rows": len(completed),
+        "usable_completed_fixtures": len(usable),
+        "evaluated_fixtures": int(forecasts["fixture_id"].nunique()),
+        "forecast_rows": int(len(forecasts)),
+        "competition_filter": competition,
+        "max_test": max_test,
+        "minimum_train": minimum_train,
+        "models": summary_records.to_dict(orient="records"),
+        "paired_comparisons": paired.to_dict(orient="records"),
+        "sample_forecasts": forecast_records.to_dict(orient="records"),
+        "comparison_note": "Paired model metrics use only the exact intersection of fixtures evaluated by every compared model. Results are descriptive and are not a significance test.",
+    }
+
+
+
+class AdminSubscriptionUpdate(BaseModel):
+    plan: str | None = None
+    status: str | None = None
+    current_period_end: datetime | None = None
+
+
+class AdminCampaignCreate(BaseModel):
+    name: str
+    advertiser: str | None = None
+    placement: str = "homepage"
+    format: str = "banner"
+    creative_url: str | None = None
+    destination_url: str | None = None
+    headline: str
+    body: str | None = None
+    status: str = "draft"
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    budget_minor: int | None = None
+    currency: str = "KES"
+
+
+class AdminCampaignUpdate(BaseModel):
+    name: str | None = None
+    advertiser: str | None = None
+    placement: str | None = None
+    format: str | None = None
+    creative_url: str | None = None
+    destination_url: str | None = None
+    headline: str | None = None
+    body: str | None = None
+    status: str | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    budget_minor: int | None = None
+    currency: str | None = None
+
+
+class AdminMarketingCampaignCreate(BaseModel):
+    name: str
+    objective: str
+    channel: str
+    audience_segment: str = "all_opted_in"
+    message: str | None = None
+    landing_url: str | None = None
+    budget_minor: int | None = None
+    currency: str = "KES"
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+
+class AdminMarketingCampaignUpdate(BaseModel):
+    status: str | None = None
+    message: str | None = None
+    landing_url: str | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+
+class MarketingPreferencesUpdate(BaseModel):
+    email_marketing_opt_in: bool | None = None
+    push_marketing_opt_in: bool | None = None
+    in_app_marketing_opt_in: bool | None = None
+
+
+class MarketingUnsubscribeRequest(BaseModel):
+    token: str
+
+
+class ReferralCodeAdminUpdate(BaseModel):
+    status: str | None = None
+    reward_type: str | None = None
+    reward_value: int | None = None
+    max_redemptions: int | None = None
+    expires_at: datetime | None = None
+
+
+class ReferralRewardDecision(BaseModel):
+    status: str
+    fulfillment_reference: str | None = None
+    review_note: str | None = None
+
+
+class AdminServiceUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    category: str | None = None
+    access_level: str | None = None
+    status: str | None = None
+    display_order: int | None = None
+    metadata: dict | None = None
+
+
+def require_admin(user: UserContext = Depends(current_user), conn=Depends(db_connection)) -> UserContext:
+    row = conn.execute(
+        """SELECT role FROM kfi_admin_users
+           WHERE user_id = %s AND status = 'active'""",
+        (user.id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=403, detail="Administrator access is required.")
+    user.plan = row["role"]
+    return user
+
+
+def require_admin_roles(*allowed_roles):
+    def dependency(admin: UserContext = Depends(require_admin)) -> UserContext:
+        if admin.plan != "super_admin" and admin.plan not in allowed_roles:
+            raise HTTPException(status_code=403, detail="Your administrator role does not permit this operation.")
+        return admin
+    return dependency
+
+
+def _validate_campaign_url(value: str | None, field_name: str):
+    if value is None or value == "":
+        return
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise HTTPException(status_code=422, detail=f"{field_name} must be a valid HTTP or HTTPS URL.")
+
+
+def _admin_audit(conn, actor: UserContext, action: str, entity_type: str,
+                 entity_id: str | None = None, details: dict | None = None):
+    conn.execute(
+        """INSERT INTO kfi_admin_audit_log
+           (actor_user_id, action, entity_type, entity_id, details)
+           VALUES (%s, %s, %s, %s, %s::jsonb)""",
+        (actor.id, action, entity_type, entity_id, json.dumps(details or {}, default=str)),
+    )
+
+
+@app.get("/v1/ad-campaigns")
+def public_ad_campaigns(
+    placement: str = Query(..., max_length=30),
+    limit: int = Query(default=2, ge=1, le=5),
+    conn=Depends(db_connection),
+):
+    """Return active, in-window campaigns for a labelled sponsored placement."""
+    if placement not in {"homepage", "dashboard", "fixtures", "predictions", "performance"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert placement.")
+    rows = conn.execute(
+        """UPDATE kfi_ad_campaigns
+           SET impressions = impressions + 1
+           WHERE id IN (
+             SELECT id FROM kfi_ad_campaigns
+             WHERE placement = %s AND status = 'active'
+               AND (starts_at IS NULL OR starts_at <= NOW())
+               AND (ends_at IS NULL OR ends_at > NOW())
+             ORDER BY created_at DESC LIMIT %s
+           )
+           RETURNING id, name, advertiser, format, creative_url,
+                     destination_url, headline, body, placement""",
+        (placement, limit),
+    ).fetchall()
+    for row in rows:
+        conn.execute(
+            """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
+               VALUES (%s,'impression',%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+            (row["id"], f"impression:{uuid.uuid4()}", placement),
+        )
+    conn.commit()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/v1/ad-campaigns/{campaign_id}/click")
+def record_ad_click(campaign_id: uuid.UUID, conn=Depends(db_connection)):
+    row = conn.execute(
+        """UPDATE kfi_ad_campaigns SET clicks = clicks + 1
+           WHERE id = %s AND status = 'active'
+             AND (starts_at IS NULL OR starts_at <= NOW())
+             AND (ends_at IS NULL OR ends_at > NOW())
+           RETURNING id, placement""",
+        (campaign_id,),
+    ).fetchone()
+    if row:
+        conn.execute(
+            """INSERT INTO kfi_ad_events(campaign_id,event_type,event_key,placement)
+               VALUES (%s,'click',%s,%s) ON CONFLICT(event_key) DO NOTHING""",
+            (campaign_id, f"click:{uuid.uuid4()}", row["placement"]),
+        )
+    conn.commit()
+    return {"recorded": bool(row)}
+
+
+
+@app.get("/v1/admin/marketing/campaigns")
+def admin_marketing_campaigns(
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT c.*,
+             COUNT(e.id) FILTER (WHERE e.event_type='sent') AS sent,
+             COUNT(e.id) FILTER (WHERE e.event_type='opened') AS opened,
+             COUNT(e.id) FILTER (WHERE e.event_type='clicked') AS clicked,
+             COUNT(e.id) FILTER (WHERE e.event_type='signup') AS signups,
+             COUNT(e.id) FILTER (WHERE e.event_type='purchase') AS purchases
+           FROM kfi_marketing_campaigns c
+           LEFT JOIN kfi_marketing_events e ON e.campaign_id=c.id
+           GROUP BY c.id ORDER BY c.created_at DESC LIMIT 300"""
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.get("/v1/admin/marketing/analytics")
+def admin_marketing_analytics(
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin", "finance_admin")),
+    conn=Depends(db_connection),
+):
+    events = conn.execute(
+        """SELECT event_type, channel, COUNT(*) AS total,
+                  COALESCE(SUM(value_minor),0) AS value_minor,
+                  MAX(currency) AS currency
+           FROM kfi_marketing_events
+           WHERE created_at >= NOW() - INTERVAL '90 days'
+           GROUP BY event_type, channel ORDER BY channel, event_type"""
+    ).fetchall()
+    campaigns = conn.execute(
+        """SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE status='draft') AS drafts,
+                  COUNT(*) FILTER (WHERE status IN ('scheduled','active')) AS planned_or_active,
+                  COUNT(*) FILTER (WHERE status='completed') AS completed
+           FROM kfi_marketing_campaigns"""
+    ).fetchone()
+    audience = conn.execute(
+        """SELECT
+             COUNT(*) FILTER (WHERE p.email_marketing_opt_in) AS email_opted_in,
+             COUNT(*) FILTER (WHERE p.push_marketing_opt_in) AS push_opted_in,
+             COUNT(*) FILTER (WHERE p.in_app_marketing_opt_in) AS in_app_opted_in
+           FROM kfi_marketing_preferences p"""
+    ).fetchone()
+    return {"events": [dict(row) for row in events], "campaigns": dict(campaigns),
+            "consented_audiences": dict(audience), "window_days": 90,
+            "note": "Only recorded marketing events and explicit channel preferences are counted. No campaign messages are sent by these endpoints."}
+
+
+@app.post("/v1/admin/marketing/campaigns", status_code=201)
+def admin_create_marketing_campaign(
+    request: AdminMarketingCampaignCreate,
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    name = request.name.strip()
+    if not name or len(name) > 160:
+        raise HTTPException(status_code=422, detail="Campaign name must contain 1 to 160 characters.")
+    if request.objective not in {"acquisition","activation","conversion","retention","referral","brand_awareness"}:
+        raise HTTPException(status_code=422, detail="Unsupported marketing objective.")
+    if request.channel not in {"email","in_app","push","social","search","affiliate","content","cross_channel"}:
+        raise HTTPException(status_code=422, detail="Unsupported marketing channel.")
+    if request.audience_segment not in {"all_opted_in","free_users","active_subscribers","expired_subscribers","referral_participants"}:
+        raise HTTPException(status_code=422, detail="Unsupported audience segment.")
+    if request.currency not in {"KES","USD","ETB"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign currency.")
+    if request.budget_minor is not None and request.budget_minor < 0:
+        raise HTTPException(status_code=422, detail="Campaign budget cannot be negative.")
+    if request.starts_at and request.ends_at and request.ends_at <= request.starts_at:
+        raise HTTPException(status_code=422, detail="Campaign end must be after its start.")
+    if request.landing_url:
+        _validate_campaign_url(request.landing_url, "landing_url")
+    if request.message and len(request.message) > 5000:
+        raise HTTPException(status_code=422, detail="Campaign message cannot exceed 5,000 characters.")
+    row = conn.execute(
+        """INSERT INTO kfi_marketing_campaigns
+           (name,objective,channel,audience_segment,message,landing_url,budget_minor,currency,
+            starts_at,ends_at,created_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+        (name,request.objective,request.channel,request.audience_segment,request.message,
+         request.landing_url,request.budget_minor,request.currency,request.starts_at,
+         request.ends_at,admin.id),
+    ).fetchone()
+    _admin_audit(conn,admin,"marketing.campaign_created","marketing_campaign",str(row["id"]),
+                 {"objective":request.objective,"channel":request.channel,"audience":request.audience_segment})
+    conn.commit()
+    return dict(row)
+
+
+@app.patch("/v1/admin/marketing/campaigns/{campaign_id}")
+def admin_update_marketing_campaign(
+    campaign_id: uuid.UUID, request: AdminMarketingCampaignUpdate,
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide campaign fields to update.")
+    if changes.get("status") == "active":
+        raise HTTPException(status_code=409, detail="Use the explicit publish action to queue consent-checked campaign delivery.")
+    if changes.get("status") not in {None,"draft","scheduled","paused","completed","cancelled"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign status.")
+    if changes.get("message") is not None and len(changes["message"]) > 5000:
+        raise HTTPException(status_code=422, detail="Campaign message cannot exceed 5,000 characters.")
+    if "landing_url" in changes:
+        _validate_campaign_url(changes["landing_url"], "landing_url")
+    fields = list(changes)
+    assignments = [f"{field}=%({field})s" for field in fields]
+    changes["campaign_id"] = campaign_id
+    row = conn.execute(
+        f"UPDATE kfi_marketing_campaigns SET {', '.join(assignments)},updated_at=NOW() "
+        "WHERE id=%(campaign_id)s RETURNING id,name,status,updated_at", changes
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Marketing campaign not found.")
+    _admin_audit(conn,admin,"marketing.campaign_updated","marketing_campaign",str(campaign_id),
+                 {key: value for key, value in changes.items() if key != "campaign_id"})
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/admin/marketing/campaigns/{campaign_id}/publish")
+def admin_publish_marketing_campaign(
+    campaign_id: uuid.UUID,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    campaign = conn.execute(
+        "SELECT * FROM kfi_marketing_campaigns WHERE id=%s FOR UPDATE", (campaign_id,)
+    ).fetchone()
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Marketing campaign not found.")
+    if campaign["status"] not in {"draft", "scheduled", "paused"}:
+        raise HTTPException(status_code=409, detail="Only draft, scheduled or paused campaigns can be published.")
+    if campaign["channel"] != "email":
+        raise HTTPException(status_code=422, detail="Email is the only enabled delivery channel at this stage.")
+    if not (campaign["message"] or "").strip():
+        raise HTTPException(status_code=422, detail="Add campaign message content before publishing.")
+    now = datetime.now(timezone.utc)
+    if campaign["starts_at"] and campaign["starts_at"] > now:
+        raise HTTPException(status_code=409, detail="This campaign is scheduled for the future; scheduled delivery is not enabled yet.")
+    if campaign["ends_at"] and campaign["ends_at"] <= now:
+        raise HTTPException(status_code=409, detail="Campaign end date has passed.")
+
+    segment_filters = {
+        "all_opted_in": "TRUE",
+        "free_users": """NOT EXISTS (SELECT 1 FROM kfi_subscriptions s WHERE s.user_id=p.user_id
+            AND s.status='active' AND (s.current_period_end IS NULL OR s.current_period_end>NOW()))""",
+        "active_subscribers": """EXISTS (SELECT 1 FROM kfi_subscriptions s WHERE s.user_id=p.user_id
+            AND s.status='active' AND (s.current_period_end IS NULL OR s.current_period_end>NOW()))""",
+        "expired_subscribers": """EXISTS (SELECT 1 FROM kfi_subscriptions s WHERE s.user_id=p.user_id
+            AND (s.status IN ('cancelled','inactive') OR
+                 (s.status='active' AND s.current_period_end IS NOT NULL AND s.current_period_end<=NOW())))""",
+        "referral_participants": """EXISTS (SELECT 1 FROM kfi_referral_redemptions r
+            WHERE r.referred_user_id=p.user_id OR r.referral_code_id IN
+              (SELECT rc.id FROM kfi_referral_codes rc WHERE rc.owner_user_id=p.user_id))""",
+    }
+    segment = campaign["audience_segment"]
+    if segment not in segment_filters:
+        raise HTTPException(status_code=422, detail="This audience segment is not supported for email delivery yet.")
+    conn.execute(
+        """UPDATE kfi_marketing_campaigns SET status='active',
+             starts_at=COALESCE(starts_at,NOW()),updated_at=NOW() WHERE id=%s""", (campaign_id,)
+    )
+    recipients = conn.execute(
+        f"""SELECT p.user_id FROM kfi_marketing_preferences p
+            WHERE p.email_marketing_opt_in=TRUE AND ({segment_filters[segment]})""",
+    ).fetchall()
+    queued = 0
+    for recipient in recipients:
+        user_id = str(recipient["user_id"])
+        event_key = f"marketing:{campaign_id}:{user_id}"
+        existing = conn.execute(
+            "SELECT id FROM kfi_email_outbox WHERE event_key=%s", (event_key,)
+        ).fetchone()
+        if existing:
+            continue
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        conn.execute(
+            """INSERT INTO kfi_marketing_unsubscribe_tokens(token_hash,user_id,campaign_id)
+               VALUES (%s,%s,%s)""", (token_hash,user_id,campaign_id)
+        )
+        unsubscribe_url = settings.web_base_url.rstrip("/") + "/unsubscribe?token=" + token
+        payload = json.dumps({
+            "message": campaign["message"],
+            "action_url": campaign["landing_url"] or settings.web_base_url.rstrip("/") + "/account",
+            "unsubscribe_url": unsubscribe_url,
+        })
+        conn.execute(
+            """INSERT INTO kfi_email_outbox
+               (user_id,template_key,subject,payload,event_key,marketing_campaign_id)
+               VALUES (%s,'marketing_campaign',%s,%s::jsonb,%s,%s)
+               ON CONFLICT(event_key) DO NOTHING""",
+            (user_id,campaign["name"],payload,event_key,campaign_id),
+        )
+        queued += 1
+    _admin_audit(conn,admin,"marketing.campaign_published","marketing_campaign",str(campaign_id),
+                 {"queued_recipients":queued,"channel":"email","audience":segment})
+    conn.commit()
+    return {"campaign_id":str(campaign_id),"queued_recipients":queued,
+            "status":"active","delivery":"queued",
+            "note":"Only users with recorded email marketing opt-in were queued. Consent is checked again immediately before sending."}
+
+
+@app.post("/v1/marketing/unsubscribe")
+def unsubscribe_marketing_email(
+    request: MarketingUnsubscribeRequest, conn=Depends(db_connection),
+):
+    token = request.token.strip()
+    if len(token) < 32 or len(token) > 200:
+        raise HTTPException(status_code=422, detail="Invalid unsubscribe token.")
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    row = conn.execute(
+        """UPDATE kfi_marketing_unsubscribe_tokens SET used_at=NOW()
+           WHERE token_hash=%s AND used_at IS NULL AND expires_at>NOW()
+           RETURNING user_id,campaign_id""", (token_hash,)
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="This unsubscribe link is invalid, expired or already used.")
+    conn.execute(
+        """INSERT INTO kfi_marketing_preferences
+           (user_id,email_marketing_opt_in,consent_source,consent_recorded_at,updated_at)
+           VALUES (%s,FALSE,'email_unsubscribe',NOW(),NOW())
+           ON CONFLICT(user_id) DO UPDATE SET
+             email_marketing_opt_in=FALSE,consent_source='email_unsubscribe',
+             consent_recorded_at=NOW(),updated_at=NOW()""", (row["user_id"],)
+    )
+    conn.execute(
+        """INSERT INTO kfi_marketing_consent_events(user_id,channel,opted_in,source)
+           VALUES (%s,'email',FALSE,'email_unsubscribe')""", (row["user_id"],)
+    )
+    if row["campaign_id"]:
+        conn.execute(
+            """INSERT INTO kfi_marketing_events
+               (campaign_id,event_type,event_key,user_id,channel,metadata)
+               VALUES (%s,'unsubscribe',%s,%s,'email','{}'::jsonb)
+               ON CONFLICT(event_key) DO NOTHING""",
+            (row["campaign_id"],"unsubscribe:"+token_hash,row["user_id"])
+        )
+    conn.commit()
+    return {"unsubscribed":True,"message":"You have been unsubscribed from KFI marketing emails."}
+
+
+@app.get("/v1/admin/summary")
+def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
+    counts = conn.execute(
+        """SELECT
+             (SELECT COUNT(*) FROM kfi_subscriptions WHERE status = 'active'
+                AND (current_period_end IS NULL OR current_period_end > NOW())) AS active_subscriptions,
+             (SELECT COUNT(*) FROM kfi_subscriptions) AS subscription_records,
+             (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'paid') AS paid_orders,
+             (SELECT COALESCE(SUM(amount_minor), 0) FROM kfi_payment_orders
+                WHERE status = 'paid' AND paid_at >= date_trunc('month', NOW())) AS paid_revenue_month_minor,
+             (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'pending') AS pending_payments,
+             (SELECT COUNT(*) FROM kfi_ad_campaigns WHERE status = 'active'
+                AND (starts_at IS NULL OR starts_at <= NOW())
+                AND (ends_at IS NULL OR ends_at > NOW())) AS active_campaigns,
+             (SELECT COUNT(*) FROM kfi_service_catalog WHERE status = 'active') AS active_services,
+             (SELECT COUNT(*) FROM kfi_fixtures) AS catalogue_fixtures"""
+    ).fetchone()
+    return {"role": admin.plan, "metrics": dict(counts), "currency": "KES"}
+
+
+@app.get("/v1/admin/customers")
+def admin_customers(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "support_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """WITH activity AS (
+             SELECT user_id, MIN(created_at) AS first_seen_at, MAX(created_at) AS last_seen_at
+             FROM (
+               SELECT user_id, created_at FROM kfi_subscriptions
+               UNION ALL
+               SELECT user_id, created_at FROM kfi_payment_orders
+             ) all_activity GROUP BY user_id
+           ), subscription_counts AS (
+             SELECT user_id, COUNT(*) AS subscription_records
+             FROM kfi_subscriptions GROUP BY user_id
+           ), latest_subscription AS (
+             SELECT DISTINCT ON (user_id) user_id, plan, status
+             FROM kfi_subscriptions ORDER BY user_id, created_at DESC
+           ), payment_totals AS (
+             SELECT user_id,
+                    COUNT(*) FILTER (WHERE status = 'paid') AS paid_orders,
+                    COALESCE(SUM(amount_minor) FILTER (WHERE status = 'paid'), 0) AS lifetime_paid_minor,
+                    MAX(currency) FILTER (WHERE status = 'paid') AS currency
+             FROM kfi_payment_orders GROUP BY user_id
+           )
+           SELECT a.user_id, COALESCE(s.subscription_records, 0) AS subscription_records,
+                  COALESCE(p.paid_orders, 0) AS paid_orders,
+                  COALESCE(p.lifetime_paid_minor, 0) AS lifetime_paid_minor,
+                  p.currency, ls.plan AS latest_plan, ls.status AS latest_subscription_status,
+                  a.first_seen_at, a.last_seen_at
+           FROM activity a
+           LEFT JOIN subscription_counts s USING (user_id)
+           LEFT JOIN latest_subscription ls USING (user_id)
+           LEFT JOIN payment_totals p USING (user_id)
+           ORDER BY a.last_seen_at DESC LIMIT %s OFFSET %s""",
+        (limit, offset),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+
+
+@app.get("/v1/admin/subscriptions")
+def admin_subscriptions(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    status: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin_roles("finance_admin", "operations_admin", "support_admin")), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT s.id, s.user_id, s.provider, s.plan, s.status, s.currency,
+                  s.amount_minor, s.current_period_start, s.current_period_end,
+                  s.created_at, s.updated_at
+           FROM kfi_subscriptions s
+           WHERE (%s::text IS NULL OR s.status = %s)
+           ORDER BY s.created_at DESC LIMIT %s OFFSET %s""",
+        (status, status, limit, offset),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+
+
+@app.patch("/v1/admin/subscriptions/{subscription_id}")
+def admin_update_subscription(
+    subscription_id: uuid.UUID, request: AdminSubscriptionUpdate,
+    admin: UserContext = Depends(require_admin_roles("finance_admin", "operations_admin")), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one subscription field to update.")
+    if "plan" in changes and changes["plan"] not in {"starter", "professional", "vip", "enterprise"}:
+        raise HTTPException(status_code=422, detail="Unsupported subscription plan.")
+    if "status" in changes and changes["status"] not in {"trialing", "active", "past_due", "cancelled", "inactive"}:
+        raise HTTPException(status_code=422, detail="Unsupported subscription status.")
+    row = conn.execute(
+        """UPDATE kfi_subscriptions SET
+             plan = COALESCE(%s, plan),
+             status = COALESCE(%s, status),
+             current_period_end = COALESCE(%s, current_period_end),
+             updated_at = NOW()
+           WHERE id = %s
+           RETURNING id, user_id, plan, status, current_period_end""",
+        (changes.get("plan"), changes.get("status"), changes.get("current_period_end"), subscription_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Subscription record not found.")
+    _admin_audit(conn, admin, "subscription.updated", "subscription", str(subscription_id), changes)
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/payments")
+def admin_payments(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    status: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin_roles("finance_admin", "support_admin")), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT id, user_id, provider, tx_ref, plan, amount_minor, currency,
+                  status, payment_method, created_at, paid_at
+           FROM kfi_payment_orders
+           WHERE (%s::text IS NULL OR status = %s)
+           ORDER BY created_at DESC LIMIT %s OFFSET %s""",
+        (status, status, limit, offset),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
+
+
+@app.get("/v1/admin/ad-campaigns")
+def admin_ad_campaigns(admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection)):
+    rows = conn.execute(
+        """SELECT * FROM kfi_ad_campaigns ORDER BY created_at DESC LIMIT 500"""
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/v1/admin/ad-campaigns", status_code=201)
+def admin_create_campaign(
+    request: AdminCampaignCreate,
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection),
+):
+    values = request.model_dump()
+    if not values["name"].strip() or not values["headline"].strip():
+        raise HTTPException(status_code=422, detail="Campaign name and headline are required.")
+    if values["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "sidebar"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert placement.")
+    if values["format"] not in {"banner", "card", "sponsored_listing", "text"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert format.")
+    if values["status"] not in {"draft", "scheduled", "active", "paused", "completed", "archived"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign status.")
+    _validate_campaign_url(values["destination_url"], "destination_url")
+    _validate_campaign_url(values["creative_url"], "creative_url")
+    if values["starts_at"] and values["ends_at"] and values["ends_at"] <= values["starts_at"]:
+        raise HTTPException(status_code=422, detail="Campaign end must be after its start.")
+    if values["budget_minor"] is not None and values["budget_minor"] < 0:
+        raise HTTPException(status_code=422, detail="Campaign budget cannot be negative.")
+    if values["currency"] not in {"KES", "USD", "ETB"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign currency.")
+    row = conn.execute(
+        """INSERT INTO kfi_ad_campaigns
+           (name, advertiser, placement, format, creative_url, destination_url,
+            headline, body, status, starts_at, ends_at, budget_minor, currency, created_by)
+           VALUES (%(name)s, %(advertiser)s, %(placement)s, %(format)s, %(creative_url)s,
+                   %(destination_url)s, %(headline)s, %(body)s, %(status)s, %(starts_at)s,
+                   %(ends_at)s, %(budget_minor)s, %(currency)s, %(created_by)s)
+           RETURNING id, name, placement, format, status, starts_at, ends_at""",
+        {**values, "created_by": admin.id},
+    ).fetchone()
+    _admin_audit(conn, admin, "advert.campaign_created", "ad_campaign", str(row["id"]),
+                 {"name": values["name"], "placement": values["placement"]})
+    conn.commit()
+    return dict(row)
+
+
+@app.patch("/v1/admin/ad-campaigns/{campaign_id}")
+def admin_update_campaign(
+    campaign_id: uuid.UUID, request: AdminCampaignUpdate,
+    admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    allowed = {"name", "advertiser", "placement", "format", "creative_url", "destination_url",
+               "headline", "body", "status", "starts_at", "ends_at", "budget_minor", "currency"}
+    if not changes or set(changes) - allowed:
+        raise HTTPException(status_code=422, detail="Provide valid campaign fields to update.")
+    if "status" in changes and changes["status"] not in {"draft", "scheduled", "active", "paused", "completed", "archived"}:
+        raise HTTPException(status_code=422, detail="Unsupported campaign status.")
+    if "placement" in changes and changes["placement"] not in {"homepage", "dashboard", "fixtures", "predictions", "performance", "sidebar"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert placement.")
+    if "format" in changes and changes["format"] not in {"banner", "card", "sponsored_listing", "text"}:
+        raise HTTPException(status_code=422, detail="Unsupported advert format.")
+    if "destination_url" in changes:
+        _validate_campaign_url(changes["destination_url"], "destination_url")
+    if "creative_url" in changes:
+        _validate_campaign_url(changes["creative_url"], "creative_url")
+    if "budget_minor" in changes and changes["budget_minor"] is not None and changes["budget_minor"] < 0:
+        raise HTTPException(status_code=422, detail="Campaign budget cannot be negative.")
+    sets = [f"{key} = %({key})s" for key in changes]
+    changes["campaign_id"] = campaign_id
+    row = conn.execute(
+        f"""UPDATE kfi_ad_campaigns SET {", ".join(sets)}, updated_at = NOW()
+            WHERE id = %(campaign_id)s RETURNING id, name, status, placement, starts_at, ends_at""",
+        changes,
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Advert campaign not found.")
+    _admin_audit(conn, admin, "advert.campaign_updated", "ad_campaign", str(campaign_id), changes)
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/services")
+def admin_services(admin: UserContext = Depends(require_admin_roles("content_admin", "operations_admin")), conn=Depends(db_connection)):
+    rows = conn.execute("SELECT * FROM kfi_service_catalog ORDER BY display_order, name").fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.patch("/v1/admin/services/{service_id}")
+def admin_update_service(
+    service_id: uuid.UUID, request: AdminServiceUpdate,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one service field to update.")
+    if "status" in changes and changes["status"] not in {"active", "inactive", "maintenance"}:
+        raise HTTPException(status_code=422, detail="Unsupported service status.")
+    if "access_level" in changes and changes["access_level"] not in {"public", "starter", "professional", "vip", "enterprise", "admin"}:
+        raise HTTPException(status_code=422, detail="Unsupported service access level.")
+    allowed = {"name", "description", "category", "access_level", "status", "display_order", "metadata"}
+    if set(changes) - allowed:
+        raise HTTPException(status_code=422, detail="Unsupported service field.")
+    sets = [f"{key} = %({key})s" for key in changes]
+    changes["service_id"] = service_id
+    row = conn.execute(
+        f"""UPDATE kfi_service_catalog SET {", ".join(sets)}, updated_at = NOW()
+            WHERE id = %(service_id)s RETURNING id, service_key, name, access_level, status""",
+        changes,
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Service not found.")
+    _admin_audit(conn, admin, "service.updated", "service", str(service_id), changes)
+    conn.commit()
+    return dict(row)
+
+
+
+@app.get("/v1/account/marketing-preferences")
+def get_marketing_preferences(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    row = conn.execute(
+        """SELECT email_marketing_opt_in,push_marketing_opt_in,in_app_marketing_opt_in,
+                  consent_source,consent_recorded_at,updated_at
+           FROM kfi_marketing_preferences WHERE user_id=%s""", (user.id,)
+    ).fetchone()
+    if not row:
+        return {"email_marketing_opt_in": False, "push_marketing_opt_in": False,
+                "in_app_marketing_opt_in": False, "consent_source": None,
+                "consent_recorded_at": None}
+    return dict(row)
+
+
+@app.patch("/v1/account/marketing-preferences")
+def update_marketing_preferences(
+    request: MarketingPreferencesUpdate,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes or any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Provide at least one explicit true or false preference.")
+    row = conn.execute(
+        """INSERT INTO kfi_marketing_preferences
+           (user_id,email_marketing_opt_in,push_marketing_opt_in,in_app_marketing_opt_in,
+            consent_source,consent_recorded_at)
+           VALUES (%s,COALESCE(%s,FALSE),COALESCE(%s,FALSE),COALESCE(%s,FALSE),'account_settings',NOW())
+           ON CONFLICT(user_id) DO UPDATE SET
+             email_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.email_marketing_opt_in),
+             push_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.push_marketing_opt_in),
+             in_app_marketing_opt_in=COALESCE(%s,kfi_marketing_preferences.in_app_marketing_opt_in),
+             consent_source='account_settings',consent_recorded_at=NOW(),updated_at=NOW()
+           RETURNING email_marketing_opt_in,push_marketing_opt_in,in_app_marketing_opt_in,
+                     consent_source,consent_recorded_at,updated_at""",
+        (user.id,changes.get("email_marketing_opt_in"),changes.get("push_marketing_opt_in"),
+         changes.get("in_app_marketing_opt_in"),changes.get("email_marketing_opt_in"),
+         changes.get("push_marketing_opt_in"),changes.get("in_app_marketing_opt_in")),
+    ).fetchone()
+    channel_names = {
+        "email_marketing_opt_in": "email",
+        "push_marketing_opt_in": "push",
+        "in_app_marketing_opt_in": "in_app",
+    }
+    for field, opted_in in changes.items():
+        conn.execute(
+            """INSERT INTO kfi_marketing_consent_events(user_id,channel,opted_in,source)
+               VALUES (%s,%s,%s,'account_settings')""",
+            (user.id, channel_names[field], opted_in),
+        )
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/referrals/me")
+def get_my_referral_code(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    row = conn.execute(
+        """SELECT id,code,status,reward_type,reward_value,redemption_count,max_redemptions,expires_at,created_at
+           FROM kfi_referral_codes WHERE owner_user_id=%s AND status='active'
+           ORDER BY created_at DESC LIMIT 1""", (user.id,)
+    ).fetchone()
+    if not row:
+        for _ in range(5):
+            code = "KFI" + secrets.token_hex(4).upper()
+            row = conn.execute(
+                """INSERT INTO kfi_referral_codes(owner_user_id,code)
+                   VALUES (%s,%s) ON CONFLICT(code) DO NOTHING
+                   RETURNING id,code,status,reward_type,reward_value,redemption_count,max_redemptions,expires_at,created_at""",
+                (user.id,code),
+            ).fetchone()
+            if row:
+                break
+        if not row:
+            raise HTTPException(status_code=503, detail="A referral code could not be generated. Please retry.")
+        conn.commit()
+    redemptions = conn.execute(
+        """SELECT status,created_at FROM kfi_referral_redemptions
+           WHERE referral_code_id=%s ORDER BY created_at DESC LIMIT 50""", (row["id"],)
+    ).fetchall()
+    return {"code":dict(row),"share_url":settings.web_base_url.rstrip("/")+"/subscribe?ref="+row["code"],
+            "redemptions":[dict(item) for item in redemptions]}
+
+
+@app.get("/v1/admin/referrals")
+def admin_referral_overview(
+    admin: UserContext = Depends(require_admin_roles("content_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    codes = conn.execute(
+        """SELECT rc.id,rc.code,rc.owner_user_id,rc.status,rc.reward_type,rc.reward_value,
+                  rc.redemption_count,rc.max_redemptions,rc.expires_at,rc.created_at,
+                  COUNT(rr.id) FILTER (WHERE rr.status='pending') AS pending,
+                  COUNT(rr.id) FILTER (WHERE rr.status='qualified') AS qualified
+           FROM kfi_referral_codes rc LEFT JOIN kfi_referral_redemptions rr ON rr.referral_code_id=rc.id
+           GROUP BY rc.id ORDER BY rc.created_at DESC LIMIT 300"""
+    ).fetchall()
+    return {"items":[dict(row) for row in codes]}
+
+
+@app.get("/v1/admin/referral-redemptions")
+def admin_referral_redemptions(
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT rr.id,rr.referred_user_id,rr.status,rr.created_at,
+                  rc.code,rc.reward_type,rc.reward_value,rc.owner_user_id
+           FROM kfi_referral_redemptions rr
+           JOIN kfi_referral_codes rc ON rc.id=rr.referral_code_id
+           WHERE rr.status='qualified' AND rc.reward_type <> 'none'
+           ORDER BY rr.created_at ASC LIMIT 300"""
+    ).fetchall()
+    return {"items":[dict(row) for row in rows]}
+
+
+@app.patch("/v1/admin/referrals/{referral_code_id}")
+def admin_update_referral_code(
+    referral_code_id: uuid.UUID, request: ReferralCodeAdminUpdate,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="Provide at least one referral-code field to update.")
+    if "status" in changes and changes["status"] not in {"active", "paused", "expired"}:
+        raise HTTPException(status_code=422, detail="Referral code status must be active, paused or expired.")
+    if "reward_type" in changes and changes["reward_type"] not in {"none", "discount", "membership_days", "credit"}:
+        raise HTTPException(status_code=422, detail="Unsupported referral reward type.")
+    if "reward_value" in changes and (changes["reward_value"] < 0 or changes["reward_value"] > 1000000):
+        raise HTTPException(status_code=422, detail="Reward value must be between 0 and 1,000,000.")
+    if "max_redemptions" in changes and changes["max_redemptions"] is not None and changes["max_redemptions"] < 1:
+        raise HTTPException(status_code=422, detail="Maximum redemptions must be at least one.")
+    if changes.get("reward_type") == "none":
+        changes["reward_value"] = 0
+    if changes.get("reward_type") in {"discount", "membership_days", "credit"} and changes.get("reward_value", 0) < 1:
+        raise HTTPException(status_code=422, detail="Configured rewards require a positive reward value.")
+    allowed = {"status", "reward_type", "reward_value", "max_redemptions", "expires_at"}
+    assignments = [field + "=%s" for field in changes if field in allowed]
+    values = [changes[field] for field in changes if field in allowed]
+    row = conn.execute(
+        "UPDATE kfi_referral_codes SET " + ", ".join(assignments) +
+        " WHERE id=%s RETURNING id,code,status,reward_type,reward_value,max_redemptions,redemption_count,expires_at",
+        (*values, referral_code_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Referral code not found.")
+    _admin_audit(conn, admin, "referral.code_updated", "referral_code", str(referral_code_id),
+                 {key: str(value) if isinstance(value, datetime) else value for key, value in changes.items()})
+    conn.commit()
+    return dict(row)
+
+
+@app.patch("/v1/admin/referral-redemptions/{redemption_id}")
+def admin_decide_referral_reward(
+    redemption_id: uuid.UUID, request: ReferralRewardDecision,
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")),
+    conn=Depends(db_connection),
+):
+    if request.status not in {"rewarded", "rejected"}:
+        raise HTTPException(status_code=422, detail="Reward decision must be rewarded or rejected.")
+    reference = (request.fulfillment_reference or "").strip()
+    if request.status == "rewarded" and (not reference or len(reference) > 180):
+        raise HTTPException(status_code=422, detail="A fulfilment reference of 1 to 180 characters is required.")
+    if request.review_note and len(request.review_note) > 2000:
+        raise HTTPException(status_code=422, detail="Review note cannot exceed 2,000 characters.")
+    row = conn.execute(
+        """UPDATE kfi_referral_redemptions rr
+           SET status=%s, reward_issued_at=CASE WHEN %s='rewarded' THEN NOW() ELSE NULL END,
+               reward_issued_by=%s, reward_fulfillment_reference=%s,
+               reward_review_note=%s
+           FROM kfi_referral_codes rc
+           WHERE rr.id=%s AND rr.referral_code_id=rc.id
+             AND rr.status='qualified' AND rc.reward_type <> 'none'
+           RETURNING rr.id,rr.referral_code_id,rr.referred_user_id,rr.status,
+                     rr.reward_issued_at,rr.reward_fulfillment_reference,
+                     rr.reward_review_note""",
+        (request.status, request.status, admin.id, reference or None,
+         request.review_note, redemption_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=409, detail="Only qualified referrals with a configured reward can be fulfilled or rejected.")
+    _admin_audit(conn, admin, "referral.reward_" + request.status, "referral_redemption",
+                 str(redemption_id), {"fulfillment_reference": reference or None,
+                                      "review_note": request.review_note})
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/account/cancellation-requests", status_code=201)
+def request_subscription_cancellation(
+    request: CancellationRequestCreate,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 2000:
+        raise HTTPException(status_code=422, detail="Please provide a reason of 1 to 2,000 characters.")
+    subscription = conn.execute(
+        """SELECT id, plan, current_period_end FROM kfi_subscriptions
+           WHERE user_id=%s AND status='active'
+             AND (current_period_end IS NULL OR current_period_end > NOW())
+           ORDER BY created_at DESC LIMIT 1""", (user.id,),
+    ).fetchone()
+    if not subscription:
+        raise HTTPException(status_code=404, detail="No active membership is available to cancel.")
+    pending = conn.execute(
+        """SELECT id FROM kfi_subscription_cancellation_requests
+           WHERE subscription_id=%s AND status IN ('requested','approved')""",
+        (subscription["id"],),
+    ).fetchone()
+    if pending:
+        raise HTTPException(status_code=409, detail="A cancellation request is already being reviewed.")
+    row = conn.execute(
+        """INSERT INTO kfi_subscription_cancellation_requests
+           (user_id, subscription_id, reason) VALUES (%s,%s,%s)
+           RETURNING id, status, created_at""",
+        (user.id, subscription["id"], reason),
+    ).fetchone()
+    _create_notification(conn, user.id, "system", "Cancellation request received",
+                         "KFI has received your membership cancellation request. Access remains active while it is reviewed.",
+                         "/account", f"cancel-request:{row['id']}")
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/account/refund-requests", status_code=201)
+def request_payment_refund(
+    request: RefundRequestCreate,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 2000:
+        raise HTTPException(status_code=422, detail="Please provide a reason of 1 to 2,000 characters.")
+    payment = conn.execute(
+        """SELECT id, status FROM kfi_payment_orders
+           WHERE id=%s AND user_id=%s""", (request.payment_order_id, user.id),
+    ).fetchone()
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment order not found.")
+    if payment["status"] != "paid":
+        raise HTTPException(status_code=409, detail="Only confirmed paid transactions can be submitted for refund review.")
+    existing = conn.execute(
+        "SELECT id FROM kfi_refund_requests WHERE payment_order_id=%s",
+        (request.payment_order_id,),
+    ).fetchone()
+    if existing:
+        raise HTTPException(status_code=409, detail="A refund request already exists for this payment.")
+    row = conn.execute(
+        """INSERT INTO kfi_refund_requests(user_id,payment_order_id,reason)
+           VALUES (%s,%s,%s) RETURNING id,status,created_at""",
+        (user.id, request.payment_order_id, reason),
+    ).fetchone()
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/cancellation-requests")
+def admin_cancellation_requests(
+    status: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin","support_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT r.id,r.user_id,r.subscription_id,r.reason,r.status,r.created_at,
+                  r.reviewed_at,r.review_note,s.plan,s.current_period_end
+           FROM kfi_subscription_cancellation_requests r
+           JOIN kfi_subscriptions s ON s.id=r.subscription_id
+           WHERE (%s::text IS NULL OR r.status=%s)
+           ORDER BY r.created_at DESC LIMIT 300""", (status,status),
+    ).fetchall()
+    return {"items":[dict(row) for row in rows]}
+
+
+@app.patch("/v1/admin/cancellation-requests/{request_id}")
+def admin_decide_cancellation(
+    request_id: uuid.UUID, request: CancellationDecision,
+    admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    if request.status not in {"approved","rejected","completed"}:
+        raise HTTPException(status_code=422, detail="Status must be approved, rejected or completed.")
+    row = conn.execute(
+        """UPDATE kfi_subscription_cancellation_requests
+           SET status=%s,reviewed_by=%s,reviewed_at=NOW(),review_note=%s,updated_at=NOW()
+           WHERE id=%s AND status IN ('requested','approved')
+           RETURNING id,subscription_id,user_id,status""",
+        (request.status,admin.id,request.review_note,request_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Open cancellation request not found.")
+    if request.status == "completed":
+        conn.execute(
+            "UPDATE kfi_subscriptions SET status='cancelled',updated_at=NOW() WHERE id=%s",
+            (row["subscription_id"],),
+        )
+    _admin_audit(conn,admin,"subscription.cancellation_"+request.status,
+                 "cancellation_request",str(request_id),{"review_note":request.review_note})
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/refund-requests")
+def admin_refund_requests(
+    status: str | None = Query(default=None, max_length=30),
+    admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT r.id,r.user_id,r.payment_order_id,r.reason,r.status,r.reviewed_at,
+                  r.review_note,r.provider_refund_reference,r.created_at,
+                  p.tx_ref,p.amount_minor,p.currency,p.provider,p.status AS payment_status
+           FROM kfi_refund_requests r JOIN kfi_payment_orders p ON p.id=r.payment_order_id
+           WHERE (%s::text IS NULL OR r.status=%s)
+           ORDER BY r.created_at DESC LIMIT 300""", (status,status),
+    ).fetchall()
+    return {"items":[dict(row) for row in rows]}
+
+
+@app.patch("/v1/admin/refund-requests/{request_id}")
+def admin_decide_refund(
+    request_id: uuid.UUID, request: RefundDecision,
+    admin: UserContext = Depends(require_admin_roles("finance_admin")),
+    conn=Depends(db_connection),
+):
+    if request.status not in {"approved_pending_provider","rejected","completed"}:
+        raise HTTPException(status_code=422, detail="Unsupported refund decision.")
+    if request.status == "completed" and not (request.provider_refund_reference or "").strip():
+        raise HTTPException(status_code=422, detail="A provider refund reference is required to complete a refund.")
+    row = conn.execute(
+        """UPDATE kfi_refund_requests
+           SET status=%s,reviewed_by=%s,reviewed_at=NOW(),review_note=%s,
+               provider_refund_reference=COALESCE(%s,provider_refund_reference),updated_at=NOW()
+           WHERE id=%s AND status=%s
+           RETURNING id,payment_order_id,user_id,status,provider_refund_reference""",
+        (request.status,admin.id,request.review_note,request.provider_refund_reference,
+         request_id, "approved_pending_provider" if request.status == "completed" else "requested"),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Open refund request not found.")
+    if request.status == "completed":
+        payment_update = conn.execute(
+            """UPDATE kfi_payment_orders SET status='refunded',updated_at=NOW()
+               WHERE id=%s AND status='paid' RETURNING id""",
+            (row["payment_order_id"],),
+        ).fetchone()
+        if not payment_update:
+            raise HTTPException(status_code=409, detail="The payment is no longer in a refundable paid state.")
+        reversed_referral = conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='qualified'
+               RETURNING referral_code_id""", (row["payment_order_id"],)
+        ).fetchone()
+        if reversed_referral:
+            conn.execute(
+                """UPDATE kfi_referral_codes SET redemption_count=GREATEST(0,redemption_count-1)
+                   WHERE id=%s""", (reversed_referral["referral_code_id"],)
+            )
+    _admin_audit(conn,admin,"payment.refund_"+request.status,
+                 "refund_request",str(request_id),
+                 {"provider_refund_reference":request.provider_refund_reference,"review_note":request.review_note})
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/reconciliation")
+def admin_reconciliation(
+    limit: int = Query(default=100, ge=1, le=500),
+    admin: UserContext = Depends(require_admin_roles("finance_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT r.*,p.tx_ref,p.provider,p.status AS payment_status,p.amount_minor,p.currency
+           FROM kfi_payment_reconciliations r
+           JOIN kfi_payment_orders p ON p.id=r.payment_order_id
+           ORDER BY r.created_at DESC LIMIT %s""", (limit,),
+    ).fetchall()
+    pending = conn.execute(
+        """SELECT COUNT(*) AS total FROM kfi_payment_orders
+           WHERE status IN ('paid','pending') AND NOT EXISTS
+             (SELECT 1 FROM kfi_payment_reconciliations r
+              WHERE r.payment_order_id=kfi_payment_orders.id AND r.result='matched')"""
+    ).fetchone()
+    return {"items":[dict(row) for row in rows],"unmatched_orders":int(pending["total"] or 0)}
+
+
+@app.post("/v1/admin/reconciliation", status_code=201)
+def record_payment_reconciliation(
+    request: PaymentReconciliationCreate,
+    admin: UserContext = Depends(require_admin_roles("finance_admin")),
+    conn=Depends(db_connection),
+):
+    if request.statement_amount_minor < 0 or len(request.statement_currency.strip()) != 3:
+        raise HTTPException(status_code=422, detail="Provide a non-negative amount and a three-letter currency.")
+    order = conn.execute(
+        "SELECT id,status,amount_minor,currency FROM kfi_payment_orders WHERE id=%s",
+        (request.payment_order_id,),
+    ).fetchone()
+    if not order:
+        raise HTTPException(status_code=404, detail="Payment order not found.")
+    currency = request.statement_currency.strip().upper()
+    result = ("order_not_paid" if order["status"] != "paid" else
+              "currency_mismatch" if currency != order["currency"] else
+              "amount_mismatch" if request.statement_amount_minor != order["amount_minor"] else "matched")
+    row = conn.execute(
+        """INSERT INTO kfi_payment_reconciliations
+           (payment_order_id,provider_statement_reference,statement_amount_minor,
+            statement_currency,result,notes,reconciled_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+        (request.payment_order_id,request.provider_statement_reference,
+         request.statement_amount_minor,currency,result,request.notes,admin.id),
+    ).fetchone()
+    _admin_audit(conn,admin,"payment.reconciled","payment_order",str(request.payment_order_id),
+                 {"result":result,"statement_reference":request.provider_statement_reference})
+    conn.commit()
+    return dict(row)
+
+
+@app.get("/v1/admin/analytics")
+def admin_commercial_analytics(
+    days: int = Query(default=30, ge=7, le=365),
+    admin: UserContext = Depends(require_admin_roles("super_admin","finance_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    revenue = conn.execute(
+        """SELECT date_trunc('day',paid_at)::date AS day,currency,
+                  COUNT(*) AS paid_orders,SUM(amount_minor) AS revenue_minor
+           FROM kfi_payment_orders WHERE status='paid' AND paid_at >= NOW()-(%s * INTERVAL '1 day')
+           GROUP BY 1,2 ORDER BY 1,2""", (days,),
+    ).fetchall()
+    subscriptions = conn.execute(
+        """SELECT plan,status,COUNT(*) AS total FROM kfi_subscriptions
+           GROUP BY plan,status ORDER BY plan,status"""
+    ).fetchall()
+    campaigns = conn.execute(
+        """SELECT id,name,advertiser,status,placement,impressions,clicks,
+                  CASE WHEN impressions>0 THEN ROUND(clicks::numeric/impressions*100,2) ELSE 0 END AS ctr_percent,
+                  budget_minor,currency
+           FROM kfi_ad_campaigns ORDER BY impressions DESC LIMIT 100"""
+    ).fetchall()
+    return {"days":days,"revenue":[dict(row) for row in revenue],
+            "subscriptions":[dict(row) for row in subscriptions],
+            "campaigns":[dict(row) for row in campaigns]}
+
+
+
+@app.post("/v1/admin/announcements", status_code=201)
+def admin_create_announcement(
+    request: AdminAnnouncementCreate,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    title, message = request.title.strip(), request.message.strip()
+    if not title or len(title) > 160 or not message or len(message) > 1000:
+        raise HTTPException(status_code=422, detail="Title (1-160) and message (1-1,000 characters) are required.")
+    recipients = conn.execute(
+        """SELECT DISTINCT user_id FROM kfi_subscriptions
+           WHERE status='active' AND (current_period_end IS NULL OR current_period_end > NOW())"""
+    ).fetchall()
+    announcement_id = uuid.uuid4()
+    for recipient in recipients:
+        _create_notification(
+            conn, str(recipient["user_id"]), "system", title, message, "/account",
+            f"admin-announcement:{announcement_id}:{recipient['user_id']}", send_email=True,
+        )
+    _admin_audit(conn,admin,"announcement.published","announcement",str(announcement_id),
+                 {"title":title,"recipient_count":len(recipients)})
+    conn.commit()
+    return {"id":str(announcement_id),"recipient_count":len(recipients),"published":True}
+
+
+@app.get("/v1/admin/audit-log")
+def admin_audit_log(
+    limit: int = Query(default=100, ge=1, le=500),
+    admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT actor_user_id, action, entity_type, entity_id, details, created_at
+           FROM kfi_admin_audit_log ORDER BY created_at DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.get("/v1/account")
+def account(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    """Return only the authenticated customer's membership and payment history."""
+    subscription = conn.execute(
+        """SELECT plan, status, currency, amount_minor, current_period_start,
+                  current_period_end, created_at
+           FROM kfi_subscriptions
+           WHERE user_id = %s
+           ORDER BY created_at DESC LIMIT 1""",
+        (user.id,),
+    ).fetchone()
+    payments = conn.execute(
+        """SELECT id, tx_ref, plan, amount_minor, currency, status, provider,
+                  payment_method, created_at, paid_at
+           FROM kfi_payment_orders
+           WHERE user_id = %s
+           ORDER BY created_at DESC LIMIT 50""",
+        (user.id,),
+    ).fetchall()
+    subscriptions = conn.execute(
+        """SELECT plan, status, currency, amount_minor, current_period_start,
+                  current_period_end, created_at
+           FROM kfi_subscriptions
+           WHERE user_id = %s
+           ORDER BY created_at DESC LIMIT 20""",
+        (user.id,),
+    ).fetchall()
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "subscription": dict(subscription) if subscription else {"plan": "free", "status": "inactive"},
+        "subscriptions": [dict(row) for row in subscriptions],
+        "payments": [dict(row) for row in payments],
+    }
+
+
+
+@app.get("/v1/account/requests")
+def account_commercial_requests(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    """Return only this customer's cancellation and refund request history."""
+    cancellations = conn.execute(
+        """SELECT id,subscription_id,reason,status,reviewed_at,review_note,created_at
+           FROM kfi_subscription_cancellation_requests
+           WHERE user_id=%s ORDER BY created_at DESC LIMIT 50""", (user.id,),
+    ).fetchall()
+    refunds = conn.execute(
+        """SELECT r.id,r.payment_order_id,r.reason,r.status,r.reviewed_at,
+                  r.review_note,r.provider_refund_reference,r.created_at,
+                  p.tx_ref,p.amount_minor,p.currency
+           FROM kfi_refund_requests r
+           JOIN kfi_payment_orders p ON p.id=r.payment_order_id
+           WHERE r.user_id=%s ORDER BY r.created_at DESC LIMIT 50""", (user.id,),
+    ).fetchall()
+    return {"cancellations":[dict(row) for row in cancellations],
+            "refunds":[dict(row) for row in refunds]}
+
+
+@app.get("/v1/notifications")
+def list_my_notifications(
+    limit: int = Query(default=50, ge=1, le=100),
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT id, notification_type, title, message, href, is_read, created_at, read_at
+           FROM kfi_notifications WHERE user_id = %s
+           ORDER BY created_at DESC LIMIT %s""",
+        (user.id, limit),
+    ).fetchall()
+    unread = conn.execute(
+        "SELECT COUNT(*) AS total FROM kfi_notifications WHERE user_id = %s AND is_read = FALSE",
+        (user.id,),
+    ).fetchone()
+    return {"items": [dict(row) for row in rows], "unread_count": int(unread["total"] or 0)}
+
+
+@app.patch("/v1/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: uuid.UUID, user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    row = conn.execute(
+        """UPDATE kfi_notifications SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+           WHERE id = %s AND user_id = %s
+           RETURNING id, is_read, read_at""",
+        (notification_id, user.id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/notifications/read-all")
+def mark_all_notifications_read(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    row = conn.execute(
+        """UPDATE kfi_notifications SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+           WHERE user_id = %s AND is_read = FALSE""",
+        (user.id,),
+    )
+    conn.commit()
+    return {"updated": row.rowcount}
+
+
+
+@app.get("/v1/plans")
+def public_plans():
+    prices = _json_setting(settings.kfi_plan_prices_kes_json)
+    labels = {
+        "starter": "Starter",
+        "professional": "Professional",
+        "vip": "VIP",
+    }
+    return {"currency": "KES", "payments_enabled": settings.payments_enabled, "items": [
+        {"id": key, "name": labels[key], "amount": int(prices[key])}
+        for key in labels if key in prices and str(prices[key]).isdigit()
+    ]}
+
+
+class CheckoutRequest(BaseModel):
+    plan: str
+    customer_name: str | None = None
+    phone_number: str | None = None
+    referral_code: str | None = None
+
+
+def _json_setting(raw: str) -> dict:
+    try:
+        value = json.loads(raw or "{}")
+        return value if isinstance(value, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+async def _pesapal_token(client: httpx.AsyncClient) -> str:
+    if not settings.pesapal_consumer_key or not settings.pesapal_consumer_secret:
+        raise HTTPException(status_code=503, detail="Pesapal merchant credentials are not configured.")
+    response = await client.post(
+        f"{settings.pesapal_base_url.rstrip('/')}/api/Auth/RequestToken",
+        json={
+            "consumer_key": settings.pesapal_consumer_key,
+            "consumer_secret": settings.pesapal_consumer_secret,
+        },
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+    )
+    body = response.json()
+    token = body.get("token")
+    if response.status_code >= 400 or not token:
+        raise HTTPException(status_code=502, detail="Pesapal authentication failed.")
+    return token
+
+
+@app.post("/v1/payments/checkout")
+async def create_checkout(
+    request: CheckoutRequest,
+    user: UserContext = Depends(current_user),
+    conn=Depends(db_connection),
+):
+    """Create a Pesapal hosted order using a server-controlled KES amount."""
+    if not settings.payments_enabled:
+        raise HTTPException(status_code=503, detail="Online payments are not enabled yet. KFI memberships can be prepared while merchant onboarding is completed.")
+    plan = request.plan.strip().lower()
+    prices = _json_setting(settings.kfi_plan_prices_kes_json)
+    if plan not in {"starter", "professional", "vip"} or plan not in prices:
+        raise HTTPException(status_code=503, detail="This subscription plan is not configured for checkout.")
+    try:
+        amount = int(prices[plan])
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=503, detail="The configured subscription price is invalid.")
+    if amount <= 0:
+        raise HTTPException(status_code=503, detail="The configured subscription price is invalid.")
+    if not user.email:
+        raise HTTPException(status_code=400, detail="Your account needs an email address before checkout.")
+    if not settings.pesapal_ipn_id:
+        raise HTTPException(status_code=503, detail="Pesapal IPN registration is not configured.")
+
+    referral = None
+    existing_referral = None
+    if request.referral_code and request.referral_code.strip():
+        referral = conn.execute(
+            """SELECT id,owner_user_id,status,max_redemptions,redemption_count,expires_at
+               FROM kfi_referral_codes WHERE UPPER(code)=UPPER(%s) FOR UPDATE""",
+            (request.referral_code.strip(),),
+        ).fetchone()
+        if not referral or referral["status"] != "active":
+            raise HTTPException(status_code=422, detail="This referral code is not valid or active.")
+        if str(referral["owner_user_id"]) == user.id:
+            raise HTTPException(status_code=422, detail="You cannot use your own referral code.")
+        if referral["expires_at"] and referral["expires_at"] <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=422, detail="This referral code has expired.")
+        existing_referral = conn.execute(
+            "SELECT id,status FROM kfi_referral_redemptions WHERE referred_user_id=%s",
+            (user.id,),
+        ).fetchone()
+        if existing_referral and existing_referral["status"] != "rejected":
+            raise HTTPException(status_code=409, detail="A referral has already been recorded for this account.")
+        pending_count = conn.execute(
+            "SELECT COUNT(*) AS total FROM kfi_referral_redemptions WHERE referral_code_id=%s AND status='pending'",
+            (referral["id"],),
+        ).fetchone()["total"]
+        if referral["max_redemptions"] is not None and int(referral["redemption_count"]) + int(pending_count) >= int(referral["max_redemptions"]):
+            raise HTTPException(status_code=409, detail="This referral code has reached its redemption limit.")
+
+    tx_ref = f"KFI-{uuid.uuid4().hex}"
+    order_id = str(uuid.uuid4())
+    name_parts = (request.customer_name or "").strip().split()
+    first_name = name_parts[0] if name_parts else "KFI"
+    last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else "Customer"
+    billing = {
+        "email_address": user.email,
+        "country_code": "KE",
+        "first_name": first_name,
+        "last_name": last_name,
+    }
+    if request.phone_number:
+        billing["phone_number"] = request.phone_number.strip()
+
+    conn.execute(
+        """INSERT INTO kfi_payment_orders
+           (id, user_id, provider, tx_ref, plan, amount_minor, currency, status, created_at, updated_at)
+           VALUES (%s, %s, 'pesapal', %s, %s, %s, 'KES', 'pending', NOW(), NOW())""",
+        (order_id, user.id, tx_ref, plan, amount * 100),
+    )
+    if referral and existing_referral:
+        conn.execute(
+            """UPDATE kfi_referral_redemptions SET referral_code_id=%s,
+               qualifying_payment_order_id=%s,status='pending',created_at=NOW()
+               WHERE id=%s""",
+            (referral["id"],order_id,existing_referral["id"]),
+        )
+    elif referral:
+        conn.execute(
+            """INSERT INTO kfi_referral_redemptions
+               (referral_code_id,referred_user_id,qualifying_payment_order_id,status)
+               VALUES (%s,%s,%s,'pending')""",
+            (referral["id"],user.id,order_id),
+        )
+    conn.commit()
+
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            token = await _pesapal_token(client)
+            response = await client.post(
+                f"{settings.pesapal_base_url.rstrip('/')}/api/Transactions/SubmitOrderRequest",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                         "Content-Type": "application/json"},
+                json={
+                    "id": tx_ref,
+                    "currency": "KES",
+                    "amount": amount,
+                    "description": f"KFI {plan.title()} membership",
+                    "callback_url": f"{settings.web_base_url.rstrip('/')}/payment/return",
+                    "cancellation_url": f"{settings.web_base_url.rstrip('/')}/payment/return?cancelled=1",
+                    "redirect_mode": "TOP_WINDOW",
+                    "notification_id": settings.pesapal_ipn_id,
+                    "billing_address": billing,
+                },
+            )
+        body = response.json()
+        checkout_url = body.get("redirect_url")
+        tracking_id = body.get("order_tracking_id")
+        if response.status_code >= 400 or str(body.get("status")) != "200" or not checkout_url or not tracking_id:
+            raise HTTPException(status_code=502, detail="Pesapal could not create the payment request.")
+        conn.execute(
+            """UPDATE kfi_payment_orders
+               SET checkout_url = %s, provider_order_tracking_id = %s, updated_at = NOW()
+               WHERE id = %s""",
+            (checkout_url, str(tracking_id), order_id),
+        )
+        conn.commit()
+        return {"tx_ref": tx_ref, "checkout_url": checkout_url, "currency": "KES",
+                "amount": amount, "plan": plan, "provider": "pesapal"}
+    except HTTPException:
+        conn.rollback()
+        conn.execute(
+            "UPDATE kfi_payment_orders SET status = 'failed', updated_at = NOW() WHERE id = %s",
+            (order_id,),
+        )
+        conn.execute(
+            "UPDATE kfi_referral_redemptions SET status='rejected' WHERE qualifying_payment_order_id=%s AND status='pending'",
+            (order_id,),
+        )
+        conn.commit()
+        raise
+    except (httpx.HTTPError, ValueError):
+        conn.rollback()
+        conn.execute(
+            "UPDATE kfi_payment_orders SET status = 'failed', updated_at = NOW() WHERE id = %s",
+            (order_id,),
+        )
+        conn.execute(
+            "UPDATE kfi_referral_redemptions SET status='rejected' WHERE qualifying_payment_order_id=%s AND status='pending'",
+            (order_id,),
+        )
+        conn.commit()
+        raise HTTPException(status_code=502, detail="Unable to reach Pesapal.")
+
+
+@app.get("/v1/payments/{tx_ref}")
+def get_payment_status(
+    tx_ref: str,
+    user: UserContext = Depends(current_user),
+    conn=Depends(db_connection),
+):
+    row = conn.execute(
+        """SELECT tx_ref, plan, amount_minor, currency, status, provider,
+                  payment_method, created_at, paid_at
+           FROM kfi_payment_orders WHERE tx_ref = %s AND user_id = %s""",
+        (tx_ref, user.id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Payment order not found.")
+    return dict(row)
+
+
+@app.get("/v1/webhooks/pesapal")
+async def pesapal_ipn(
+    order_tracking_id: str = Query(alias="OrderTrackingId"),
+    merchant_reference: str = Query(alias="OrderMerchantReference"),
+    notification_type: str = Query(default="IPNCHANGE", alias="OrderNotificationType"),
+    conn=Depends(db_connection),
+):
+    """Pesapal IPN handler: always query Pesapal for authoritative transaction status."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            token = await _pesapal_token(client)
+            response = await client.get(
+                f"{settings.pesapal_base_url.rstrip('/')}/api/Transactions/GetTransactionStatus",
+                params={"orderTrackingId": order_tracking_id},
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+        verified = response.json()
+        if response.status_code >= 400 or str(verified.get("status")) != "200":
+            raise HTTPException(status_code=503, detail="Pesapal status verification failed.")
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=503, detail="Unable to verify payment with Pesapal.")
+
+    status_code = str(verified.get("status_code", ""))
+    event_id = f"{notification_type}:{order_tracking_id}:{status_code}"
+    order = conn.execute(
+        """SELECT id, user_id, plan, amount_minor, currency, status, provider_order_tracking_id
+           FROM kfi_payment_orders WHERE tx_ref = %s AND provider = 'pesapal' FOR UPDATE""",
+        (merchant_reference,),
+    ).fetchone()
+
+    inserted = conn.execute(
+        """INSERT INTO kfi_payment_events
+           (provider, provider_event_id, event_type, payload, processing_status)
+           VALUES ('pesapal', %s, %s, %s::jsonb, 'received')
+           ON CONFLICT (provider, provider_event_id) DO NOTHING
+           RETURNING id""",
+        (event_id, notification_type, json.dumps(verified)),
+    ).fetchone()
+    if not inserted:
+        conn.commit()
+        return {"orderNotificationType": notification_type,
+                "orderTrackingId": order_tracking_id,
+                "orderMerchantReference": merchant_reference, "status": 200}
+    if not order or str(order["provider_order_tracking_id"]) != str(order_tracking_id):
+        conn.execute(
+            """UPDATE kfi_payment_events SET processing_status = 'failed', processed_at = NOW()
+               WHERE provider = 'pesapal' AND provider_event_id = %s""",
+            (event_id,),
+        )
+        conn.commit()
+        return {"orderNotificationType": notification_type,
+                "orderTrackingId": order_tracking_id,
+                "orderMerchantReference": merchant_reference, "status": 500}
+
+    expected_amount = int(order["amount_minor"]) / 100
+    valid = (
+        status_code == "1"
+        and str(verified.get("merchant_reference")) == merchant_reference
+        and str(verified.get("currency", "")).upper() == order["currency"]
+        and float(verified.get("amount", 0)) >= expected_amount
+    )
+    if valid and order["status"] != "paid":
+        now = datetime.now(timezone.utc)
+        period_end = now + timedelta(days=30)
+        method_text = str(verified.get("payment_method") or "").lower()
+        payment_method = ("mpesa" if "mpesa" in method_text else
+                          "card" if any(token in method_text for token in ("visa", "mastercard", "amex", "card"))
+                          else "unknown")
+        conn.execute(
+            """UPDATE kfi_payment_orders SET status = 'paid', provider_transaction_id = %s,
+               payment_method = %s, paid_at = NOW(), updated_at = NOW() WHERE id = %s""",
+            (str(verified.get("confirmation_code") or ""), payment_method, order["id"]),
+        )
+        conn.execute(
+            """UPDATE kfi_subscriptions SET status = 'inactive', updated_at = NOW()
+               WHERE user_id = %s AND status = 'active'""",
+            (order["user_id"],),
+        )
+        _create_notification(
+            conn, str(order["user_id"]), "payment_confirmed", "Payment confirmed",
+            f"Your {str(order['plan']).title()} membership payment has been confirmed.",
+            "/account", f"payment-paid:{order['id']}"
+        )
+        conn.execute(
+            """INSERT INTO kfi_subscriptions
+               (user_id, provider, provider_customer_id, plan, status, currency, amount_minor,
+                current_period_start, current_period_end, created_at, updated_at)
+               VALUES (%s, 'pesapal', %s, %s, 'active', %s, %s, %s, %s, NOW(), NOW())""",
+            (order["user_id"], None,
+             order["plan"], order["currency"], order["amount_minor"], now, period_end),
+        )
+        qualified_referral = conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='qualified'
+               WHERE qualifying_payment_order_id=%s AND status='pending'
+               RETURNING referral_code_id""", (order["id"],)
+        ).fetchone()
+        if qualified_referral:
+            conn.execute(
+                """UPDATE kfi_referral_codes SET redemption_count=redemption_count+1
+                   WHERE id=%s""", (qualified_referral["referral_code_id"],)
+            )
+        processing_status = "processed"
+    elif status_code == "3":
+        conn.execute(
+            """UPDATE kfi_payment_orders SET status = 'reversed', updated_at = NOW()
+               WHERE id = %s AND status IN ('pending', 'paid')""",
+            (order["id"],),
+        )
+        conn.execute(
+            """UPDATE kfi_subscriptions SET status = 'inactive', updated_at = NOW()
+               WHERE user_id = %s AND provider = 'pesapal' AND status = 'active'""",
+            (order["user_id"],),
+        )
+        reversed_referral = conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='qualified'
+               RETURNING referral_code_id""", (order["id"],)
+        ).fetchone()
+        if reversed_referral:
+            conn.execute(
+                """UPDATE kfi_referral_codes SET redemption_count=GREATEST(0,redemption_count-1)
+                   WHERE id=%s""", (reversed_referral["referral_code_id"],)
+            )
+        conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='pending'""", (order["id"],)
+        )
+        processing_status = "processed"
+    elif status_code in {"2", "0"}:
+        conn.execute(
+            """UPDATE kfi_payment_orders SET status = 'failed', updated_at = NOW()
+               WHERE id = %s AND status = 'pending'""",
+            (order["id"],),
+        )
+        conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='pending'""", (order["id"],)
+        )
+        processing_status = "processed"
+    else:
+        processing_status = "ignored"
+
+    conn.execute(
+        """UPDATE kfi_payment_events SET processing_status = %s, processed_at = NOW()
+           WHERE provider = 'pesapal' AND provider_event_id = %s""",
+        (processing_status, event_id),
+    )
+    conn.commit()
+    return {"orderNotificationType": notification_type,
+            "orderTrackingId": order_tracking_id,
+            "orderMerchantReference": merchant_reference, "status": 200}
+
+# Commercial operations extension (migration 004).
+class AdvertInvoiceCreate(BaseModel):
+    campaign_id: uuid.UUID | None = None
+    advertiser: str
+    description: str
+    amount_minor: int
+    currency: str = "KES"
+    due_at: datetime | None = None
+    notes: str | None = None
+
+class AdvertInvoiceUpdate(BaseModel):
+    status: str
+    payment_reference: str | None = None
+    notes: str | None = None
+
+class CancellationRequestCreate(BaseModel):
+    reason: str
+
+class RefundRequestCreate(BaseModel):
+    payment_order_id: uuid.UUID
+    reason: str
+
+class CancellationDecision(BaseModel):
+    status: str
+    review_note: str | None = None
+
+class RefundDecision(BaseModel):
+    status: str
+    review_note: str | None = None
+    provider_refund_reference: str | None = None
+
+class PaymentReconciliationCreate(BaseModel):
+    payment_order_id: uuid.UUID
+    provider_statement_reference: str | None = None
+    statement_amount_minor: int
+    statement_currency: str
+    notes: str | None = None
+
+class AdminAnnouncementCreate(BaseModel):
+    title: str
+    message: str
+
+class SupportTicketCreate(BaseModel):
+    subject: str
+    category: str = "general"
+    message: str
+
+class SupportMessageCreate(BaseModel):
+    message: str
+
+class SupportTicketUpdate(BaseModel):
+    status: str | None = None
+    priority: str | None = None
+    assigned_to: uuid.UUID | None = None
+
+class AdminUserCreate(BaseModel):
+    user_id: uuid.UUID
+    role: str
+    status: str = "active"
+
+class AdminUserUpdate(BaseModel):
+    role: str | None = None
+    status: str | None = None
+
+class PlatformSettingUpdate(BaseModel):
+    setting_value: dict | list | str | int | float | bool | None
+
+def _new_ticket_number():
+    return "KFI-SUP-" + datetime.now(timezone.utc).strftime("%y%m%d") + "-" + uuid.uuid4().hex[:6].upper()
+
+@app.post("/v1/support/tickets", status_code=201)
+def create_support_ticket(request: SupportTicketCreate, user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    subject, message = request.subject.strip(), request.message.strip()
+    if not subject or len(subject)>180 or not message or len(message)>10000:
+        raise HTTPException(status_code=422, detail="Subject (max 180) and message (max 10,000) are required.")
+    if request.category not in {"general","account","subscription","payment","technical","prediction"}:
+        raise HTTPException(status_code=422, detail="Unsupported support category.")
+    row=conn.execute("INSERT INTO kfi_support_tickets(ticket_number,user_id,subject,category) VALUES (%s,%s,%s,%s) RETURNING id,ticket_number,status,created_at",
+        (_new_ticket_number(),user.id,subject,request.category)).fetchone()
+    conn.execute("INSERT INTO kfi_support_messages(ticket_id,author_user_id,author_role,message) VALUES (%s,%s,'customer',%s)",(row["id"],user.id,message))
+    conn.commit()
+    return dict(row)
+
+@app.get("/v1/support/tickets")
+def list_my_support_tickets(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT id,ticket_number,subject,category,priority,status,created_at,updated_at FROM kfi_support_tickets WHERE user_id=%s ORDER BY updated_at DESC LIMIT 100",(user.id,)).fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.get("/v1/support/tickets/{ticket_id}")
+def get_my_support_ticket(ticket_id: uuid.UUID, user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    ticket=conn.execute("SELECT * FROM kfi_support_tickets WHERE id=%s AND user_id=%s",(ticket_id,user.id)).fetchone()
+    if not ticket: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    messages=conn.execute("SELECT author_role,message,created_at FROM kfi_support_messages WHERE ticket_id=%s ORDER BY created_at",(ticket_id,)).fetchall()
+    return {"ticket":dict(ticket),"messages":[dict(r) for r in messages]}
+
+@app.post("/v1/support/tickets/{ticket_id}/messages",status_code=201)
+def reply_to_my_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCreate, user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    msg=request.message.strip()
+    if not msg or len(msg)>10000: raise HTTPException(status_code=422,detail="Message must contain 1 to 10,000 characters.")
+    ticket=conn.execute("SELECT status FROM kfi_support_tickets WHERE id=%s AND user_id=%s FOR UPDATE",(ticket_id,user.id)).fetchone()
+    if not ticket: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    if ticket["status"]=="closed": raise HTTPException(status_code=409,detail="This ticket is closed.")
+    conn.execute("INSERT INTO kfi_support_messages(ticket_id,author_user_id,author_role,message) VALUES (%s,%s,'customer',%s)",(ticket_id,user.id,msg))
+    conn.execute("UPDATE kfi_support_tickets SET status='open',updated_at=NOW() WHERE id=%s",(ticket_id,))
+    conn.commit()
+    return {"sent":True}
+
+@app.get("/v1/admin/support/tickets")
+def admin_support_tickets(status: str | None = Query(default=None,max_length=30), admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("""SELECT id,ticket_number,user_id,subject,category,priority,status,assigned_to,created_at,updated_at FROM kfi_support_tickets
+      WHERE (%s::text IS NULL OR status=%s) ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,updated_at DESC LIMIT 300""",(status,status)).fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.get("/v1/admin/support/tickets/{ticket_id}")
+def admin_get_support_ticket(ticket_id: uuid.UUID, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    ticket=conn.execute("SELECT * FROM kfi_support_tickets WHERE id=%s",(ticket_id,)).fetchone()
+    if not ticket: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    messages=conn.execute("SELECT author_user_id,author_role,message,created_at FROM kfi_support_messages WHERE ticket_id=%s ORDER BY created_at",(ticket_id,)).fetchall()
+    return {"ticket":dict(ticket),"messages":[dict(r) for r in messages]}
+
+@app.post("/v1/admin/support/tickets/{ticket_id}/messages",status_code=201)
+def admin_reply_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCreate, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    msg=request.message.strip()
+    if not msg or len(msg)>10000: raise HTTPException(status_code=422,detail="Message must contain 1 to 10,000 characters.")
+    if not conn.execute("SELECT id FROM kfi_support_tickets WHERE id=%s",(ticket_id,)).fetchone(): raise HTTPException(status_code=404,detail="Support ticket not found.")
+    conn.execute("INSERT INTO kfi_support_messages(ticket_id,author_user_id,author_role,message) VALUES (%s,%s,'admin',%s)",(ticket_id,admin.id,msg))
+    conn.execute("UPDATE kfi_support_tickets SET status='waiting_customer',updated_at=NOW() WHERE id=%s",(ticket_id,))
+    ticket_owner = conn.execute("SELECT user_id, ticket_number FROM kfi_support_tickets WHERE id=%s", (ticket_id,)).fetchone()
+    _create_notification(
+        conn, str(ticket_owner["user_id"]), "support_reply", "New support reply",
+        f"KFI Support has replied to ticket {ticket_owner['ticket_number']}.",
+        "/account", f"support-reply:{ticket_id}:{uuid.uuid4()}"
+    )
+    _admin_audit(conn,admin,"support.reply_sent","support_ticket",str(ticket_id),{})
+    conn.commit()
+    return {"sent":True}
+
+@app.patch("/v1/admin/support/tickets/{ticket_id}")
+def admin_update_support_ticket(ticket_id: uuid.UUID, request: SupportTicketUpdate, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
+    changes=request.model_dump(exclude_unset=True)
+    if not changes: raise HTTPException(status_code=422,detail="Provide ticket fields to update.")
+    if changes.get("status") not in {None,"open","in_progress","waiting_customer","resolved","closed"}: raise HTTPException(status_code=422,detail="Unsupported ticket status.")
+    if changes.get("priority") not in {None,"low","normal","high","urgent"}: raise HTTPException(status_code=422,detail="Unsupported ticket priority.")
+    sets=[f"{k}=%({k})s" for k in changes]
+    if changes.get("status") in {"resolved","closed"}: sets.append("resolved_at=COALESCE(resolved_at,NOW())")
+    changes["ticket_id"]=ticket_id
+    row=conn.execute(f"UPDATE kfi_support_tickets SET {', '.join(sets)},updated_at=NOW() WHERE id=%(ticket_id)s RETURNING id,status,priority,assigned_to",changes).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Support ticket not found.")
+    _admin_audit(conn,admin,"support.ticket_updated","support_ticket",str(ticket_id),changes)
+    conn.commit()
+    return dict(row)
+
+@app.get("/v1/admin/advertiser-invoices")
+def admin_advertiser_invoices(admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT * FROM kfi_advertiser_invoices ORDER BY created_at DESC LIMIT 500").fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.post("/v1/admin/advertiser-invoices",status_code=201)
+def create_advertiser_invoice(request: AdvertInvoiceCreate, admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    advertiser,description=request.advertiser.strip(),request.description.strip()
+    if not advertiser or not description or request.amount_minor<=0: raise HTTPException(status_code=422,detail="Advertiser, description and positive amount are required.")
+    if request.currency not in {"KES","USD","ETB"}: raise HTTPException(status_code=422,detail="Unsupported currency.")
+    if request.campaign_id and not conn.execute("SELECT id FROM kfi_ad_campaigns WHERE id=%s",(request.campaign_id,)).fetchone(): raise HTTPException(status_code=404,detail="Linked campaign not found.")
+    number="KFI-INV-"+datetime.now(timezone.utc).strftime("%Y%m")+"-"+uuid.uuid4().hex[:6].upper()
+    row=conn.execute("""INSERT INTO kfi_advertiser_invoices(invoice_number,campaign_id,advertiser,description,amount_minor,currency,due_at,notes,created_by)
+      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",(number,request.campaign_id,advertiser,description,request.amount_minor,request.currency,request.due_at,request.notes,admin.id)).fetchone()
+    _admin_audit(conn,admin,"advertiser.invoice_created","advertiser_invoice",str(row["id"]),{"invoice_number":number})
+    conn.commit()
+    return dict(row)
+
+@app.patch("/v1/admin/advertiser-invoices/{invoice_id}")
+def update_advertiser_invoice(invoice_id: uuid.UUID, request: AdvertInvoiceUpdate, admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    if request.status not in {"draft","issued","paid","void","overdue"}: raise HTTPException(status_code=422,detail="Unsupported invoice status.")
+    if request.status=="paid" and not (request.payment_reference or "").strip(): raise HTTPException(status_code=422,detail="Verified payment reference is required.")
+    row=conn.execute("""UPDATE kfi_advertiser_invoices SET status=%s,
+      issued_at=CASE WHEN %s='issued' THEN COALESCE(issued_at,NOW()) ELSE issued_at END,
+      paid_at=CASE WHEN %s='paid' THEN NOW() ELSE paid_at END,
+      payment_reference=COALESCE(%s,payment_reference),notes=COALESCE(%s,notes),updated_at=NOW()
+      WHERE id=%s RETURNING *""",(request.status,request.status,request.status,request.payment_reference,request.notes,invoice_id)).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Advertiser invoice not found.")
+    _admin_audit(conn,admin,"advertiser.invoice_updated","advertiser_invoice",str(invoice_id),{"status":request.status})
+    conn.commit()
+    return dict(row)
+
+@app.get("/v1/admin/revenue")
+def admin_revenue(admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
+    subs=conn.execute("""SELECT currency,COUNT(*) FILTER(WHERE status='paid') AS paid_orders,COALESCE(SUM(amount_minor) FILTER(WHERE status='paid'),0) AS paid_minor,
+      COUNT(*) FILTER(WHERE status='pending') AS pending_orders FROM kfi_payment_orders GROUP BY currency ORDER BY currency""").fetchall()
+    ads=conn.execute("""SELECT currency,COUNT(*) FILTER(WHERE status='paid') AS paid_invoices,COALESCE(SUM(amount_minor) FILTER(WHERE status='paid'),0) AS paid_minor,
+      COUNT(*) FILTER(WHERE status IN ('draft','issued','overdue')) AS outstanding_invoices,COALESCE(SUM(amount_minor) FILTER(WHERE status IN ('issued','overdue')),0) AS outstanding_minor
+      FROM kfi_advertiser_invoices GROUP BY currency ORDER BY currency""").fetchall()
+    monthly=conn.execute("""SELECT date_trunc('month',paid_at)::date AS month,currency,SUM(amount_minor) AS paid_minor,COUNT(*) AS transactions
+      FROM kfi_payment_orders WHERE status='paid' AND paid_at IS NOT NULL GROUP BY 1,2 ORDER BY 1 DESC,currency LIMIT 36""").fetchall()
+    return {"subscriptions":[dict(r) for r in subs],"advertising":[dict(r) for r in ads],"monthly_subscriptions":[dict(r) for r in monthly],
+      "note":"Revenue is separated by currency; amounts are not converted or combined. Advertising revenue counts only invoices marked paid after reconciliation."}
+
+@app.get("/v1/admin/users")
+def list_admin_users(admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT user_id,role,status,created_at,created_by FROM kfi_admin_users ORDER BY created_at DESC").fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.post("/v1/admin/users",status_code=201)
+def provision_admin_user(request: AdminUserCreate, admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    if request.role not in {"operations_admin","finance_admin","content_admin","support_admin"}:
+        raise HTTPException(status_code=422,detail="Only scoped admin roles can be provisioned here; super-admin bootstrap remains manual.")
+    if request.status!="active": raise HTTPException(status_code=422,detail="New administrator accounts must be active.")
+    row=conn.execute("""INSERT INTO kfi_admin_users(user_id,role,status,created_by) VALUES (%s,%s,'active',%s)
+      ON CONFLICT(user_id) DO NOTHING RETURNING user_id,role,status,created_at""",(request.user_id,request.role,admin.id)).fetchone()
+    if not row: raise HTTPException(status_code=409,detail="User already exists in the administrator registry.")
+    _admin_audit(conn,admin,"admin.user_provisioned","admin_user",str(request.user_id),{"role":request.role})
+    conn.commit()
+    return dict(row)
+
+@app.patch("/v1/admin/users/{user_id}")
+def update_admin_user(user_id: uuid.UUID, request: AdminUserUpdate, admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    changes=request.model_dump(exclude_unset=True)
+    if not changes or set(changes)-{"role","status"}: raise HTTPException(status_code=422,detail="Provide a supported role or status.")
+    if changes.get("role") not in {None,"operations_admin","finance_admin","content_admin","support_admin"}: raise HTTPException(status_code=422,detail="Super-admin changes remain manual.")
+    if changes.get("status") not in {None,"active","suspended"}: raise HTTPException(status_code=422,detail="Unsupported administrator status.")
+    if str(user_id)==admin.id and changes.get("status")=="suspended": raise HTTPException(status_code=409,detail="You cannot suspend your own admin account.")
+    sets=[f"{k}=%({k})s" for k in changes]; changes["user_id"]=user_id
+    row=conn.execute(f"UPDATE kfi_admin_users SET {', '.join(sets)} WHERE user_id=%(user_id)s RETURNING user_id,role,status",changes).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Administrator account not found.")
+    _admin_audit(conn,admin,"admin.user_updated","admin_user",str(user_id),changes); conn.commit()
+    return dict(row)
+
+@app.get("/v1/admin/settings")
+def get_platform_settings(admin: UserContext = Depends(require_admin_roles("super_admin","operations_admin")), conn=Depends(db_connection)):
+    rows=conn.execute("SELECT setting_key,setting_value,description,updated_at FROM kfi_platform_settings WHERE is_sensitive=FALSE ORDER BY setting_key").fetchall()
+    return {"items":[dict(r) for r in rows]}
+
+@app.patch("/v1/admin/settings/{setting_key}")
+def update_platform_setting(setting_key: str, request: PlatformSettingUpdate, admin: UserContext = Depends(require_admin_roles("super_admin")), conn=Depends(db_connection)):
+    allowed={"maintenance_mode","support_contact","advertising_enabled","default_currency"}
+    if setting_key not in allowed: raise HTTPException(status_code=404,detail="Setting not found or not editable.")
+    value=request.setting_value
+    if setting_key=="default_currency" and value not in {"KES","USD","ETB"}: raise HTTPException(status_code=422,detail="Unsupported currency.")
+    if setting_key in {"maintenance_mode","advertising_enabled"} and not isinstance(value,bool): raise HTTPException(status_code=422,detail="Boolean value required.")
+    if setting_key=="support_contact" and (not isinstance(value,dict) or set(value)-{"email","url"}): raise HTTPException(status_code=422,detail="Only email and URL fields are accepted.")
+    row=conn.execute("UPDATE kfi_platform_settings SET setting_value=%s::jsonb,updated_by=%s,updated_at=NOW() WHERE setting_key=%s RETURNING setting_key,setting_value,updated_at",
+      (json.dumps(value),admin.id,setting_key)).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Setting not found.")
+    _admin_audit(conn,admin,"platform.setting_updated","platform_setting",setting_key,{"value":value}); conn.commit()
+    return dict(row)
+
+
+@app.get("/ready")
+def readiness(conn=Depends(db_connection)):
+    """Readiness probe: checks database connectivity and reports optional integrations safely."""
+    conn.execute("SELECT 1").fetchone()
+    auth_configured = bool(settings.supabase_url and settings.supabase_anon_key)
+    pesapal_configured = bool(
+        settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id
+    )
+    return {
+        "status": "ready",
+        "service": "kfi-api",
+        "version": settings.app_version,
+        "checks": {
+            "database": "ok",
+            "authentication": "configured" if auth_configured else "not_configured",
+            "payments": ("configured" if pesapal_configured else "not_configured") if settings.payments_enabled else "disabled",
+        },
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    }

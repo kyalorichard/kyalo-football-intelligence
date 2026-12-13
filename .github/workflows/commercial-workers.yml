@@ -1,0 +1,52 @@
+name: KFI commercial background workers
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+    - cron: "15 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-commercial-workers
+  cancel-in-progress: false
+
+jobs:
+  email-outbox:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/5 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: pip install "psycopg[binary]>=3.2,<4" "httpx>=0.27,<1"
+      - name: Deliver queued transactional emails
+        env:
+          DATABASE_URL: ${{ secrets.KFI_DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.KFI_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.KFI_SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY: ${{ secrets.KFI_RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.KFI_EMAIL_FROM }}
+        run: PYTHONPATH=api python api/scripts/email_outbox_worker.py
+
+  subscription-lifecycle:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '15 1 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: pip install "psycopg[binary]>=3.2,<4"
+      - name: Process subscription expiry and reminders
+        env:
+          DATABASE_URL: ${{ secrets.KFI_DATABASE_URL }}
+          KFI_WEB_BASE_URL: ${{ vars.KFI_WEB_BASE_URL }}
+        run: PYTHONPATH=api python api/scripts/subscription_reminders.py

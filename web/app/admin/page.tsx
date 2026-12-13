@@ -1,0 +1,429 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { supabaseBrowser } from "@/lib/supabase";
+import AdminCommercialPanels from "@/components/AdminCommercialPanels";
+
+type Tab = "overview" | "analytics" | "customers" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
+type Summary = { role: string; currency: string; metrics: Record<string, number> };
+type Subscription = { id: string; user_id: string; plan: string; status: string; provider: string; amount_minor: number | null; currency: string | null; current_period_end: string | null; created_at: string };
+type Payment = { id: string; user_id: string; tx_ref: string; plan: string; provider: string; amount_minor: number; currency: string; status: string; payment_method: string | null; created_at: string; paid_at: string | null };
+type Campaign = { id: string; name: string; advertiser: string | null; placement: string; format: string; headline: string; status: string; starts_at: string | null; ends_at: string | null; impressions: number; clicks: number; budget_minor: number | null; currency: string };
+type Service = { id: string; service_key: string; name: string; description: string | null; access_level: string; status: string; category: string };
+type Customer = { user_id: string; subscription_records: number; paid_orders: number; lifetime_paid_minor: number; currency: string | null; latest_plan: string | null; latest_subscription_status: string | null; first_seen_at: string; last_seen_at: string };
+type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };
+
+const tabs: { id: Tab; label: string }[] = [
+  { id: "overview", label: "Overview" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "subscriptions", label: "Subscriptions" },
+  { id: "payments", label: "Payments" }, { id: "requests", label: "Requests" }, { id: "reconciliation", label: "Reconciliation" }, { id: "adverts", label: "Adverts" },
+  { id: "marketing", label: "Marketing" }, { id: "services", label: "Services" }, { id: "audit", label: "Audit log" },
+];
+
+export default function AdminPage() {
+  const [tab, setTab] = useState<Tab>("overview");
+  const [token, setToken] = useState("");
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [audit, setAudit] = useState<Audit[]>([]);
+  const [analytics, setAnalytics] = useState<any>(null);
+  const [cancellations, setCancellations] = useState<any[]>([]);
+  const [refunds, setRefunds] = useState<any[]>([]);
+  const [reconciliation, setReconciliation] = useState<any[]>([]);
+  const [unmatchedOrders, setUnmatchedOrders] = useState(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [campaignName, setCampaignName] = useState("");
+  const [advertiser, setAdvertiser] = useState("");
+  const [placement, setPlacement] = useState("homepage");
+  const [headline, setHeadline] = useState("");
+  const [destinationUrl, setDestinationUrl] = useState("");
+  const [campaignStatus, setCampaignStatus] = useState("draft");
+  const [campaignStarts, setCampaignStarts] = useState("");
+  const [campaignEnds, setCampaignEnds] = useState("");
+  const [campaignBudget, setCampaignBudget] = useState("");
+  const [marketingCampaigns, setMarketingCampaigns] = useState<any[]>([]);
+  const [referralCodes, setReferralCodes] = useState<any[]>([]);
+  const [referralRedemptions, setReferralRedemptions] = useState<any[]>([]);
+  const [marketingAnalytics, setMarketingAnalytics] = useState<any>(null);
+  const [marketingName, setMarketingName] = useState("");
+  const [marketingObjective, setMarketingObjective] = useState("conversion");
+  const [marketingChannel, setMarketingChannel] = useState("email");
+  const [marketingAudience, setMarketingAudience] = useState("all_opted_in");
+  const [marketingMessage, setMarketingMessage] = useState("");
+  const [marketingLandingUrl, setMarketingLandingUrl] = useState("");
+
+  const api = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
+
+  const request = useCallback(async (path: string, options: RequestInit = {}) => {
+    if (!api) throw new Error("The KFI API URL is not configured.");
+    const response = await fetch(`${api}${path}`, {
+      ...options,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers ?? {}) },
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.detail ?? "Administrator request failed.");
+    return body;
+  }, [api, token]);
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    setLoading(true);
+    setError("");
+    try {
+      const s = await request("/v1/admin/summary");
+      const role = s.role as string;
+      setSummary(s);
+      const jobs: Promise<any>[] = [];
+      const keys: string[] = [];
+      const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };
+      if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
+      if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
+      if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
+      if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
+        add("campaigns", "/v1/admin/ad-campaigns"); add("services", "/v1/admin/services");
+        add("marketingCampaigns", "/v1/admin/marketing/campaigns");
+        add("referralCodes", "/v1/admin/referrals");
+      }
+      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("referralRedemptions", "/v1/admin/referral-redemptions");
+      if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role))
+        add("marketingAnalytics", "/v1/admin/marketing/analytics");
+      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
+      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("analytics", "/v1/admin/analytics");
+      if (["super_admin", "operations_admin", "finance_admin", "support_admin"].includes(role)) add("cancellations", "/v1/admin/cancellation-requests");
+      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("refunds", "/v1/admin/refund-requests");
+      if (["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
+      const results = await Promise.all(jobs);
+      const mapped = Object.fromEntries(keys.map((key, index) => [key, results[index]]));
+      setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
+      setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
+      setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
+      setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
+      setReferralCodes(mapped.referralCodes?.items ?? []);
+      setReferralRedemptions(mapped.referralRedemptions?.items ?? []);
+      setMarketingAnalytics(mapped.marketingAnalytics ?? null);
+      setAnalytics(mapped.analytics ?? null); setCancellations(mapped.cancellations?.items ?? []);
+      setRefunds(mapped.refunds?.items ?? []); setReconciliation(mapped.reconciliation?.items ?? []);
+      setUnmatchedOrders(mapped.reconciliation?.unmatched_orders ?? 0);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not load the administration centre."); }
+    finally { setLoading(false); }
+  }, [request, token]);
+
+  useEffect(() => {
+    let active = true;
+    async function initialise() {
+      try {
+        const { data, error: authError } = await supabaseBrowser().auth.getSession();
+        if (authError) throw authError;
+        if (!data.session?.access_token) { window.location.assign("/login"); return; }
+        if (active) setToken(data.session.access_token);
+      } catch (e) { if (active) { setError(e instanceof Error ? e.message : "Sign-in is required."); setLoading(false); } }
+    }
+    void initialise();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => { if (token) void load(); }, [token, load]);
+
+  async function updateSubscription(item: Subscription, changes: { status?: string; plan?: string; current_period_end?: string }) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request(`/v1/admin/subscriptions/${item.id}`, { method: "PATCH", body: JSON.stringify(changes) });
+      setNotice(`Subscription ${item.id.slice(0,8)} updated.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Subscription update failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateCampaign(item: Campaign, status: string) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request(`/v1/admin/ad-campaigns/${item.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      setNotice(`Campaign "${item.name}" updated.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Campaign update failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function createCampaign(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/ad-campaigns", { method: "POST", body: JSON.stringify({
+        name: campaignName, advertiser: advertiser || null, placement, format: "banner",
+        headline, destination_url: destinationUrl || null, status: campaignStatus, currency: "KES",
+        starts_at: campaignStarts ? new Date(campaignStarts).toISOString() : null,
+        ends_at: campaignEnds ? new Date(campaignEnds).toISOString() : null,
+        budget_minor: campaignBudget ? Math.round(Number(campaignBudget) * 100) : null,
+      }) });
+      setCampaignName(""); setAdvertiser(""); setHeadline(""); setDestinationUrl(""); setCampaignStarts(""); setCampaignEnds(""); setCampaignBudget("");
+      setNotice("Advert campaign created."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Campaign could not be created."); }
+    finally { setSaving(false); }
+  }
+
+  async function createMarketingCampaign(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/marketing/campaigns", { method: "POST", body: JSON.stringify({
+        name: marketingName, objective: marketingObjective, channel: marketingChannel,
+        audience_segment: marketingAudience, message: marketingMessage || null,
+        landing_url: marketingLandingUrl || null, currency: "KES",
+      }) });
+      setMarketingName(""); setMarketingMessage(""); setMarketingLandingUrl("");
+      setNotice("Marketing campaign saved as a draft. No messages have been sent."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Marketing campaign could not be saved."); }
+    finally { setSaving(false); }
+  }
+
+  async function publishMarketingCampaign(item: any) {
+    if (!window.confirm("Publish this email campaign to users who have explicitly opted in?")) return;
+    setSaving(true); setNotice(""); setError("");
+    try {
+      const result = await request("/v1/admin/marketing/campaigns/" + item.id + "/publish", { method: "POST" });
+      setNotice("Campaign queued for " + result.queued_recipients + " opted-in recipients. Delivery will run through the email worker.");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Campaign could not be published."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateReferralCode(item: any, changes: Record<string, unknown>) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/referrals/" + item.id, { method: "PATCH", body: JSON.stringify(changes) });
+      setNotice("Referral code settings updated and recorded in the administrator audit log."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Referral code update failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function decideReferralReward(item: any, status: "rewarded" | "rejected") {
+    const reference = status === "rewarded" ? window.prompt("Enter the external reward fulfilment reference (required):") : null;
+    if (status === "rewarded" && !reference?.trim()) return;
+    if (!window.confirm(status === "rewarded" ? "Confirm the reward was actually fulfilled outside KFI?" : "Reject this referral reward?")) return;
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/referral-redemptions/" + item.id, {
+        method: "PATCH",
+        body: JSON.stringify({ status, fulfillment_reference: reference?.trim() || null }),
+      });
+      setNotice(status === "rewarded" ? "Reward fulfilment recorded." : "Referral reward rejected."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Referral reward decision failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateMarketingCampaign(item: any, status: string) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request("/v1/admin/marketing/campaigns/" + item.id, { method: "PATCH", body: JSON.stringify({ status }) });
+      setNotice("Marketing campaign status updated. No messages have been sent."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Marketing campaign update failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateService(item: Service, status: string) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request(`/v1/admin/services/${item.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      setNotice(`Service "${item.name}" updated.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Service update failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateServiceAccess(item: Service, access_level: string) {
+    setSaving(true); setNotice(""); setError("");
+    try {
+      await request(`/v1/admin/services/${item.id}`, { method: "PATCH", body: JSON.stringify({ access_level }) });
+      setNotice(`Access tier for "${item.name}" updated.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Service access update failed."); }
+    finally { setSaving(false); }
+  }
+
+  const visibleTabs = tabs.filter(item =>
+    item.id === "overview" ||
+    (item.id === "analytics" && ["super_admin","finance_admin","operations_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "requests" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "reconciliation" && ["super_admin","finance_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "subscriptions" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "payments" && ["super_admin","finance_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (["adverts","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "marketing" && ["super_admin","content_admin","operations_admin","finance_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "audit" && ["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? ""))
+  );
+
+  async function publishAnnouncement() {
+    const title = window.prompt("Announcement title (max 160 characters):")?.trim();
+    if (!title) return;
+    const message = window.prompt("Announcement message (max 1,000 characters):")?.trim();
+    if (!message) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await request("/v1/admin/announcements", {
+        method: "POST", body: JSON.stringify({ title, message }),
+      });
+      setNotice(`Announcement queued for ${result.recipient_count} active members.`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Announcement could not be published."); }
+    finally { setSaving(false); }
+  }
+
+  async function decideCancellation(item: any, status: string) {
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request(`/v1/admin/cancellation-requests/${item.id}`, {
+        method: "PATCH", body: JSON.stringify({ status, review_note: status === "completed" ? "Cancellation completed by administrator." : "" }),
+      });
+      setNotice(`Cancellation request ${status.replaceAll("_"," ")}.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Cancellation decision failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function decideRefund(item: any, status: string) {
+    let provider_refund_reference: string | undefined;
+    if (status === "completed") {
+      provider_refund_reference = window.prompt("Enter the provider refund reference after completing the refund:")?.trim();
+      if (!provider_refund_reference) return;
+    }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request(`/v1/admin/refund-requests/${item.id}`, {
+        method: "PATCH", body: JSON.stringify({ status, provider_refund_reference }),
+      });
+      setNotice(status === "completed" ? "Refund marked completed with provider reference." : `Refund request ${status.replaceAll("_"," ")}.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Refund decision failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function reconcile(item: Payment) {
+    const amount = window.prompt(`Enter statement amount in ${item.currency} (major units):`);
+    if (amount === null || !amount.trim() || !Number.isFinite(Number(amount)) || Number(amount) < 0) return;
+    const reference = window.prompt("Enter provider settlement/statement reference (optional):") || "";
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request("/v1/admin/reconciliation", { method: "POST", body: JSON.stringify({
+        payment_order_id: item.id, statement_amount_minor: Math.round(Number(amount) * 100),
+        statement_currency: item.currency, provider_statement_reference: reference || null,
+      }) });
+      setNotice(`Payment ${item.tx_ref} reconciled against the supplied statement values.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Reconciliation failed."); }
+    finally { setSaving(false); }
+  }
+
+  const money = (minor: number | null | undefined, currency = "KES") =>
+    minor == null ? "—" : new Intl.NumberFormat("en-KE", { style: "currency", currency }).format(minor / 100);
+
+  return <main className="section pageSection adminPage">
+    <nav className="workspaceNav"><a className="brand" href="/">KFI<span>●</span></a><div><a href="/dashboard">Customer workspace</a><a href="/performance">Performance</a><a href="/admin">Administration</a></div></nav>
+    <div className="adminHeading"><div><div className="eyebrow">PLATFORM OPERATIONS</div><h2>Administrator Control Centre</h2><p className="sectionLead">Manage subscriptions, payments, advertising campaigns and KFI services.</p></div><button className="adminRefresh" onClick={() => void load()} disabled={loading}>Refresh data</button></div>
+    {error && <div className="error" role="alert">{error}</div>}
+    {notice && <div className="adminNotice" role="status">{notice}</div>}
+    {loading ? <div className="empty"><h3>Loading administration data…</h3></div> : error && !summary ? <div className="empty"><h3>Administrator access unavailable</h3><p>Your account must be provisioned in the KFI administrator registry. Contact the platform owner if you believe this is an error.</p></div> :
+    <>
+      <div className="adminIdentity"><span>Signed in with administrator permissions</span><strong>{summary?.role?.replaceAll("_", " ")}</strong></div>
+      <div className="adminTabs" role="tablist">{visibleTabs.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)} role="tab" aria-selected={tab===item.id}>{item.label}</button>)}</div>
+      {tab==="overview" && <section className="adminMetricGrid">
+        {summary?.role && ["super_admin","operations_admin"].includes(summary.role) && <div className="adminInfo"><strong>Member announcements</strong><p>Publish an in-app and email announcement to currently active members.</p><button disabled={saving} onClick={()=>void publishAnnouncement()}>Create announcement</button></div>}
+        {[
+          ["Active subscriptions",summary?.metrics.active_subscriptions],["Paid orders",summary?.metrics.paid_orders],
+          ["Revenue this month",money(summary?.metrics.paid_revenue_month_minor)],["Pending payments",summary?.metrics.pending_payments],
+          ["Active advert campaigns",summary?.metrics.active_campaigns],["Active services",summary?.metrics.active_services],
+          ["Fixture catalogue",summary?.metrics.catalogue_fixtures],["Subscription records",summary?.metrics.subscription_records],
+        ].map(([label,value])=><article className="adminMetric" key={String(label)}><small>{label}</small><strong>{value==null?"—":value}</strong></article>)}
+        <div className="adminInfo"><strong>Operational safeguards</strong><p>Payment status is sourced from verified provider records. Administrators can update subscription entitlements, but this console does not initiate refunds or activate live payment processing.</p></div>
+      </section>}
+      {tab==="analytics" && <section className="adminPanel"><h3>Commercial performance analytics</h3><p className="sectionLead">Revenue is grouped by transaction currency; do not sum different currencies without conversion.</p>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Revenue data points</small><strong>{analytics?.revenue?.length ?? 0}</strong></article>
+          <article className="adminMetric"><small>Subscription segments</small><strong>{analytics?.subscriptions?.length ?? 0}</strong></article>
+          <article className="adminMetric"><small>Campaigns reported</small><strong>{analytics?.campaigns?.length ?? 0}</strong></article>
+        </div>
+        <h4>Daily paid revenue (last {analytics?.days ?? 30} days)</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Currency</th><th>Paid orders</th><th>Revenue</th></tr></thead><tbody>{(analytics?.revenue ?? []).map((r:any,i:number)=><tr key={i}><td>{new Date(r.day).toLocaleDateString()}</td><td>{r.currency}</td><td>{r.paid_orders}</td><td>{money(r.revenue_minor,r.currency)}</td></tr>)}</tbody></table></div>
+        <h4>Subscription mix</h4><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Plan</th><th>Status</th><th>Accounts</th></tr></thead><tbody>{(analytics?.subscriptions ?? []).map((r:any,i:number)=><tr key={i}><td>{r.plan}</td><td>{r.status}</td><td>{r.total}</td></tr>)}</tbody></table></div>
+      </section>}
+      {tab==="requests" && <section className="adminPanel"><h3>Customer cancellation and refund requests</h3><p className="sectionLead">Approvals are recorded and audited. Refund completion requires an actual provider refund and its reference.</p>
+        <h4>Cancellation requests</h4><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Account</th><th>Plan</th><th>Reason</th><th>Status</th><th>Actions</th></tr></thead><tbody>{cancellations.map(item=><tr key={item.id}><td>{item.user_id.slice(0,8)}…</td><td>{item.plan}</td><td>{item.reason}</td><td>{item.status}</td><td><div className="adminActions">{item.status==="requested"&&<><button disabled={saving} onClick={()=>void decideCancellation(item,"approved")}>Approve</button><button disabled={saving} onClick={()=>void decideCancellation(item,"rejected")}>Reject</button></>}{item.status==="approved"&&<button disabled={saving} onClick={()=>void decideCancellation(item,"completed")}>Complete cancellation</button>}</div></td></tr>)}</tbody></table>{cancellations.length===0&&<p className="empty">No cancellation requests.</p>}</div>
+        <h4>Refund requests</h4><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Payment</th><th>Account</th><th>Amount</th><th>Reason</th><th>Status</th><th>Actions</th></tr></thead><tbody>{refunds.map(item=><tr key={item.id}><td>{item.tx_ref}</td><td>{item.user_id.slice(0,8)}…</td><td>{money(item.amount_minor,item.currency)}</td><td>{item.reason}</td><td>{item.status}</td><td><div className="adminActions">{item.status==="requested"&&<><button disabled={saving || !["super_admin","finance_admin"].includes(summary?.role ?? "")} onClick={()=>void decideRefund(item,"approved_pending_provider")}>Approve</button><button disabled={saving || !["super_admin","finance_admin"].includes(summary?.role ?? "")} onClick={()=>void decideRefund(item,"rejected")}>Reject</button></>}{item.status==="approved_pending_provider"&&<button disabled={saving || !["super_admin","finance_admin"].includes(summary?.role ?? "")} onClick={()=>void decideRefund(item,"completed")}>Mark refunded</button>}</div></td></tr>)}</tbody></table>{refunds.length===0&&<p className="empty">No refund requests.</p>}</div>
+      </section>}
+      {tab==="reconciliation" && <section className="adminPanel"><h3>Payment settlement reconciliation</h3><p className="sectionLead">Enter amounts from the provider settlement statement. KFI compares each amount and currency with the stored paid order.</p><p className="adminStatus">Unmatched / not yet matched orders: {unmatchedOrders}</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Reference</th><th>Provider</th><th>Account</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>{payments.map(item=><tr key={item.id}><td>{item.tx_ref}</td><td>{item.provider}</td><td>{item.user_id.slice(0,8)}…</td><td>{money(item.amount_minor,item.currency)}</td><td>{item.status}</td><td><button disabled={saving || item.status!=="paid"} onClick={()=>void reconcile(item)}>Record statement match</button></td></tr>)}</tbody></table>{payments.length===0&&<p className="empty">No payment records available.</p>}</div>
+        <h4>Recent reconciliation records</h4><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Payment</th><th>Result</th><th>Statement amount</th><th>Reference</th><th>Recorded</th></tr></thead><tbody>{reconciliation.map(item=><tr key={item.id}><td>{item.tx_ref}</td><td>{item.result}</td><td>{money(item.statement_amount_minor,item.statement_currency)}</td><td>{item.provider_statement_reference??"—"}</td><td>{new Date(item.created_at).toLocaleString()}</td></tr>)}</tbody></table></div>
+      </section>}
+      {tab==="customers" && <section className="adminPanel"><h3>Customer directory</h3><p className="sectionLead">Accounts are identified by Supabase Auth UUID. Email addresses are not exposed because this console does not use a privileged Auth service key.</p><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Customer account</th><th>Latest plan</th><th>Subscription status</th><th>Paid orders</th><th>Lifetime paid</th><th>First seen</th><th>Last activity</th></tr></thead><tbody>{customers.map(item=><tr key={item.user_id}><td title={item.user_id}>{item.user_id.slice(0,12)}…</td><td>{item.latest_plan??"Free / none"}</td><td>{item.latest_subscription_status??"—"}</td><td>{item.paid_orders}</td><td>{money(item.lifetime_paid_minor,item.currency??"KES")}</td><td>{new Date(item.first_seen_at).toLocaleDateString()}</td><td>{new Date(item.last_seen_at).toLocaleDateString()}</td></tr>)}</tbody></table>{customers.length===0&&<p className="empty">No customer payment or subscription records found.</p>}</div></section>}
+      {tab==="subscriptions" && <section className="adminPanel"><h3>Subscription management</h3><p className="sectionLead">Review membership records and update access status. Customer identifiers are shown as account UUIDs.</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Account ID</th><th>Plan</th><th>Status</th><th>Provider</th><th>Period ends</th><th>Amount</th><th>Actions</th></tr></thead><tbody>
+          {subscriptions.map(item=><tr key={item.id}><td title={item.user_id}>{item.user_id.slice(0,8)}…</td><td><select className="adminInlineSelect" value={item.plan} disabled={saving} onChange={e=>void updateSubscription(item,{plan:e.target.value})}><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option></select></td><td><span className="adminStatus">{item.status}</span></td><td>{item.provider}</td><td>{item.current_period_end?new Date(item.current_period_end).toLocaleDateString():"—"}</td><td>{money(item.amount_minor,item.currency??"KES")}</td><td><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateSubscription(item,{status:"active"})}>Activate</button>}{item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateSubscription(item,{status:"cancelled"})}>Cancel</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateSubscription(item,{status:"inactive"})}>Suspend</button>}<button disabled={saving} onClick={()=>void updateSubscription(item,{current_period_end:new Date(Date.now()+30*86400000).toISOString()})}>Extend 30 days</button></div></td></tr>)}
+        </tbody></table>{subscriptions.length===0&&<p className="empty">No subscription records found.</p>}</div>
+      </section>}
+      {tab==="payments" && <section className="adminPanel"><h3>Payment transactions</h3><p className="sectionLead">Read-only transaction monitoring. Payment verification and settlement remain with the payment provider.</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Reference</th><th>Account</th><th>Plan</th><th>Amount</th><th>Provider</th><th>Method</th><th>Status</th><th>Date</th></tr></thead><tbody>
+          {payments.map(item=><tr key={item.id}><td>{item.tx_ref}</td><td title={item.user_id}>{item.user_id.slice(0,8)}…</td><td>{item.plan}</td><td>{money(item.amount_minor,item.currency)}</td><td>{item.provider}</td><td>{item.payment_method??"—"}</td><td><span className="adminStatus">{item.status}</span></td><td>{new Date(item.created_at).toLocaleDateString()}</td></tr>)}
+        </tbody></table>{payments.length===0&&<p className="empty">No payment transactions found.</p>}</div>
+      </section>}
+      {tab==="adverts" && <section className="adminPanel"><h3>Advertising campaigns</h3><p className="sectionLead">Create and schedule campaigns. Active campaigns are delivered in supported placements, with impression and click counters feeding the campaign performance report.</p>
+        <form className="adminCampaignForm" onSubmit={createCampaign}>
+          <label>Campaign name<input required value={campaignName} onChange={e=>setCampaignName(e.target.value)} placeholder="e.g. Season launch campaign"/></label>
+          <label>Advertiser<input value={advertiser} onChange={e=>setAdvertiser(e.target.value)} placeholder="Advertiser / partner"/></label>
+          <label>Headline<input required value={headline} onChange={e=>setHeadline(e.target.value)} placeholder="Sponsored message"/></label>
+          <label>Destination URL<input type="url" value={destinationUrl} onChange={e=>setDestinationUrl(e.target.value)} placeholder="https://example.com"/></label>
+          <label>Placement<select value={placement} onChange={e=>setPlacement(e.target.value)}><option value="homepage">Homepage</option><option value="dashboard">Dashboard</option><option value="fixtures">Fixtures</option><option value="predictions">Predictions</option><option value="performance">Performance</option><option value="sidebar">Sidebar</option></select></label>
+          <label>Initial status<select value={campaignStatus} onChange={e=>setCampaignStatus(e.target.value)}><option value="draft">Draft</option><option value="scheduled">Scheduled</option><option value="active">Active</option><option value="paused">Paused</option></select></label>
+          <label>Start date/time<input type="datetime-local" value={campaignStarts} onChange={e=>setCampaignStarts(e.target.value)}/></label>
+          <label>End date/time<input type="datetime-local" value={campaignEnds} onChange={e=>setCampaignEnds(e.target.value)}/></label>
+          <label>Campaign budget (KES)<input type="number" min="0" step="0.01" value={campaignBudget} onChange={e=>setCampaignBudget(e.target.value)} placeholder="Optional"/></label>
+          <button className="checkoutButton" disabled={saving}>{saving?"Saving…":"Create campaign"}</button>
+        </form>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Advertiser</th><th>Placement</th><th>Status</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>Actions</th></tr></thead><tbody>
+          {campaigns.map(item=><tr key={item.id}><td>{item.name}<small>{item.headline}</small></td><td>{item.advertiser??"—"}</td><td>{item.placement}</td><td><span className="adminStatus">{item.status}</span></td><td>{item.impressions.toLocaleString()}</td><td>{item.clicks.toLocaleString()}</td><td>{item.impressions ? (item.clicks / item.impressions * 100).toFixed(2) + "%" : "—"}</td><td><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"active")}>Activate</button>}{item.status!=="paused"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"paused")}>Pause</button>}{item.status!=="archived"&&<button disabled={saving} onClick={()=>void updateCampaign(item,"archived")}>Archive</button>}</div></td></tr>)}
+        </tbody></table>{campaigns.length===0&&<p className="empty">No campaigns created yet.</p>}</div>
+      </section>}
+      {tab==="marketing" && <section className="adminPanel">
+        <h3>Marketing growth centre</h3>
+        <p className="sectionLead">Plan acquisition, conversion, retention and referral campaigns. Campaigns are saved as drafts; this workspace does not send bulk messages or spend advertising budget.</p>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Campaigns</small><strong>{marketingAnalytics?.campaigns?.total ?? 0}</strong></article>
+          <article className="adminMetric"><small>Drafts</small><strong>{marketingAnalytics?.campaigns?.drafts ?? 0}</strong></article>
+          <article className="adminMetric"><small>Scheduled / active</small><strong>{marketingAnalytics?.campaigns?.planned_or_active ?? 0}</strong></article>
+          <article className="adminMetric"><small>Email opt-ins</small><strong>{marketingAnalytics?.consented_audiences?.email_opted_in ?? 0}</strong></article>
+          <article className="adminMetric"><small>In-app opt-ins</small><strong>{marketingAnalytics?.consented_audiences?.in_app_opted_in ?? 0}</strong></article>
+        </div>
+        <form className="adminCampaignForm" onSubmit={createMarketingCampaign}>
+          <h4>Campaign planner</h4>
+          <label>Campaign name<input required maxLength={160} value={marketingName} onChange={e=>setMarketingName(e.target.value)} placeholder="e.g. New season subscriber offer"/></label>
+          <label>Objective<select value={marketingObjective} onChange={e=>setMarketingObjective(e.target.value)}><option value="acquisition">Acquisition</option><option value="activation">Activation</option><option value="conversion">Paid conversion</option><option value="retention">Retention</option><option value="referral">Referral</option><option value="brand_awareness">Brand awareness</option></select></label>
+          <label>Channel<select value={marketingChannel} onChange={e=>setMarketingChannel(e.target.value)}><option value="email">Email</option><option value="in_app">In-app</option><option value="push">Push notification</option><option value="social">Social media</option><option value="search">Search</option><option value="affiliate">Affiliate</option><option value="content">Content marketing</option><option value="cross_channel">Cross-channel</option></select></label>
+          <label>Audience segment<select value={marketingAudience} onChange={e=>setMarketingAudience(e.target.value)}><option value="all_opted_in">All opted-in contacts</option><option value="free_users">Free users</option><option value="active_subscribers">Active subscribers</option><option value="expired_subscribers">Expired subscribers</option><option value="referral_participants">Referral participants</option></select></label>
+          <label>Campaign message<textarea maxLength={5000} value={marketingMessage} onChange={e=>setMarketingMessage(e.target.value)} placeholder="Campaign concept or message (max 5,000 characters)"/></label>
+          <label>Landing page URL<input type="url" value={marketingLandingUrl} onChange={e=>setMarketingLandingUrl(e.target.value)} placeholder="https://..."/></label>
+          <button className="checkoutButton" disabled={saving || !marketingName.trim()}>{saving?"Saving…":"Save marketing draft"}</button>
+        </form>
+        <h4>Campaign performance (recorded events)</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Channel</th><th>Event</th><th>Count</th><th>Attributed value</th><th>Currency</th></tr></thead><tbody>
+          {(marketingAnalytics?.events ?? []).map((event:any,i:number)=><tr key={i}><td>{event.channel}</td><td>{event.event_type}</td><td>{event.total}</td><td>{event.value_minor ? money(event.value_minor,event.currency ?? "KES") : "—"}</td><td>{event.currency ?? "—"}</td></tr>)}
+        </tbody></table>{(marketingAnalytics?.events ?? []).length===0&&<p className="empty">No marketing events recorded yet. Performance metrics will populate as campaign tracking is integrated.</p>}</div>
+        <h4>Campaign register</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Campaign</th><th>Objective</th><th>Channel / audience</th><th>Status</th><th>Sent</th><th>Opens</th><th>Clicks</th><th>Signups</th><th>Purchases</th><th>Actions</th></tr></thead><tbody>
+          {marketingCampaigns.map(item=><tr key={item.id}><td>{item.name}</td><td>{item.objective}</td><td>{item.channel}<small>{item.audience_segment}</small></td><td>{item.status}</td><td>{item.sent}</td><td>{item.opened}</td><td>{item.clicked}</td><td>{item.signups}</td><td>{item.purchases}</td><td><div className="adminActions">{["super_admin","operations_admin"].includes(summary?.role ?? "")&&(item.status==="draft"||item.status==="paused")&&item.channel==="email"&&<button disabled={saving} onClick={()=>void publishMarketingCampaign(item)}>Publish email</button>}{item.status!=="paused"&&item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"paused")}>Pause</button>}{item.status==="paused"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"draft")}>Return to draft</button>}{item.status!=="completed"&&item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateMarketingCampaign(item,"completed")}>Complete</button>}</div></td></tr>)}
+        </tbody></table>{marketingCampaigns.length===0&&<p className="empty">No marketing campaigns created yet.</p>}</div>
+        <h4>Referral programme</h4>
+        <p className="sectionLead">Member referral codes are attributed to checkout orders. A referral is qualified only after verified payment; rewards are not automatically issued.</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Code</th><th>Owner user ID</th><th>Status</th><th>Reward type</th><th>Reward value</th><th>Qualified</th><th>Pending</th><th>Limit</th></tr></thead><tbody>
+          {referralCodes.map(item=><tr key={item.id}><td>{item.code}</td><td>{String(item.owner_user_id).slice(0,8)}…</td><td><select disabled={saving || !["super_admin","operations_admin"].includes(summary?.role ?? "")} value={item.status} onChange={e=>void updateReferralCode(item,{status:e.target.value})}><option value="active">Active</option><option value="paused">Paused</option><option value="expired">Expired</option></select></td><td><select disabled={saving || !["super_admin","operations_admin"].includes(summary?.role ?? "")} value={item.reward_type} onChange={e=>void updateReferralCode(item,{reward_type:e.target.value,reward_value:e.target.value==="none"?0:Math.max(1,item.reward_value||1)})}><option value="none">None</option><option value="discount">Discount</option><option value="membership_days">Membership days</option><option value="credit">Credit</option></select></td><td>{item.reward_value}</td><td>{item.qualified}</td><td>{item.pending}</td><td>{item.max_redemptions ?? "Unlimited"}</td></tr>)}
+        </tbody></table>{referralCodes.length===0&&<p className="empty">No referral codes have been created yet.</p>}</div>
+        <h4>Qualified rewards awaiting review</h4>
+        <p className="sectionLead">Complete the reward through the approved billing or membership process first. Then record its external fulfilment reference here. KFI does not issue credit or extend memberships automatically.</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Referral code</th><th>Referred account</th><th>Reward</th><th>Qualified date</th><th>Review</th></tr></thead><tbody>
+          {referralRedemptions.map(item=><tr key={item.id}><td>{item.code}</td><td>{String(item.referred_user_id).slice(0,8)}…</td><td>{item.reward_type} · {item.reward_value}</td><td>{new Date(item.created_at).toLocaleDateString()}</td><td><div className="adminActions"><button disabled={saving || !["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? "")} onClick={()=>void decideReferralReward(item,"rewarded")}>Record fulfilled</button><button disabled={saving || !["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? "")} onClick={()=>void decideReferralReward(item,"rejected")}>Reject</button></div></td></tr>)}
+        </tbody></table>{referralRedemptions.length===0&&<p className="empty">No qualified referral rewards are awaiting review.</p>}</div>
+      </section>}
+      {tab==="services" && <section className="adminPanel"><h3>Platform services</h3><p className="sectionLead">Control service availability and membership access tiers. These settings are the service catalogue; enforcement must be connected to each service endpoint before commercial launch.</p>
+        <div className="adminServiceGrid">{services.map(item=><article className="adminService" key={item.id}><div><span className="adminStatus">{item.status}</span><span className="adminAccess">{item.access_level}</span></div><h4>{item.name}</h4><p>{item.description??item.service_key}</p><small>{item.category} · {item.service_key}</small><label className="adminTierControl">Access tier<select value={item.access_level} disabled={saving} onChange={e=>void updateServiceAccess(item,e.target.value)}><option value="public">Public</option><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option><option value="admin">Admin</option></select></label><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateService(item,"active")}>Enable</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateService(item,"inactive")}>Disable</button>}{item.status!=="maintenance"&&<button disabled={saving} onClick={()=>void updateService(item,"maintenance")}>Maintenance</button>}</div></article>)}</div>
+      </section>}
+      {tab==="audit" && <section className="adminPanel"><h3>Administrator audit trail</h3><p className="sectionLead">Records of administrator changes to subscriptions, adverts and services.</p><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Time</th><th>Administrator</th><th>Action</th><th>Entity</th><th>Reference</th></tr></thead><tbody>{audit.map((item,i)=><tr key={i}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.actor_user_id.slice(0,8)}…</td><td>{item.action}</td><td>{item.entity_type}</td><td>{item.entity_id??"—"}</td></tr>)}</tbody></table>{audit.length===0&&<p className="empty">No administrator changes recorded yet.</p>}</div></section>}
+    </>}
+    <AdminCommercialPanels />
+    <p className="fine">Administrator actions are permission-checked by the KFI API. Do not share administrator accounts. Use a separate named account for each operator.</p>
+  </main>;
+}
