@@ -114,19 +114,20 @@ export default function PerformancePage() {
         <div className="matchPanel"><div className="eyebrow">OTHER MARKET EVALUATION</div><h3>Market-level accuracy</h3>
           {Object.entries(data.markets ?? {}).map(([key, value]) => {
             const goal = key.match(/^(over|under)_(0_5|1_5|2_5|3_5|4_5|5_5)$/);
+            const marketLabels: Record<string, string> = {
+              btts_yes: "Both teams to score — Yes",
+              btts_no: "Both teams to score — No",
+              double_chance_1x: "Double chance — Home or Draw",
+              double_chance_x2: "Double chance — Draw or Away",
+              double_chance_12: "Double chance — Home or Away",
+              correct_score_top_candidates: "Correct score — top candidate hit rate",
+              total_corners: "Total corners — expected count",
+              total_yellow_cards: "Yellow cards — expected count",
+              total_red_cards: "Red cards — expected count",
+            };
             const label = goal
               ? `${goal[1] === "over" ? "Over" : "Under"} ${goal[2].replace("_", ".")} goals`
-              : ({
-                  btts_yes: "Both teams to score — Yes",
-                  btts_no: "Both teams to score — No",
-                  double_chance_1x: "Double chance — Home or Draw",
-                  double_chance_x2: "Double chance — Draw or Away",
-                  double_chance_12: "Double chance — Home or Away",
-                  correct_score_top_candidates: "Correct score — top candidate hit rate",
-                  total_corners: "Total corners — expected count",
-                  total_yellow_cards: "Yellow cards — expected count",
-                  total_red_cards: "Red cards — expected count",
-                }[key] ?? key.replaceAll("_", " "));
+              : (marketLabels[key] ?? key.replaceAll("_", " "));
             const scoreHit = key === "correct_score_top_candidates";
             return <div className="performanceMarket" key={key}>
               <span>{label}</span>
