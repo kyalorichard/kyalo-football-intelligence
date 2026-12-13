@@ -60,6 +60,33 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
         self.assertEqual(report["skipped_history"], 1)
         save.assert_not_called()
 
+
+    def test_date_only_upcoming_fixture_is_not_dropped_after_midnight(self):
+        data = self.fixtures.copy()
+        data.loc[data.status.eq("NS"), "date"] = "2026-12-20"
+        data.loc[data.status.eq("NS"), "kickoff_precision"] = "date"
+        with patch.object(prediction_pipeline, "load_prediction_records", return_value=pd.DataFrame()), \
+             patch.object(prediction_pipeline, "save_prediction_records", side_effect=lambda rows: len(rows)):
+            report = prediction_pipeline.generate_fixture_predictions(
+                data, now="2026-12-20T15:00:00Z", minimum_history=30
+            )
+        self.assertEqual(report["generated"], 1)
+
+    def test_same_day_date_only_result_is_not_used_as_prior_history(self):
+        data = self.fixtures.copy()
+        history_index = data.index[data.status.eq("FT")][-1]
+        data.loc[history_index, "date"] = "2026-12-20"
+        data.loc[history_index, "kickoff_precision"] = "date"
+        data.loc[data.status.eq("NS"), "date"] = "2026-12-20T15:00:00+00:00"
+        with patch.object(prediction_pipeline, "load_prediction_records", return_value=pd.DataFrame()), \
+             patch.object(prediction_pipeline, "save_prediction_records") as save:
+            report = prediction_pipeline.generate_fixture_predictions(
+                data, now="2026-12-13T00:00:00Z", minimum_history=36
+            )
+        self.assertEqual(report["generated"], 0)
+        self.assertEqual(report["skipped_history"], 1)
+        save.assert_not_called()
+
     def test_does_not_regenerate_existing_fixture_for_same_model_version(self):
         existing = pd.DataFrame([{
             "fixture_id": "9999", "model_version": prediction_pipeline.MODEL_VERSION
