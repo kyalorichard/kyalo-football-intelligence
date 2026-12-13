@@ -447,3 +447,8 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .adminAdverts .adminTable td small{display:block;color:var(--muted);font-size:10px;margin-top:4px}
 .adminAdverts .adminActions{flex-wrap:wrap}
 @media(max-width:650px){.adminAdvertsIntro{flex-direction:column}.adminAdCampaignForm{padding:15px}.adminAdInventoryCount{align-self:flex-start}}
+
+.kfiAdCard.adFormat-card img{max-height:180px;object-fit:cover}
+.kfiAdCard.adFormat-sponsored_listing{background:#10252f}
+.kfiAdCard.adFormat-sponsored_listing .kfiAdLabel{font-size:9px}
+.kfiAdCard.adFormat-text .kfiAdContent{display:flex;flex-direction:column;justify-content:center}
