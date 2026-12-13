@@ -54,8 +54,13 @@ def _write_table(frame, path, table, key_columns):
     except ImportError as exc:
         raise RuntimeError("DATABASE_URL is set but psycopg is not installed.") from exc
     records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
-    with psycopg.connect(url) as conn:
+    with psycopg.connect(url, connect_timeout=15) as conn:
         with conn.cursor() as cur:
+            # Catalogue imports can contain thousands of rows. Use a bounded,
+            # transaction-local timeout so bulk upserts are not cut off by a
+            # short role/database default while preserving server-side limits.
+            cur.execute("SET LOCAL statement_timeout = '120s'")
+            cur.execute("SET LOCAL lock_timeout = '30s'")
             cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
                 record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
