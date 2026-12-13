@@ -29,6 +29,8 @@ jobs:
       - name: Compile API
         run: python -m compileall -q api/app
       - name: Run API tests
+        env:
+          PYTHONPATH: api
         run: pytest -q api/tests
 
   web:
