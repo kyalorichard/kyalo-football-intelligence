@@ -62,7 +62,7 @@ export default function HomePage() {
   useEffect(() => {
     let active = true;
     async function load() {
-      const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+      const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
       if (!base) {
         if (active) { setFeedError("The KFI data API has not been configured."); setLoading(false); }
         return;
