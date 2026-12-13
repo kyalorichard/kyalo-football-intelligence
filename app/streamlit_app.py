@@ -1240,7 +1240,7 @@ elif page == "Model validation":
 
 elif page == "Model performance":
     st.subheader("Model performance and calibration centre")
-    st.caption("Compare model variants on identical chronological test fixtures, inspect probability reliability, and fit calibration transforms using an earlier calibration window followed by a later holdout window.")
+    st.caption("Compare four model variants on identical chronological test fixtures, including a stronger Bayesian-style team-strength shrinkage variant. Inspect probability reliability and fit calibration transforms using an earlier calibration window followed by a later holdout window.")
     st.warning("Calibration diagnostics are meaningful only with sufficient independent historical forecasts. The current calibration is trained on the earlier portion of walk-forward predictions and evaluated on a later holdout; it is not fitted to the same observations used for its reported holdout scores.")
 
     max_test_perf = st.slider("Maximum historical test fixtures", min_value=30, max_value=500, value=150, step=10, key="perf_max_test")
@@ -1269,7 +1269,7 @@ elif page == "Model performance":
         fig = px.bar(summary, x="model", y=metric_choice, color="model", title=f"Model comparison — {metric_choice}")
         fig.update_layout(template="plotly_white", height=360, showlegend=False, xaxis_title="", yaxis_title=metric_choice)
         st.plotly_chart(fig, use_container_width=True)
-        st.caption("Brier score and log loss: lower is better. Accuracy: higher is better. The three variants are tested on the same fixture set; these results are historical diagnostics, not a guarantee of future performance.")
+        st.caption("Brier score and log loss: lower is better. Accuracy: higher is better. The four variants are tested on the same fixture set; these results are historical diagnostics, not a guarantee of future performance.")
 
         st.markdown("### Probability reliability")
         model_choice = st.selectbox("Model for reliability analysis", summary["model"].tolist(), key="reliability_model")
