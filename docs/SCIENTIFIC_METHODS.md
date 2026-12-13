@@ -35,7 +35,7 @@ The Elo, time-decay and Dixon-Coles parameters are provisional defaults. Compare
 7. Register model version, feature version, training window and prediction timestamp for every forecast.
 8. Monitor calibration drift and data coverage before retraining.
 
-No model guarantees a match outcome. Do not label model probabilities as certainty or as a guaranteed betting edge.
+No model guarantees a match outcome. Do not label model probabilities as certainty or as a guaranteed betting edge. The current production forecast version is `kfi-poisson-elo-dc-v1`; it remains an uncalibrated research baseline until independent chronological holdout evidence supports a formal release.
 
 
 ## Performance history persistence
