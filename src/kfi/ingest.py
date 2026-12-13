@@ -25,15 +25,43 @@ def _precision_rank(row):
 
 
 def _merge_fixture(existing, incoming):
-    """Prefer the most precise kickoff while retaining provenance from both sources."""
+    """Merge complementary provider metadata without regressing known results."""
     preferred, secondary = (
         (incoming, existing) if _precision_rank(incoming) > _precision_rank(existing)
         else (existing, incoming)
     )
     merged = dict(preferred)
-    for field in ("home_logo", "away_logo", "league_logo", "country_flag", "venue"):
-        if not merged.get(field) and secondary.get(field):
+
+    # Prefer non-empty descriptive metadata from either provider. In particular,
+    # an older row with a date-only kickoff must not erase country/season details
+    # supplied by a later catalogue refresh.
+    for field in (
+        "country", "season", "league", "round", "venue", "kickoff_time_local",
+        "kickoff_timezone", "home_logo", "away_logo", "league_logo", "country_flag",
+    ):
+        if merged.get(field) in (None, "") and secondary.get(field) not in (None, ""):
             merged[field] = secondary[field]
+
+    completed = {"FT", "AET", "PEN"}
+    existing_finished = str(existing.get("status") or "").upper() in completed
+    incoming_finished = str(incoming.get("status") or "").upper() in completed
+    existing_has_score = existing.get("home_goals") is not None and existing.get("away_goals") is not None
+    incoming_has_score = incoming.get("home_goals") is not None and incoming.get("away_goals") is not None
+
+    # A scheduled/empty provider response must never roll back a completed result.
+    if existing_finished and existing_has_score and not (incoming_finished and incoming_has_score):
+        merged["status"] = existing["status"]
+        merged["home_goals"] = existing["home_goals"]
+        merged["away_goals"] = existing["away_goals"]
+    elif incoming_finished and incoming_has_score:
+        merged["status"] = incoming["status"]
+        merged["home_goals"] = incoming["home_goals"]
+        merged["away_goals"] = incoming["away_goals"]
+    else:
+        for field in ("home_goals", "away_goals"):
+            if merged.get(field) is None and secondary.get(field) is not None:
+                merged[field] = secondary[field]
+
     sources = set()
     urls = set()
     for row in (existing, incoming):
