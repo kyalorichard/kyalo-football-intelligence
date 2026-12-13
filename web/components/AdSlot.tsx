@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Placement = "homepage" | "dashboard" | "fixtures" | "predictions" | "performance" | "coverage" | "premium";
 type Campaign = {
@@ -24,6 +24,7 @@ function safeUrl(value: string | null) {
 
 export default function AdSlot({ placement }: { placement: Placement }) {
   const [items, setItems] = useState<Campaign[]>([]);
+  const slotRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     let active = true;
     const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
@@ -55,11 +56,11 @@ export default function AdSlot({ placement }: { placement: Placement }) {
         }).catch(() => undefined);
       }
     }, { threshold: [0.5] });
-    document.querySelectorAll<HTMLElement>(".kfiAdCard[data-ad-id]").forEach(element => observer.observe(element));
+    slotRef.current?.querySelectorAll<HTMLElement>(".kfiAdCard[data-ad-id]").forEach(element => observer.observe(element));
     return () => observer.disconnect();
   }, [items]);
 
-  return <aside className={`kfiAdSlot ${items.length ? "hasCampaigns" : "isAvailable"}`} data-ad-placement={placement} aria-label="Advertising">
+  return <aside ref={slotRef} className={`kfiAdSlot ${items.length ? "hasCampaigns" : "isAvailable"}`} data-ad-placement={placement} aria-label="Advertising">
     {items.length ? items.map(item => {
       const href = safeUrl(item.destination_url);
       const creative = safeUrl(item.creative_url);
