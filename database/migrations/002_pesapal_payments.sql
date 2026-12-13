@@ -1,4 +1,4 @@
--- Flutterwave checkout orders. Amounts are stored in minor units (KES cents).
+-- Pesapal hosted checkout orders. Amounts are stored in minor units (KES cents).
 CREATE TABLE IF NOT EXISTS kfi_payment_orders (
     id UUID PRIMARY KEY,
     user_id UUID NOT NULL,
@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS kfi_payment_orders (
     amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
     currency CHAR(3) NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'paid', 'failed', 'cancelled', 'expired', 'refunded')),
+        CHECK (status IN ('pending', 'paid', 'failed', 'cancelled', 'expired', 'refunded', 'reversed')),
     checkout_url TEXT,
     provider_order_tracking_id TEXT,
     provider_transaction_id TEXT,
