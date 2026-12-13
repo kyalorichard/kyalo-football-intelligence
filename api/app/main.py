@@ -937,7 +937,9 @@ def admin_update_marketing_campaign(
     changes = request.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=422, detail="Provide campaign fields to update.")
-    if changes.get("status") not in {None,"draft","scheduled","active","paused","completed","cancelled"}:
+    if changes.get("status") == "active":
+        raise HTTPException(status_code=409, detail="Use the explicit publish action to queue consent-checked campaign delivery.")
+    if changes.get("status") not in {None,"draft","scheduled","paused","completed","cancelled"}:
         raise HTTPException(status_code=422, detail="Unsupported campaign status.")
     if changes.get("message") is not None and len(changes["message"]) > 5000:
         raise HTTPException(status_code=422, detail="Campaign message cannot exceed 5,000 characters.")
