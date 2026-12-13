@@ -233,7 +233,7 @@ st.write("")
 
 if fixtures.empty:
     st.info("The analytical workspace is ready. OpenFootball is enabled as the default no-token data source. Add a football-data.org token for additional competition coverage, then synchronise fixtures from the sidebar.")
-    st.code('API_FOOTBALL_KEY = "your-private-api-key"', language="toml")
+    st.code('FOOTBALL_DATA_TOKEN = "your-private-token"', language="toml")
     st.markdown("### Platform modules")
     cols = st.columns(4)
     for col, title, detail in zip(cols, ["Match intelligence", "Statistical modelling", "Model validation", "Data quality"], ["Team form and match probabilities", "Goals, corners and cards distributions", "Walk-forward evaluation and calibration", "Coverage, missingness and freshness"]):
@@ -934,5 +934,5 @@ elif page == "Data quality":
     st.markdown("### Competition coverage in stored data")
     coverage=fixtures.groupby(["country","league"],dropna=False).agg(fixtures=("fixture_id","count"),first_seen=("date","min"),last_seen=("date","max")).reset_index().sort_values("fixtures",ascending=False)
     st.dataframe(coverage,use_container_width=True,hide_index=True)
-    st.caption("This is local-store coverage, not the provider's full catalogue. API-Football exposes competition-level coverage flags; ingestion should consult those flags before scheduling statistics, lineups, odds or injury requests.")
+    st.caption("This is local-store coverage, not any provider's full catalogue. Provider-specific coverage and licensing must be checked before expanding into statistics, lineups, odds or injury data.")
 
