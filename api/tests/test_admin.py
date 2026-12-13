@@ -68,3 +68,48 @@ def test_super_admin_bypasses_scoped_role_list():
     dependency = require_admin_roles("finance_admin")
     user = UserContext(id="00000000-0000-0000-0000-000000000006", plan="super_admin")
     assert dependency(admin=user).id == user.id
+
+
+class SequencedConnection:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def execute(self, query, params):
+        return self
+
+    def fetchone(self):
+        return self.rows.pop(0)
+
+
+def test_public_service_access_does_not_require_subscription():
+    from app.main import require_service_access
+
+    dependency = require_service_access("fixtures")
+    user = UserContext(id="00000000-0000-0000-0000-000000000007")
+    conn = SequencedConnection([{"access_level": "public", "status": "active"}])
+    assert dependency(user=user, conn=conn).id == user.id
+
+
+def test_service_access_obeys_admin_managed_minimum_membership_tier():
+    from app.main import require_service_access
+
+    dependency = require_service_access("advanced_analysis")
+    user = UserContext(id="00000000-0000-0000-0000-000000000008")
+    conn = SequencedConnection([
+        {"access_level": "professional", "status": "active"},
+        {"plan": "starter"},
+    ])
+    with pytest.raises(HTTPException) as exc:
+        dependency(user=user, conn=conn)
+    assert exc.value.status_code == 403
+
+
+def test_service_in_maintenance_is_blocked_before_subscription_lookup():
+    from app.main import require_service_access
+
+    dependency = require_service_access("advanced_analysis")
+    user = UserContext(id="00000000-0000-0000-0000-000000000009")
+    conn = SequencedConnection([{"access_level": "professional", "status": "maintenance"}])
+    with pytest.raises(HTTPException) as exc:
+        dependency(user=user, conn=conn)
+    assert exc.value.status_code == 503
