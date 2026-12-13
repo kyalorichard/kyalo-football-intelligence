@@ -46,6 +46,10 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
         self.assertEqual(record["model_version"], prediction_pipeline.MODEL_VERSION)
         self.assertIn("provisional", record["model_status"].lower())
         self.assertIsNone(record["expected_corners"])
+        self.assertAlmostEqual(record["p_over_0_5"] + record["p_under_0_5"], 1.0, places=8)
+        self.assertEqual(len(record["top_score_candidates"]), 5)
+        self.assertIsNone(record["corners_over_7_5"])
+        self.assertIsNone(record["red_over_0_5"])
 
     def test_skips_fixtures_without_sufficient_same_competition_history(self):
         limited = self.fixtures[self.fixtures.status.eq("FT")].tail(10)
