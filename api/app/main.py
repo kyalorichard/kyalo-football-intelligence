@@ -1154,6 +1154,18 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
            FROM kfi_fixtures
            GROUP BY 1 ORDER BY fixture_count DESC LIMIT 20"""
     ).fetchall()
+    telemetry_available = conn.execute(
+        "SELECT to_regclass('public.kfi_operation_runs') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    latest_runs = []
+    if telemetry_available:
+        latest_runs = conn.execute(
+            """SELECT DISTINCT ON (operation)
+                      operation, status, started_at, finished_at, duration_ms,
+                      records_processed, details, error_summary
+               FROM kfi_operation_runs
+               ORDER BY operation, started_at DESC LIMIT 20"""
+        ).fetchall()
     return {
         "checked_at": db["checked_at"].isoformat(),
         "database": {
@@ -1178,9 +1190,21 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
             for row in providers
         ],
         "automation": {
-            "scheduler": "not_instrumented",
+            "scheduler": "instrumented" if telemetry_available else "awaiting_first_run",
             "worker": "not_instrumented",
-            "note": "Execution heartbeats are not yet persisted; workflow status is available in GitHub Actions.",
+            "latest_runs": [
+                {
+                    "operation": row["operation"],
+                    "status": row["status"],
+                    "started_at": row["started_at"].isoformat(),
+                    "finished_at": row["finished_at"].isoformat(),
+                    "duration_ms": int(row["duration_ms"]),
+                    "records_processed": row["records_processed"],
+                    "details": row["details"],
+                    "error_summary": row["error_summary"],
+                } for row in latest_runs
+            ],
+            "note": "Fixture refresh and prediction cycles are persisted after their next execution. Commercial workers are not yet instrumented.",
         },
         "integrations": {
             "authentication": "configured" if settings.supabase_url and settings.supabase_anon_key else "not_configured",
