@@ -40,7 +40,7 @@ px.defaults.color_discrete_sequence = ["#0B3045", "#16803C", "#3478D1", "#72B8DC
 
 from kfi.ingest import sync_date, sync_fixture_catalog, sync_team_history
 import kfi.ingest as ingest_module
-from kfi.providers import configured_provider_names
+from kfi.providers import configured_provider_names, fetch_team_crest_registry
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout, prior_fixture_mask,
@@ -404,6 +404,32 @@ completed = fixtures[
     & fixtures["away_goals"].notna()
 ].copy()
 team_logo_registry = build_team_logo_registry(fixtures)
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def load_external_team_crests(competition_seasons):
+    return pd.DataFrame(fetch_team_crest_registry(competition_seasons))
+
+# OpenFootball intentionally supplies no crest metadata. Enrich exact team-name
+# matches from football-data.org where the configured token/competition allows it.
+_competition_code_map = {
+    "premier league": "PL", "championship": "ELC", "la liga": "PD",
+    "serie a": "SA", "bundesliga": "BL1", "ligue 1": "FL1",
+    "eredivisie": "DED", "primeira liga": "PPL",
+}
+_crest_requests = set()
+for _row in fixtures[["league", "season"]].dropna().drop_duplicates().itertuples(index=False):
+    _league_name = str(_row.league).lower()
+    _code = next((code for label, code in _competition_code_map.items() if label in _league_name), None)
+    _season_text = str(_row.season)
+    _season_start = _season_text[:4]
+    if _code and _season_start.isdigit():
+        _crest_requests.add((_code, int(_season_start)))
+_external_crests = load_external_team_crests(tuple(sorted(_crest_requests)))
+if not _external_crests.empty:
+    team_logo_registry = pd.concat(
+        [team_logo_registry, _external_crests], ignore_index=True
+    ).drop_duplicates(subset=["Normalized key"], keep="first")
+
 upcoming = fixtures[fixtures["status"].astype(str).str.upper().isin(["NS", "TBD", "PST"])].copy()
 countries = fixtures["country"].dropna().nunique() if "country" in fixtures else 0
 leagues = fixtures["league"].dropna().nunique() if "league" in fixtures else 0
