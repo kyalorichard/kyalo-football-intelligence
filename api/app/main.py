@@ -1029,14 +1029,38 @@ def admin_audit_log(
 
 @app.get("/v1/account")
 def account(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
-    row = conn.execute(
-        """SELECT plan, status, current_period_end
-           FROM kfi_subscriptions WHERE user_id = %s
+    """Return only the authenticated customer's membership and payment history."""
+    subscription = conn.execute(
+        """SELECT plan, status, currency, amount_minor, current_period_start,
+                  current_period_end, created_at
+           FROM kfi_subscriptions
+           WHERE user_id = %s
            ORDER BY created_at DESC LIMIT 1""",
         (user.id,),
     ).fetchone()
-    return {"user_id": user.id, "email": user.email,
-            "subscription": dict(row) if row else {"plan": "free", "status": "inactive"}}
+    payments = conn.execute(
+        """SELECT tx_ref, plan, amount_minor, currency, status, provider,
+                  payment_method, created_at, paid_at
+           FROM kfi_payment_orders
+           WHERE user_id = %s
+           ORDER BY created_at DESC LIMIT 50""",
+        (user.id,),
+    ).fetchall()
+    subscriptions = conn.execute(
+        """SELECT plan, status, currency, amount_minor, current_period_start,
+                  current_period_end, created_at
+           FROM kfi_subscriptions
+           WHERE user_id = %s
+           ORDER BY created_at DESC LIMIT 20""",
+        (user.id,),
+    ).fetchall()
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "subscription": dict(subscription) if subscription else {"plan": "free", "status": "inactive"},
+        "subscriptions": [dict(row) for row in subscriptions],
+        "payments": [dict(row) for row in payments],
+    }
 
 
 
