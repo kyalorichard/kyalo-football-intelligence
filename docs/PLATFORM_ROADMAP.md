@@ -1,0 +1,39 @@
+# Platform roadmap
+
+## Release 0.2 — Scientific dashboard foundation
+- Professional multi-workspace Streamlit interface.
+- Global fixture-store overview, match analysis, scientific descriptive laboratory, walk-forward evaluation and data-quality centre.
+- Competition-specific pre-match history cutoff.
+- Baseline Poisson score model.
+- Pooled corners/cards count distribution withheld below minimum sample size.
+
+## Release 0.3 — Data platform
+- PostgreSQL/Supabase persistence.
+- Raw API payload archive and provenance.
+- Competition/season coverage registry.
+- Incremental scheduled ingestion outside Streamlit.
+- Provider quota and request audit.
+- Fixtures, teams, leagues, standings, events, lineups, injuries, odds and match-statistics tables where licensed and available.
+
+## Release 0.4 — Statistical model suite
+- Time-decayed attack/defence ratings.
+- Dixon–Coles correction.
+- Elo ratings.
+- Negative Binomial count models.
+- Team-specific corners/cards models.
+- Rolling-origin and season holdout validation.
+
+## Release 0.5 — ML and calibration
+- Feature store and leakage checks.
+- Gradient boosting and random forest benchmarks.
+- Nested time-series model selection.
+- Probability calibration and reliability diagrams.
+- Explainability and model registry.
+
+## Release 1.0 — Commercial-grade platform
+- Authentication and role-based access.
+- Subscription entitlements.
+- Reproducible PDF/Excel reports.
+- Alerting and prediction history.
+- API layer and optional React client.
+- Operational monitoring, backups, data governance and licensing review.
