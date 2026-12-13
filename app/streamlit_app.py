@@ -236,6 +236,37 @@ def get_data():
     return load_fixtures(), load_stats()
 
 
+@st.cache_data(ttl=21600, show_spinner=False)
+def auto_refresh_fixture_catalog():
+    """Refresh the shared fixture catalogue at most once every six hours per app process.
+
+    Failed attempts raise rather than being cached, allowing a later rerun to retry.
+    A working PostgreSQL connection is required so automatic imports are durable.
+    """
+    database = check_database_connection()
+    if not database.get("connected"):
+        raise RuntimeError(
+            "Automatic fixture refresh is paused until PostgreSQL is connected. "
+            + database.get("message", "Database connection unavailable.")
+        )
+    count = sync_fixture_catalog()
+    return {
+        "fixtures_retrieved": count,
+        "refreshed_at_utc": datetime.now(timezone.utc).isoformat(),
+        "providers": getattr(ingest_module, "get_last_catalog_report", lambda: {})(),
+    }
+
+
+try:
+    with st.spinner("Checking for fixture catalogue updates…"):
+        automatic_catalog_report = auto_refresh_fixture_catalog()
+    st.session_state["kfi_catalog_import_report"] = automatic_catalog_report.get("providers", {})
+    st.session_state["kfi_catalog_auto_refresh"] = automatic_catalog_report
+except Exception as auto_refresh_error:
+    # Do not interrupt dashboard startup; retain the last saved catalogue.
+    st.session_state["kfi_catalog_auto_refresh_error"] = str(auto_refresh_error)
+
+
 fixtures, stat_history = get_data()
 if not fixtures.empty:
     raw_dates = fixtures["date"].astype(str)
@@ -306,6 +337,7 @@ with st.sidebar:
         try:
             with st.spinner("Importing available season fixtures and recent results from configured providers…"):
                 count = sync_fixture_catalog()
+            auto_refresh_fixture_catalog.clear()
             get_data.clear()
             st.success(f"Fixture catalogue refreshed: {count:,} records retrieved across the configured five-season target.")
             st.session_state["kfi_catalog_import_report"] = getattr(ingest_module, "get_last_catalog_report", lambda: {})()
@@ -339,6 +371,19 @@ with st.sidebar:
                 st.rerun()
         except Exception as exc:
             st.error(str(exc))
+    auto_refresh_status = st.session_state.get("kfi_catalog_auto_refresh")
+    if auto_refresh_status:
+        st.caption(
+            "Automatic catalogue refresh: "
+            + str(auto_refresh_status.get("refreshed_at_utc", "completed"))
+            + " (UTC; six-hour interval)."
+        )
+    elif st.session_state.get("kfi_catalog_auto_refresh_error"):
+        st.warning(
+            "Automatic catalogue refresh is currently paused. "
+            + st.session_state["kfi_catalog_auto_refresh_error"]
+            + " The last saved catalogue remains available."
+        )
     import_report = st.session_state.get("kfi_catalog_import_report")
     if import_report:
         with st.expander("Last catalogue import diagnostics", expanded=True):
