@@ -118,7 +118,8 @@ export default function AccountPage() {
       });
       setCancellationReason("");
       setNotice("Your cancellation request has been submitted. Your current access remains active while it is reviewed.");
-      await loadNotifications();\n      await loadRequestHistory();
+      await loadNotifications();
+      await loadRequestHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not submit the cancellation request.");
     } finally { setBusy(false); }
@@ -133,7 +134,8 @@ export default function AccountPage() {
         method: "POST", body: JSON.stringify({ payment_order_id: refundPaymentId, reason: refundReason }),
       });
       setRefundPaymentId(""); setRefundReason("");
-      setNotice("Your refund request has been submitted for review. No refund is issued automatically.");\n      await loadRequestHistory();
+      setNotice("Your refund request has been submitted for review. No refund is issued automatically.");
+      await loadRequestHistory();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not submit the refund request.");
     } finally { setBusy(false); }
