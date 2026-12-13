@@ -1586,6 +1586,16 @@ def admin_decide_refund(
         ).fetchone()
         if not payment_update:
             raise HTTPException(status_code=409, detail="The payment is no longer in a refundable paid state.")
+        reversed_referral = conn.execute(
+            """UPDATE kfi_referral_redemptions SET status='rejected'
+               WHERE qualifying_payment_order_id=%s AND status='qualified'
+               RETURNING referral_code_id""", (row["payment_order_id"],)
+        ).fetchone()
+        if reversed_referral:
+            conn.execute(
+                """UPDATE kfi_referral_codes SET redemption_count=GREATEST(0,redemption_count-1)
+                   WHERE id=%s""", (reversed_referral["referral_code_id"],)
+            )
     _admin_audit(conn,admin,"payment.refund_"+request.status,
                  "refund_request",str(request_id),
                  {"provider_refund_reference":request.provider_refund_reference,"review_note":request.review_note})
