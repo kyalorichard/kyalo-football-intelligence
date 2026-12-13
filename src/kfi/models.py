@@ -250,9 +250,11 @@ def predict_match(fixture: dict, history: pd.DataFrame,
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
         "score_matrix": matrix.tolist(), "history_n": int(len(history)),
         "model_version": MODEL_VERSION,
-        "model_family": MODEL_FAMILY if use_elo and dixon_coles_rho else (
-            "time-decayed team strengths + Elo + Poisson goals" if use_elo
-            else "time-decayed team strengths + independent Poisson goals"
+        "model_family": (
+            "time-decayed team strengths"
+            + (" + Elo" if use_elo else "")
+            + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson")
+            + " goals"
         ),
         "calibration_status": MODEL_CALIBRATION_STATUS,
         "training_cutoff": (
