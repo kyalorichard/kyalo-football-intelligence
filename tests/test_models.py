@@ -8,6 +8,7 @@ from kfi.models import (
     predict_match, team_goal_rates, walk_forward_backtest,
     calculate_elo_ratings, apply_dixon_coles, walk_forward_model_comparison,
     reliability_table, fit_binary_calibrator, apply_binary_calibrator,
+    paired_model_comparison,
     calibrate_multiclass_holdout, prior_fixture_mask
 )
 
