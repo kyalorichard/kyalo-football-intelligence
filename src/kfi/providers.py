@@ -76,11 +76,21 @@ class OpenFootballClient:
             return {}
         response.raise_for_status()
         payload = response.json()
+        # OpenFootball normally publishes {"name": ..., "matches": [...]},
+        # but tolerate mirrors that expose the match array as the root JSON value.
+        if isinstance(payload, list):
+            if not all(isinstance(item, dict) for item in payload):
+                raise ValueError(f"Unexpected OpenFootball list payload: {url}")
+            return {"name": None, "matches": payload}
         if not isinstance(payload, dict) or not isinstance(payload.get("matches"), list):
             raise ValueError(f"Unexpected OpenFootball dataset format: {url}")
         return payload
 
     def _rows(self, payload, url):
+        if isinstance(payload, list):
+            payload = {"name": None, "matches": payload}
+        if not isinstance(payload, dict):
+            raise ValueError(f"Unexpected OpenFootball dataset format: {url}")
         competition = payload.get("name") or url.rsplit("/", 1)[-1].replace(".json", "")
         code, season = url.rsplit("/", 1)[-1].replace(".json", ""), url.split("/")[-2]
         rows = []
