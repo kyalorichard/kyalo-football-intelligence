@@ -37,3 +37,16 @@ CREATE TABLE IF NOT EXISTS kfi_model_serving_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_kfi_model_serving_audit_market_time
     ON kfi_model_serving_audit(market, created_at DESC);
+
+-- Model binaries and their validated manifests are immutable after staging.
+CREATE OR REPLACE FUNCTION kfi_reject_model_artifact_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'KFI model artifacts are immutable; stage a new artifact version instead.';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_kfi_model_artifacts_immutable ON kfi_model_artifacts;
+CREATE TRIGGER trg_kfi_model_artifacts_immutable
+    BEFORE UPDATE OR DELETE ON kfi_model_artifacts
+    FOR EACH ROW EXECUTE FUNCTION kfi_reject_model_artifact_mutation();
