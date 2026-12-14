@@ -8,6 +8,8 @@ import time
 
 import pandas as pd
 
+from .identity import fixture_identity_key
+
 
 _LAST_DATABASE_ERROR = None
 FIXTURE_ADVISORY_LOCK_KEY = 71420361
@@ -104,8 +106,32 @@ FIXTURES = DATA / "fixtures.csv"
 STATS = DATA / "team_match_stats.csv"
 
 
+def _canonicalize_fixture_keys(frame):
+    """Upgrade legacy name/date keys to competition-scoped identity keys in memory."""
+    if frame is None or frame.empty:
+        return frame.copy() if frame is not None else pd.DataFrame()
+    data = frame.copy()
+    for index, row in data.iterrows():
+        if not all(pd.notna(row.get(field)) for field in ("date", "home_team", "away_team")):
+            continue
+        current_version = row.get("identity_version")
+        if current_version == "kfi-identity-v1" and pd.notna(row.get("match_key")):
+            continue
+        old_key = row.get("match_key")
+        if old_key is not None and pd.notna(old_key):
+            data.at[index, "legacy_match_key"] = str(old_key)
+        data.at[index, "match_key"] = fixture_identity_key(
+            row.get("date"), row.get("home_team"), row.get("away_team"),
+            row.get("country"), row.get("league"),
+        )
+        data.at[index, "identity_version"] = "kfi-identity-v1"
+    return data
+
+
 def _merge_fixture_frames(old, incoming):
     """Merge only the supplied fixture subset, preserving source provenance."""
+    old = _canonicalize_fixture_keys(old)
+    incoming = _canonicalize_fixture_keys(incoming)
     merged = pd.concat([old, incoming], ignore_index=True)
     if "fixture_id" in merged.columns:
         merged = merged.drop_duplicates("fixture_id", keep="last")
@@ -206,6 +232,19 @@ def _save_fixture_rows_postgres_once(incoming):
         str(row["match_key"]) for row in incoming_records
         if row.get("match_key") not in (None, "", "nan")
     })
+    # Legacy keys used only date + unaliased team labels. Query them during
+    # the transition so an upgraded row is reconciled instead of duplicated.
+    import re
+    import hashlib
+    legacy_match_keys = sorted({
+        hashlib.sha256(
+            f"{str(row.get('date'))[:10]}|"
+            f"{re.sub(r'[^a-z0-9]+', ' ', str(row.get('home_team') or '').lower()).strip()}|"
+            f"{re.sub(r'[^a-z0-9]+', ' ', str(row.get('away_team') or '').lower()).strip()}".encode()
+        ).hexdigest()
+        for row in incoming_records
+        if row.get("date") and row.get("home_team") and row.get("away_team")
+    })
 
     with psycopg.connect(_database_url(), connect_timeout=20, application_name="kfi-fixture-ingest") as conn:
         with conn.cursor() as cur:
@@ -220,17 +259,19 @@ def _save_fixture_rows_postgres_once(incoming):
             cur.execute(
                 """SELECT payload FROM kfi_fixtures
                    WHERE record_key = ANY(%s)
+                      OR (payload->>'match_key') = ANY(%s)
                       OR (payload->>'match_key') = ANY(%s)""",
-                (fixture_ids, match_keys),
+                (fixture_ids, match_keys, legacy_match_keys),
             )
             existing = pd.DataFrame([row[0] for row in cur.fetchall()])
             merged = _merge_fixture_frames(existing, incoming)
             records = merged.astype(object).where(pd.notna(merged), None).to_dict(orient="records")
 
-            if match_keys:
+            obsolete_keys = sorted(set(match_keys + legacy_match_keys))
+            if obsolete_keys:
                 cur.execute(
                     "DELETE FROM kfi_fixtures WHERE payload->>'match_key' = ANY(%s)",
-                    (match_keys,),
+                    (obsolete_keys,),
                 )
             values = []
             for record in records:
