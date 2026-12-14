@@ -1,5 +1,27 @@
 # Kyalo Football Intelligence
 
+> **Platform status and architecture:** KFI now has two connected application surfaces: the commercial Next.js + FastAPI platform and the retained Streamlit research workspace. The current architecture, route/API inventory, database migrations, release gates and prioritized work backlog are maintained in [the KFI Master Platform Register](docs/KFI_MASTER_PLATFORM_REGISTER.md). Treat that register as the source of truth for integration and release readiness.
+
+## Current commercial platform architecture
+
+- **Web:** Next.js application in `web/` (Vercel root directory: `web`).
+- **API:** FastAPI application in `api/` (Render root directory: `api`).
+- **Shared intelligence:** provider ingestion, model and prediction services in `src/kfi/`.
+- **Database:** PostgreSQL/Supabase migrations in `database/migrations/`; migrations 001–011 are present in the repository, but their application state must be verified in each environment.
+- **Background operations:** GitHub Actions workflows and API worker scripts.
+- **Research UI:** Streamlit application in `app/streamlit_app.py`, retained separately from the commercial web deployment.
+
+The commercial platform includes public and premium prediction feeds, match and performance views, account and subscription workflows, payment integration, administrator operations, marketing, referrals, support and advertising foundations. Code presence does not imply production activation. Payments remain disabled by default until the production release gates in [the deployment runbook](docs/PRODUCTION_DEPLOYMENT_RUNBOOK.md) are satisfied.
+
+## Working and release branches
+
+- `development` is the sole active development branch.
+- `main` is the release branch.
+- Existing feature branches and pull requests must be reconciled before they are closed or deleted. Do not merge into `main` without a release decision.
+
+---
+
+
 Global football data analysis and probabilistic forecasting workspace. This repository is an evolving research MVP; the current model outputs are experimental baselines, not guaranteed outcomes.
 
 ## Current application
