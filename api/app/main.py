@@ -90,6 +90,40 @@ def serialize_fixture_payload(payload: dict) -> dict:
     return result
 
 
+PUBLIC_PREDICTION_FIELDS = (
+    "prediction_id", "fixture_id", "generated_at_utc", "model_version",
+    "model_status", "history_n", "home_team", "away_team", "competition",
+    "fixture_date", "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
+)
+
+PUBLIC_MATCH_PREDICTION_FIELDS = (
+    "prediction_id", "fixture_id", "generated_at_utc", "model_version",
+    "model_status", "model_family", "dixon_coles_rho", "calibration_status",
+    "training_cutoff", "history_n", "home_team", "away_team", "competition",
+    "fixture_date", "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
+    "prediction_1x2",
+)
+
+
+def public_prediction_summary(payload: dict) -> dict:
+    """Project a ledger record onto the intentionally limited public prediction feed."""
+    probabilities = {
+        "Home": payload.get("p_home", 0),
+        "Draw": payload.get("p_draw", 0),
+        "Away": payload.get("p_away", 0),
+    }
+    prediction = max(probabilities, key=probabilities.get) if any(probabilities.values()) else None
+    item = {key: payload[key] for key in PUBLIC_PREDICTION_FIELDS if payload.get(key) is not None}
+    if prediction:
+        item["prediction_1x2"] = prediction
+    return item
+
+
+def public_match_prediction(payload: dict) -> dict:
+    """Project a ledger record onto the public match-detail allowlist."""
+    return {key: payload[key] for key in PUBLIC_MATCH_PREDICTION_FIELDS if key in payload}
+
+
 def db_connection():
     if not settings.database_url:
         raise HTTPException(status_code=503, detail="Database is not configured.")
@@ -372,23 +406,7 @@ def predictions(
     ).fetchall()
     # Public feed exposes only the basic market summary. Detailed model fields
     # remain available to active subscribers through /v1/premium/predictions.
-    items = []
-    for row in rows:
-        p = row["payload"]
-        probabilities = {
-            "Home": p.get("p_home", 0),
-            "Draw": p.get("p_draw", 0),
-            "Away": p.get("p_away", 0),
-        }
-        prediction = max(probabilities, key=probabilities.get) if any(probabilities.values()) else None
-        item = {k: p.get(k) for k in (
-            "prediction_id", "fixture_id", "generated_at_utc", "model_version", "model_status", "history_n",
-            "home_team", "away_team", "competition", "fixture_date",
-            "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes"
-        ) if p.get(k) is not None}
-        if prediction:
-            item["prediction_1x2"] = prediction
-        items.append(item)
+    items = [public_prediction_summary(row["payload"]) for row in rows]
     return {"items": items, "count": len(items)}
 
 
@@ -462,15 +480,7 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
             }
 
     if prediction is not None:
-        public_fields = (
-            "prediction_id", "fixture_id", "generated_at_utc", "model_version",
-            "model_status", "model_family", "dixon_coles_rho",
-            "calibration_status", "training_cutoff", "history_n",
-            "home_team", "away_team", "competition", "fixture_date",
-            "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
-            "prediction_1x2",
-        )
-        prediction = {key: prediction[key] for key in public_fields if key in prediction}
+        prediction = public_match_prediction(prediction)
     return {
         "fixture": fixture_row["payload"],
         "prediction": prediction,
