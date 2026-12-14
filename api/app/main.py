@@ -2002,6 +2002,8 @@ def public_match_intelligence(fixture_id: str, conn=Depends(db_connection)):
     items = []
     for row in rows:
         event = row["payload"] or {}
+        if event.get("entity_resolution_status") not in {None, "exact_name_match"}:
+            continue
         team = str(event.get("team") or "").strip()
         if not team or team.casefold() not in team_names:
             continue
@@ -2070,7 +2072,7 @@ def admin_ai_intelligence(
         "extraction_succeeded": 0, "extraction_failed": 0,
         "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
         "average_latency_ms": None, "events_total": 0,
-        "events_with_source_evidence": 0, "source_link_coverage_pct": None,
+        "events_with_source_evidence": 0, "source_link_coverage_pct": None,\n        "exact_entity_matches": 0, "ambiguous_entities": 0, "entities_needing_review": 0,
     }
     if table_state["kfi_ai_news_evidence"]:
         usage_row = conn.execute(
@@ -2092,7 +2094,10 @@ def admin_ai_intelligence(
         event_row = conn.execute(
             """SELECT COUNT(*) AS events_total,
                       COUNT(*) FILTER (WHERE payload->>'source_url' LIKE 'https://%'
-                                         AND NULLIF(payload->>'evidence_key','') IS NOT NULL) AS events_with_source_evidence
+                                         AND NULLIF(payload->>'evidence_key','') IS NOT NULL) AS events_with_source_evidence,
+                      COUNT(*) FILTER (WHERE payload->>'entity_resolution_status' = 'exact_name_match') AS exact_entity_matches,
+                      COUNT(*) FILTER (WHERE payload->>'entity_resolution_status' = 'ambiguous') AS ambiguous_entities,
+                      COUNT(*) FILTER (WHERE payload->>'entity_resolution_status' = 'needs_review') AS entities_needing_review
                FROM kfi_ai_events"""
         ).fetchone()
         news_observability.update(dict(event_row or {}))
