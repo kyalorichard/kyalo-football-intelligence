@@ -179,7 +179,7 @@ def daily_pipeline():
     )
     if ai_enabled:
         try:
-            ai_report = run_ai_intelligence_stage()
+            ai_report = tracked_ai_intelligence_stage()
             LOG.info("AI intelligence cycle completed: news=%s models=%s",
                      ai_report.get("news", {}).get("status"),
                      ai_report.get("models", {}).get("status"))
