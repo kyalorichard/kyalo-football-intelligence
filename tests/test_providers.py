@@ -123,6 +123,38 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(football_data_row["source_home_id"], 10)
         self.assertEqual(football_data_row["source_away_id"], 20)
 
+    def test_canonical_identity_reconciles_reviewed_team_and_competition_aliases(self):
+        open_row = OpenFootballClient()._rows({
+            "name": "English Premier League",
+            "matches": [{
+                "date": "2026-12-13", "team1": "Manchester United FC",
+                "team2": "Chelsea FC",
+            }],
+        }, "https://example.test/2026-27/en.1.json")[0]
+        api_row = FootballDataClient._normalise({
+            "id": 9010, "utcDate": "2026-12-13T15:00:00Z", "status": "SCHEDULED",
+            "competition": {"id": 2021, "code": "PL", "name": "Premier League",
+                            "area": {"name": "England"}},
+            "season": {"startDate": "2026-08-01", "endDate": "2027-05-31"},
+            "homeTeam": {"id": 10, "name": "Man United"},
+            "awayTeam": {"id": 20, "name": "Chelsea"},
+            "score": {"fullTime": {"home": None, "away": None}},
+        })
+        self.assertEqual(open_row["match_key"], api_row["match_key"])
+        self.assertEqual(open_row["home_id"], api_row["home_id"])
+        self.assertEqual(open_row["away_id"], api_row["away_id"])
+        self.assertEqual(open_row["league_id"], api_row["league_id"])
+        self.assertEqual(open_row["identity_version"], "kfi-identity-v1")
+
+    def test_fixture_identity_keeps_different_competitions_separate(self):
+        from kfi.identity import fixture_identity_key
+        first = fixture_identity_key("2026-12-13", "United FC", "City FC",
+                                     "Country A", "Premier League")
+        second = fixture_identity_key("2026-12-13", "United FC", "City FC",
+                                      "Country B", "Cup Competition")
+        self.assertNotEqual(first, second)
+
+
     def test_openfootball_records_http_404_as_missing_dataset(self):
         class NotFoundResponse:
             status_code = 404
