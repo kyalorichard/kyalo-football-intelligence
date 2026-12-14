@@ -1,0 +1,51 @@
+from app.main import CheckoutRequest, _json_setting
+
+
+def test_plan_prices_are_read_as_server_configuration():
+    prices = _json_setting('{"starter": 400, "professional": 900}')
+    assert prices["starter"] == 400
+    assert prices["professional"] == 900
+
+
+def test_invalid_plan_json_falls_back_to_empty_configuration():
+    assert _json_setting("not-json") == {}
+
+
+def test_checkout_request_does_not_accept_customer_supplied_amount():
+    request = CheckoutRequest(plan="starter")
+    assert request.plan == "starter"
+    assert not hasattr(request, "amount")
+
+def test_public_plans_only_exposes_server_configured_kes_prices(monkeypatch):
+    from app.main import public_plans, settings
+
+    monkeypatch.setattr(
+        settings, "kfi_plan_prices_kes_json",
+        '{"starter": 400, "professional": 900, "vip": 1900}'
+    )
+    result = public_plans()
+    assert result["currency"] == "KES"
+    assert {item["id"]: item["amount"] for item in result["items"]} == {
+        "starter": 400, "professional": 900, "vip": 1900
+    }
+
+
+def test_pesapal_payment_amount_must_match_exact_order_amount():
+    from app.main import _payment_amount_matches
+
+    assert _payment_amount_matches("400.00", 40000)
+    assert _payment_amount_matches(400, 40000)
+    assert not _payment_amount_matches("399.99", 40000)
+    assert not _payment_amount_matches("400.01", 40000)
+    assert not _payment_amount_matches("not-a-number", 40000)
+    assert not _payment_amount_matches(None, 40000)
+
+
+def test_payment_confirmation_only_transitions_pending_orders():
+    from app.main import _payment_can_be_confirmed
+
+    assert _payment_can_be_confirmed(True, "pending")
+    assert not _payment_can_be_confirmed(True, "reversed")
+    assert not _payment_can_be_confirmed(True, "failed")
+    assert not _payment_can_be_confirmed(True, "cancelled")
+    assert not _payment_can_be_confirmed(False, "pending")

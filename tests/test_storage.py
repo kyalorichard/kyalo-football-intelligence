@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.storage import save_fixtures, _save_fixture_rows_postgres
+from kfi.storage import save_fixtures, _save_fixture_rows_postgres, reconcile_prediction_records
 import psycopg
 
 
@@ -49,6 +49,124 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
              patch('kfi.storage.time.sleep'):
             self.assertEqual(_save_fixture_rows_postgres(incoming), 1)
         self.assertEqual(writer.call_count, 2)
+
+    def test_storage_merge_preserves_country_and_season_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 101, "match_key": "same-meta",
+                    "data_source": "openfootball", "kickoff_precision": "date",
+                    "date": "2026-12-13", "status": "NS",
+                    "country": "Italy", "season": "2026-27",
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                save_fixtures([{
+                    "fixture_id": 202, "match_key": "same-meta",
+                    "data_source": "football-data.org", "kickoff_precision": "datetime",
+                    "date": "2026-12-13T15:00:00Z", "status": "NS",
+                    "country": None, "season": None,
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved.iloc[0]["country"], "Italy")
+            self.assertEqual(saved.iloc[0]["season"], "2026-27")
+
+    def test_storage_merge_never_regresses_completed_score(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 101, "match_key": "same-result",
+                    "data_source": "openfootball", "kickoff_precision": "date",
+                    "date": "2026-12-13", "status": "FT",
+                    "home_goals": 2, "away_goals": 1,
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                save_fixtures([{
+                    "fixture_id": 202, "match_key": "same-result",
+                    "data_source": "football-data.org", "kickoff_precision": "datetime",
+                    "date": "2026-12-13T15:00:00Z", "status": "NS",
+                    "home_goals": None, "away_goals": None,
+                    "home_team": "Home", "away_team": "Away",
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved.iloc[0]["status"], "FT")
+            self.assertEqual(int(saved.iloc[0]["home_goals"]), 2)
+            self.assertEqual(int(saved.iloc[0]["away_goals"]), 1)
+
+
+    def test_settlement_history_is_idempotent_and_records_corrections(self):
+        ledger = pd.DataFrame([{
+            "prediction_id": "pred-1", "fixture_id": 101,
+            "generated_at_utc": "2026-12-01T10:00:00Z",
+            "model_version": "test-model", "p_home": 0.6,
+        }])
+        tables = {"kfi_prediction_ledger": ledger}
+        history = []
+
+        def fake_read(path, table):
+            return tables.get(table, pd.DataFrame()).copy()
+
+        def fake_write(frame, path, table, key_columns, **kwargs):
+            if table == "kfi_prediction_ledger":
+                tables[table] = frame.copy()
+            elif table == "kfi_settlement_history":
+                history.extend(frame.to_dict(orient="records"))
+
+        finished = pd.DataFrame([{
+            "fixture_id": 101, "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+        }])
+        with patch("kfi.storage._read_table", side_effect=fake_read), \
+             patch("kfi.storage._write_table", side_effect=fake_write):
+            self.assertEqual(reconcile_prediction_records(finished), 1)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["event_type"], "settled")
+            self.assertEqual(reconcile_prediction_records(finished), 0)
+            self.assertEqual(len(history), 1)
+            corrected = finished.copy()
+            corrected.loc[0, "home_goals"] = 1
+            corrected.loc[0, "away_goals"] = 1
+            self.assertEqual(reconcile_prediction_records(corrected), 0)
+            self.assertEqual(len(history), 2)
+            self.assertEqual(history[1]["event_type"], "corrected")
+            self.assertEqual(history[1]["previous_actuals"]["actual_home_goals"], 2)
+            self.assertEqual(history[1]["current_actuals"]["actual_home_goals"], 1)
+        current = tables["kfi_prediction_ledger"].iloc[0]
+        self.assertEqual(current["settlement_status"], "corrected")
+        self.assertEqual(current["actual_home_goals"], 1)
+        self.assertEqual(current["actual_away_goals"], 1)
+
+
+    def test_reconciliation_preserves_optional_statistics_when_provider_omits_them(self):
+        ledger = pd.DataFrame([{
+            "prediction_id": "pred-stats", "fixture_id": 303,
+            "generated_at_utc": "2026-12-01T10:00:00Z",
+            "model_version": "test-model",
+            "actual_home_goals": 2, "actual_away_goals": 1,
+            "actual_total_goals": 3, "actual_1x2": "Home",
+            "actual_total_corners": 11, "settlement_status": "settled",
+            "settled_at_utc": "2026-12-02T10:00:00Z",
+        }])
+        written = {}
+        def fake_read(path, table):
+            return ledger.copy()
+        def fake_write(frame, path, table, key_columns, **kwargs):
+            written[table] = frame.copy()
+
+        refreshed = pd.DataFrame([{
+            "fixture_id": 303, "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+        }])
+        with patch("kfi.storage._read_table", side_effect=fake_read), \
+             patch("kfi.storage._write_table", side_effect=fake_write):
+            self.assertEqual(reconcile_prediction_records(refreshed), 0)
+        saved = written["kfi_prediction_ledger"].iloc[0]
+        self.assertEqual(saved["actual_total_corners"], 11)
+        self.assertEqual(saved["settlement_status"], "settled")
 
 if __name__ == "__main__":
     unittest.main()

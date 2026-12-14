@@ -1,0 +1,78 @@
+from fastapi import HTTPException
+import pytest
+
+from app.main import app, readiness, settings
+
+
+REQUIRED_TABLES = {
+    "kfi_fixtures", "kfi_prediction_ledger",
+    "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
+    "kfi_payment_reconciliations", "kfi_api_keys",
+    "kfi_subscription_cancellation_requests", "kfi_refund_requests",
+    "kfi_admin_users", "kfi_admin_audit_log", "kfi_service_catalog",
+    "kfi_ad_campaigns", "kfi_ad_events", "kfi_advertiser_invoices",
+    "kfi_support_tickets", "kfi_support_messages", "kfi_platform_settings",
+    "kfi_notifications", "kfi_email_outbox",
+    "kfi_marketing_campaigns", "kfi_marketing_events",
+    "kfi_marketing_preferences", "kfi_marketing_unsubscribe_tokens",
+    "kfi_marketing_consent_events", "kfi_referral_codes",
+    "kfi_user_watchlist", "kfi_user_alert_preferences",
+    "kfi_fixture_alert_state", "kfi_user_prediction_alert_state",
+    "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
+    "kfi_user_saved_predictions", "kfi_referral_redemptions",
+}
+
+
+class ReadyConnection:
+    def __init__(self, tables=None):
+        self.tables = REQUIRED_TABLES if tables is None else set(tables)
+        self.queries = []
+
+    def execute(self, query, params=None):
+        self.queries.append((query, params))
+        return self
+
+    def fetchone(self):
+        return (1,)
+
+    def fetchall(self):
+        return [{"table_name": name} for name in self.tables]
+
+
+def test_readiness_probe_checks_database_schema_and_optional_integrations(monkeypatch):
+    monkeypatch.setattr(settings, "supabase_url", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "supabase_anon_key", "public-anon-key")
+    monkeypatch.setattr(settings, "payments_enabled", False)
+    monkeypatch.setattr(settings, "pesapal_consumer_key", "")
+    monkeypatch.setattr(settings, "pesapal_consumer_secret", "")
+    monkeypatch.setattr(settings, "pesapal_ipn_id", "")
+
+    result = readiness(ReadyConnection())
+
+    assert result["status"] == "ready"
+    assert result["required_tables"] == len(REQUIRED_TABLES)
+    assert result["checks"] == {
+        "database": "ok",
+        "database_schema": "ok",
+        "authentication": "configured",
+        "payments": "disabled",
+    }
+
+
+def test_readiness_fails_when_required_tables_are_missing():
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection({"kfi_fixtures"}))
+    assert exc.value.status_code == 503
+    assert "kfi_prediction_ledger" in exc.value.detail["missing_tables"]
+
+
+def test_readiness_fails_when_saved_prediction_migration_is_missing():
+    incomplete = REQUIRED_TABLES - {"kfi_user_saved_predictions"}
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection(incomplete))
+    assert exc.value.status_code == 503
+    assert exc.value.detail["missing_tables"] == ["kfi_user_saved_predictions"]
+
+
+def test_readiness_route_is_registered():
+    assert any(route.path == "/ready" for route in app.routes)

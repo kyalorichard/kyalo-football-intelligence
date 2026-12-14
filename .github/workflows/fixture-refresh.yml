@@ -2,8 +2,9 @@ name: KFI automated fixture refresh
 
 on:
   schedule:
-    # 02:15 UTC = 05:15 East Africa Time
+    # Full catalogue at 02:15 UTC; near-term refreshes at 08:15, 14:15 and 20:15 UTC
     - cron: "15 2 * * *"
+    - cron: "15 8,14,20 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -23,6 +24,7 @@ jobs:
       KFI_DATA_PROVIDERS: ${{ vars.KFI_DATA_PROVIDERS || 'openfootball,football_data' }}
       DEFAULT_TIMEZONE: Africa/Nairobi
       SYNC_DAYS_AHEAD: "3"
+      REFRESH_FULL_CATALOGUE: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '15 2 * * *' }}
       HISTORY_LAST_MATCHES: "8"
       MAX_TEAMS_PER_RUN: "20"
     steps:

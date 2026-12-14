@@ -1,0 +1,48 @@
+name: KFI PostgreSQL backup
+
+on:
+  schedule:
+    - cron: "35 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: kfi-postgres-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Configure AWS credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.KFI_BACKUP_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.KFI_BACKUP_AWS_REGION }}
+      - name: Create and upload encrypted database backup
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_BUCKET: ${{ vars.KFI_BACKUP_BUCKET }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$DATABASE_URL"
+          test -n "$BACKUP_BUCKET"
+          BACKUP_NAME="kfi-postgres-$(date -u +%Y%m%dT%H%M%SZ).dump"
+          pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL" |
+            aws s3 cp - "s3://${BACKUP_BUCKET}/postgres/${BACKUP_NAME}" --sse AES256
+          echo "Uploaded s3://${BACKUP_BUCKET}/postgres/${BACKUP_NAME}"
+      - name: Verify uploaded object
+        env:
+          BACKUP_BUCKET: ${{ vars.KFI_BACKUP_BUCKET }}
+        run: |
+          set -Eeuo pipefail
+          aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix postgres/ --max-items 1

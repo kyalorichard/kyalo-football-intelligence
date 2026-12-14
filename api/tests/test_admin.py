@@ -1,0 +1,142 @@
+import pytest
+from fastapi import HTTPException
+
+from app.main import UserContext, require_admin, _admin_audit
+
+
+class FakeAdminConnection:
+    def __init__(self, row=None):
+        self.row = row
+        self.calls = []
+        self.committed = False
+
+    def execute(self, query, params):
+        self.calls.append((query, params))
+        return self
+
+    def fetchone(self):
+        return self.row
+
+    def commit(self):
+        self.committed = True
+
+
+def test_active_admin_is_authorized_and_role_is_returned():
+    conn = FakeAdminConnection({"role": "finance_admin"})
+    user = UserContext(id="00000000-0000-0000-0000-000000000001", email="admin@example.test")
+    result = require_admin(user=user, conn=conn)
+    assert result.id == user.id
+    assert result.plan == "finance_admin"
+
+
+def test_non_admin_is_denied():
+    conn = FakeAdminConnection(None)
+    user = UserContext(id="00000000-0000-0000-0000-000000000002")
+    with pytest.raises(HTTPException) as exc:
+        require_admin(user=user, conn=conn)
+    assert exc.value.status_code == 403
+
+
+def test_admin_audit_writes_actor_action_and_details():
+    conn = FakeAdminConnection()
+    user = UserContext(id="00000000-0000-0000-0000-000000000003", plan="super_admin")
+    _admin_audit(conn, user, "service.updated", "service", "service-1", {"status": "inactive"})
+    query, params = conn.calls[0]
+    assert "INSERT INTO kfi_admin_audit_log" in query
+    assert params[0] == user.id
+    assert params[1] == "service.updated"
+    assert params[2] == "service"
+    assert '"status": "inactive"' in params[4]
+
+
+def test_admin_role_dependency_restricts_finance_operations():
+    from app.main import require_admin_roles
+
+    finance_only = require_admin_roles("finance_admin")
+    finance_user = UserContext(id="00000000-0000-0000-0000-000000000004", plan="finance_admin")
+    assert finance_only(admin=finance_user).id == finance_user.id
+
+    content_user = UserContext(id="00000000-0000-0000-0000-000000000005", plan="content_admin")
+    with pytest.raises(HTTPException) as exc:
+        finance_only(admin=content_user)
+    assert exc.value.status_code == 403
+
+
+def test_super_admin_bypasses_scoped_role_list():
+    from app.main import require_admin_roles
+
+    dependency = require_admin_roles("finance_admin")
+    user = UserContext(id="00000000-0000-0000-0000-000000000006", plan="super_admin")
+    assert dependency(admin=user).id == user.id
+
+
+class SequencedConnection:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def execute(self, query, params):
+        return self
+
+    def fetchone(self):
+        return self.rows.pop(0)
+
+
+def test_public_service_access_does_not_require_subscription():
+    from app.main import require_service_access
+
+    dependency = require_service_access("fixtures")
+    user = UserContext(id="00000000-0000-0000-0000-000000000007")
+    conn = SequencedConnection([{"access_level": "public", "status": "active"}])
+    assert dependency(user=user, conn=conn).id == user.id
+
+
+def test_service_access_obeys_admin_managed_minimum_membership_tier():
+    from app.main import require_service_access
+
+    dependency = require_service_access("advanced_analysis")
+    user = UserContext(id="00000000-0000-0000-0000-000000000008")
+    conn = SequencedConnection([
+        {"access_level": "professional", "status": "active"},
+        {"plan": "starter"},
+    ])
+    with pytest.raises(HTTPException) as exc:
+        dependency(user=user, conn=conn)
+    assert exc.value.status_code == 403
+
+
+def test_service_in_maintenance_is_blocked_before_subscription_lookup():
+    from app.main import require_service_access
+
+    dependency = require_service_access("advanced_analysis")
+    user = UserContext(id="00000000-0000-0000-0000-000000000009")
+    conn = SequencedConnection([{"access_level": "professional", "status": "maintenance"}])
+    with pytest.raises(HTTPException) as exc:
+        dependency(user=user, conn=conn)
+    assert exc.value.status_code == 503
+
+
+def test_data_freshness_classifies_missing_fresh_and_stale_timestamps():
+    from datetime import datetime, timedelta, timezone
+    from app.main import _data_freshness
+
+    now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    fresh = _data_freshness(now - timedelta(hours=3), now)
+    stale = _data_freshness(now - timedelta(hours=10), now)
+    unknown = _data_freshness(None, now)
+
+    assert fresh["status"] == "fresh"
+    assert fresh["age_hours"] == 3.0
+    assert stale["status"] == "stale"
+    assert stale["age_hours"] == 10.0
+    assert unknown["status"] == "unknown"
+    assert unknown["last_updated"] is None
+
+
+def test_data_freshness_does_not_report_future_timestamp_as_negative_age():
+    from datetime import datetime, timedelta, timezone
+    from app.main import _data_freshness
+
+    now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    result = _data_freshness(now + timedelta(minutes=5), now)
+    assert result["status"] == "fresh"
+    assert result["age_hours"] == 0.0

@@ -1,0 +1,56 @@
+# KFI API
+
+## Local development
+1. Create a virtual environment.
+2. Install: `pip install -r api/requirements-dev.txt`.
+3. Configure values from `api/.env.example` in the backend environment.
+4. Run from the repository root: `PYTHONPATH=api uvicorn app.main:app --reload --port 8000`.
+5. Health check: `http://localhost:8000/health`.
+
+## Kenya payments
+Apply migrations `001_commercial_platform.sql` through `015_user_saved_prediction_history.sql` in numeric order before enabling all customer watchlist and alert features. Test migrations on staging and back up the database before production application. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
+
+Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
+
+## Commercial lifecycle workers
+- Run `PYTHONPATH=api python api/scripts/subscription_reminders.py` once daily in UTC to deactivate expired terms, create 7/3/1-day reminders and queue expiry emails.
+- Run `PYTHONPATH=api python api/scripts/email_outbox_worker.py` every 1-5 minutes to deliver queued messages through Resend. Configure `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, and `EMAIL_FROM` as server-side secrets only.
+- See `docs/PHASE_2_COMMERCIAL_OPERATIONS.md` for customer cancellation/refund requests, admin approvals, settlement reconciliation and commercial analytics.
+- Refunds are manually executed in the provider portal; the API records approval and completion references but does not claim to issue provider refunds automatically.
+
+
+## Marketing and growth
+- Apply `database/migrations/007_marketing_growth.sql` after migration 006.
+- See `docs/KFI_MARKETING_GROWTH_STRATEGY.md` for the growth funnel, campaign objectives, channel strategy, KPI definitions, consent safeguards and implementation roadmap.
+- Apply migrations 007-009 in order to create marketing campaign/event preferences, email outbox campaign linkage and secure unsubscribe-token storage. Apply migration 010 last for referral reward fulfilment controls.
+- Users manage email, push and in-app marketing preferences through `/v1/account/marketing-preferences`. Email is opt-in only; absence of a preference row means no marketing email consent.
+- Operations administrators publish an email campaign explicitly through `/v1/admin/marketing/campaigns/{campaign_id}/publish`. Only opted-in users in supported segments are queued. Delivery re-checks consent and campaign status at send time.
+- Marketing emails include a single-use unsubscribe URL. The public confirmation page `/unsubscribe` posts the token to `/v1/marketing/unsubscribe`; the token is stored hashed and email consent is switched off.
+- The current delivery implementation supports email only. Push, social, search and in-app campaigns remain planning/tracking channels. Scheduled future dispatch, A/B testing and automatic referral rewards are not enabled.
+
+## Referral programme
+- Members obtain a personal share code from `GET /v1/referrals/me`; the account workspace displays a shareable subscribe link.
+- The subscribe page accepts an optional referral code and sends it with the checkout request. Self-referrals, inactive/expired codes, duplicate referrals and redemption-limit violations are rejected.
+- Referral records remain pending until the Pesapal IPN handler confirms the qualifying payment. Failed checkouts are rejected; payment reversals reverse the qualified count.
+- `GET /v1/admin/referrals` provides the administrator referral register. Rewards default to `none`; discounts, credits or membership days are not automatically granted by this implementation.
+
+
+## Referral reward operations (migration 010)
+
+Apply `database/migrations/010_referral_reward_fulfilment.sql` after migration 009. Operations administrators can configure a referral code's reward type/value, redemption cap, expiry and active/paused/expired status through `PATCH /v1/admin/referrals/{referral_code_id}`. Finance or operations administrators can mark an eligible qualified redemption as rewarded or rejected through `PATCH /v1/admin/referral-redemptions/{redemption_id}`.
+
+Rewarded decisions require a fulfilment reference and are written to the administrator audit log. KFI does **not** automatically apply discounts, credits or membership extensions: staff must complete the approved reward using the appropriate billing/subscription process, then record its reference. Only qualified referrals with a non-`none` reward configuration can be processed. The operation is deliberately guarded against duplicate fulfilment by allowing transitions only from `qualified`.
+
+
+## Customer watchlists and alerts
+- Apply migrations 012 and 013 after migrations 001-011.
+- Signed-in customers manage saved teams and competitions through `GET/POST/DELETE /v1/account/watchlist` and alert settings through `GET/PATCH /v1/account/alert-preferences`.
+- The Next.js page is `/account/preferences`; the workspace navigation and dashboard link to it. Subscribers can save and remove forecast records in `/premium/predictions`; `GET /v1/account/saved-predictions` returns the user's saved forecast history, including older saved records.
+- Run `PYTHONPATH=api python api/scripts/match_alert_worker.py` every five minutes. It dispatches saved-entity match-status, new-prediction and initial-settlement and settlement-correction notifications, using idempotent event keys. Email delivery is handed to the existing outbox worker.
+- Quiet-hour settings are enforced by the scheduled worker using the saved IANA timezone and a durable pending-alert queue. Do not advertise quiet-hour suppression until that control is implemented and tested.
+
+## Prediction evaluation and calibration gates
+- `GET /v1/performance` reports market-specific accuracy, Brier score, log loss, reliability bins, expected calibration error and 95% Wilson intervals for accuracy where applicable.
+- Calibration gate defaults: `KFI_CALIBRATION_MIN_SAMPLE=100`, `KFI_CALIBRATION_MAX_ECE=0.10`, `KFI_CALIBRATION_MAX_BRIER=0.25`. Override only through reviewed backend environment configuration.
+- Gate statuses are `insufficient_evidence`, `review_required` or `candidate_for_review`. A candidate status is not model approval, calibration, or automatic deployment.
+- Match Centre exposes persisted provider team statistics when `kfi_team_match_stats` exists; missing metrics are not inferred.

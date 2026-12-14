@@ -1,0 +1,116 @@
+# KFI staging deployment runbook
+
+This runbook deploys the commercial web app and API to isolated staging services. It does not authorize a production deployment, a production database migration, or live payments.
+
+## Required staging services
+
+1. A separate Supabase staging project (do not reuse production credentials or database).
+2. A Render web service for the FastAPI API.
+3. A Vercel project for the Next.js app, connected to this repository and the `development` branch.
+
+Keep the existing Streamlit app independent. This staging deployment is the Next.js commercial frontend plus its API.
+
+## 1. Supabase staging project
+
+Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply these files in order:
+
+- `database/migrations/001_commercial_platform.sql`
+- `database/migrations/002_pesapal_payments.sql`
+- `database/migrations/003_admin_control_centre.sql`
+- `database/migrations/004_commercial_operations.sql`
+- `database/migrations/005_customer_notifications.sql`
+- `database/migrations/006_commercial_lifecycle.sql`
+- `database/migrations/007_marketing_growth.sql`
+- `database/migrations/008_marketing_delivery.sql`
+- `database/migrations/009_marketing_unsubscribe.sql`
+- `database/migrations/010_referral_reward_fulfilment.sql`
+- `database/migrations/011_advertising_placements_and_events.sql`
+- `database/migrations/012_customer_watchlists_and_alert_preferences.sql`
+- `database/migrations/013_match_alert_worker_state.sql`
+- `database/migrations/014_pending_alerts_quiet_hours.sql`
+- `database/migrations/015_user_saved_prediction_history.sql`
+
+Verify all 15 migrations are applied in order and confirm `/ready` returns `status: ready`. Do not apply these migrations to production as part of this runbook.
+
+Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
+
+After applying migration 003, create the first administrator only by inserting the UUID of a trusted staging Supabase Auth user into `kfi_admin_users`. Example SQL (replace the placeholder with the authenticated user's UUID):
+
+```sql
+INSERT INTO kfi_admin_users (user_id, role, status)
+VALUES ('<AUTH-USER-UUID>', 'super_admin', 'active');
+```
+
+Do not expose administrator role assignment through public registration. Sign in with that account and open `/admin`. The console manages subscription records, transaction visibility, advert campaign records and service-catalogue settings. Advert delivery/impression tracking and live provider payments are separate integrations; the admin console does not imply those are active.
+
+The staging project may initially have no fixture or prediction records. An empty state is expected until a staging ingestion process has populated it.
+
+## 2. Render API service
+
+Create a new Render Web Service from this repository.
+
+- Branch: `development`
+- Root directory: repository root (`.`) so the API can import the shared `src/kfi` modelling package
+- Runtime: Python
+- Build command: `pip install -r api/requirements.txt`
+- Start command: `PYTHONPATH=api:. uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Health check path: `/health`
+
+Set these environment variables in Render:
+
+- `DATABASE_URL`: staging Supabase PostgreSQL connection string
+- `SUPABASE_URL`: staging Supabase Project URL
+- `SUPABASE_ANON_KEY`: staging anon/public key
+- `ALLOWED_ORIGINS`: exact Vercel staging origin, without a trailing slash
+- `WEB_BASE_URL`: exact Vercel staging origin
+- `PAYMENTS_ENABLED`: `false`
+- `APP_VERSION`: `staging`
+
+Leave all Pesapal credentials and IPN settings unset. Do not add production secrets to the staging service.
+
+After deploy, verify `https://<render-service>.onrender.com/health` returns HTTP 200 and a JSON status of `ok`.
+
+## 3. Vercel web project
+
+Import the same repository into Vercel.
+
+- Framework preset: Next.js
+- Root directory: `web`
+- Production branch: do not change it; use a Preview deployment from `development`
+- Build command: default Next.js build
+- Install command: `npm ci`
+
+Set these Preview environment variables:
+
+- `NEXT_PUBLIC_KFI_API_URL`: Render staging API URL, without a trailing slash
+- `NEXT_PUBLIC_SUPABASE_URL`: staging Supabase Project URL
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`: staging anon/public key
+
+Do not set production environment variables for this preview. Redeploy the preview after setting variables.
+
+Once the Vercel preview URL is available, add that exact origin to Render's `ALLOWED_ORIGINS`, and add the preview URL plus its authentication callback URLs to Supabase Auth URL Configuration. Redeploy the API after changing CORS.
+
+## 4. Smoke tests
+
+Run these checks against staging only:
+
+1. Open `/health` on the API and confirm HTTP 200.
+2. Open the Vercel preview and check the landing page at desktop and mobile widths.
+3. Register a new staging test account and sign in/out.
+4. Open Fixtures, Predictions, Performance and Coverage. Empty-data states are acceptable if staging has not been seeded; API errors are not.
+5. Open a fixture's Match Centre when fixture data is present.
+6. Confirm a non-subscriber cannot access `/premium/predictions` data.
+7. Confirm no checkout is enabled and no payment provider is contacted.
+8. Inspect Render and Vercel logs for CORS, authentication, database, or runtime errors.
+
+## 5. Staging data
+
+Only after the staging API, database and authentication checks pass, configure a staging-only fixture refresh process. Use a separate staging database URL and provider credentials. Never point staging ingestion at the production database.
+
+## Security and release gates
+
+- Keep `PAYMENTS_ENABLED=false`.
+- Do not commit secrets or paste credentials into GitHub issues, chat, or source files.
+- Do not run SQL migrations against production as part of staging setup.
+- Do not merge the draft pull request or change the production domain during staging.
+- Do not describe the app as production-ready until browser testing, authorization checks, data ingestion, monitoring and payment sandbox testing have passed.

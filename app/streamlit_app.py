@@ -77,7 +77,7 @@ def fetch_team_crest_registry(competition_seasons):
 from kfi.models import (
     predict_match, walk_forward_backtest, walk_forward_model_comparison,
     reliability_table, calibrate_multiclass_holdout, prior_fixture_mask,
-    calculate_elo_ratings
+    calculate_elo_ratings, MODEL_VERSION, walk_forward_market_backtest
 )
 from kfi.competition import build_competition_table, build_team_match_history, team_form_summary
 from kfi.team_identity import (apply_team_aliases, build_team_registry, find_name_collisions,
@@ -240,7 +240,7 @@ def build_prediction_record(fixture, forecast, source):
         "prediction_id": str(uuid.uuid4()),
         "fixture_id": int(fixture["fixture_id"]),
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "model_version": "kfi-poisson-elo-dc-v1",
+        "model_version": str(forecast.get("model_version", MODEL_VERSION)),
         "source": source,
         "data_source": fixture.get("data_source", "legacy-or-unknown"),
         "source_url": fixture.get("source_url", ""),
@@ -261,6 +261,10 @@ def build_prediction_record(fixture, forecast, source):
         "expected_away_goals": float(forecast["away_xg_model"]),
         "history_n": int(forecast.get("history_n", 0)),
         "model_status": str(forecast.get("model_status", "")),
+        "model_family": str(forecast.get("model_family", "")),
+        "calibration_status": str(forecast.get("calibration_status", "unknown")),
+        "training_cutoff": forecast.get("training_cutoff"),
+        "market_availability": forecast.get("market_availability", {}),
     }
 
 
@@ -818,6 +822,13 @@ elif page == "Prediction centre":
         if selected_match.get("league_logo"):
             render_remote_logo(selected_match.get("league_logo"), width=34)
         st.caption(f"{selected_match.get('league', 'Competition')} · {selected_match.get('country', '')} · {format_fixture_kickoff(selected_match)}")
+        cutoff_label = forecast.get("training_cutoff") or "not available"
+        st.caption(
+            f"Model {forecast.get('model_version', MODEL_VERSION)} · "
+            f"{forecast.get('model_family', 'model specification unavailable')} · "
+            f"training data through {cutoff_label} · "
+            "probabilities are not calibrated"
+        )
         if len(prior_matches) < 30:
             st.warning(f"Limited historical sample: {len(prior_matches)} earlier matches from this competition. Treat estimates as exploratory.")
         elif len(prior_matches) < 100:
@@ -1993,6 +2004,38 @@ elif page == "Model validation":
             st.download_button("Download backtest results",predictions.to_csv(index=False),file_name="kfi_walk_forward_backtest.csv",mime="text/csv")
     else:
         st.info("Run the backtest to calculate metrics. A meaningful evaluation requires sufficient chronological match history.")
+
+    st.markdown("### Goal and BTTS market validation")
+    st.caption("Binary market probabilities are evaluated on the same chronological, competition-specific prior-history principle. These results are separate from 1X2 scores.")
+    if st.button("Evaluate goals and BTTS markets", key="run_market_backtest"):
+        with st.spinner("Evaluating goal and BTTS probabilities…"):
+            market_summary, market_forecasts, market_error = walk_forward_market_backtest(
+                completed, max_test=max_test
+            )
+        st.session_state["kfi_market_backtest_summary"] = market_summary
+        st.session_state["kfi_market_backtest_forecasts"] = market_forecasts
+        st.session_state["kfi_market_backtest_error"] = market_error
+    market_summary = st.session_state.get("kfi_market_backtest_summary")
+    market_forecasts = st.session_state.get("kfi_market_backtest_forecasts")
+    market_error = st.session_state.get("kfi_market_backtest_error")
+    if market_error:
+        st.warning(market_error)
+    elif market_summary is not None and not market_summary.empty:
+        st.dataframe(
+            market_summary.style.format({
+                "brier": "{:.4f}", "log_loss": "{:.4f}",
+                "accuracy": "{:.1%}", "mean_probability": "{:.1%}",
+                "observed_rate": "{:.1%}",
+            }),
+            hide_index=True, use_container_width=True
+        )
+        if market_forecasts is not None and not market_forecasts.empty:
+            st.download_button(
+                "Download goal and BTTS market backtest",
+                market_forecasts.to_csv(index=False),
+                file_name="kfi_goal_btts_market_backtest.csv",
+                mime="text/csv",
+            )
 
 elif page == "Model performance":
     st.markdown('<div class="kfi-eyebrow">RESEARCH & VALIDATION / PROBABILITY QUALITY</div>', unsafe_allow_html=True)

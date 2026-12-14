@@ -1,6 +1,8 @@
 from pathlib import Path
 import json
+import hashlib
 import os
+from datetime import datetime, timezone
 import threading
 import time
 
@@ -137,17 +139,58 @@ def _merge_fixture_frames(old, incoming):
 
             rank = {"datetime": 3, "local_time_timezone_unknown": 2, "date": 1}
             keyed = merged.loc[keyed_mask].copy()
-            keyed["_precision_rank"] = keyed.get(
-                "kickoff_precision", pd.Series("", index=keyed.index)
-            ).map(rank).fillna(0)
-            keyed = keyed.sort_values("_precision_rank", kind="stable").drop_duplicates(
-                "match_key", keep="last"
-            )
-            keyed["data_sources"] = keyed["match_key"].map(lambda key: provenance[key][0])
-            keyed["source_urls"] = keyed["match_key"].map(lambda key: provenance[key][1])
-            keyed["retrieved_at_utc"] = keyed["match_key"].map(lambda key: provenance[key][2])
+            merged_rows = []
+            for match_key, group in keyed.groupby("match_key", sort=False):
+                group = group.copy()
+                group["_precision_rank"] = group.get(
+                    "kickoff_precision", pd.Series("", index=group.index)
+                ).map(rank).fillna(0)
+                group = group.sort_values("_precision_rank", kind="stable")
+                records = group.drop(columns="_precision_rank").to_dict(orient="records")
+                best = dict(records[-1])
+                secondary = records[-2::-1]
+
+                # Enrich the selected row with non-empty metadata from every
+                # provider record, rather than losing country/season on a
+                # higher-precision but metadata-poor record.
+                metadata_fields = (
+                    "country", "season", "league", "round", "venue",
+                    "kickoff_time_local", "kickoff_timezone", "home_logo",
+                    "away_logo", "league_logo", "country_flag",
+                )
+                for field in metadata_fields:
+                    if best.get(field) in (None, ""):
+                        for candidate in secondary:
+                            if candidate.get(field) not in (None, ""):
+                                best[field] = candidate[field]
+                                break
+
+                finished_statuses = {"FT", "AET", "PEN"}
+                finished = next((
+                    row for row in reversed(records)
+                    if str(row.get("status") or "").upper() in finished_statuses
+                    and row.get("home_goals") is not None
+                    and row.get("away_goals") is not None
+                ), None)
+                if finished is not None:
+                    best["status"] = finished["status"]
+                    best["home_goals"] = finished["home_goals"]
+                    best["away_goals"] = finished["away_goals"]
+                else:
+                    for field in ("home_goals", "away_goals"):
+                        if best.get(field) is None:
+                            for candidate in secondary:
+                                if candidate.get(field) is not None:
+                                    best[field] = candidate[field]
+                                    break
+
+                best["data_sources"] = provenance[match_key][0]
+                best["source_urls"] = provenance[match_key][1]
+                best["retrieved_at_utc"] = provenance[match_key][2]
+                merged_rows.append(best)
+            keyed = pd.DataFrame(merged_rows)
             merged = pd.concat(
-                [merged.loc[~keyed_mask], keyed.drop(columns="_precision_rank")],
+                [merged.loc[~keyed_mask], keyed],
                 ignore_index=True,
             )
     return merged
@@ -314,42 +357,168 @@ def load_prediction_records():
 
 
 def reconcile_prediction_records(fixtures):
-    """Attach completed scores to saved forecasts; never infer results for unfinished fixtures."""
+    """Settle completed match outcomes and supported goal markets in the forecast ledger."""
     ledger = load_prediction_records()
     if ledger.empty or fixtures is None or fixtures.empty:
         return 0
     required = {"fixture_id", "status", "home_goals", "away_goals"}
     if not required.issubset(fixtures.columns):
         return 0
-    results = fixtures[list(required)].copy()
+
+    # Keep optional match-stat columns so additional markets can be settled only
+    # when the provider actually supplied the corresponding observations.
+    optional_stats = [
+        column for column in (
+            "home_corners", "away_corners", "home_yellow_cards",
+            "away_yellow_cards", "home_red_cards", "away_red_cards",
+        ) if column in fixtures.columns
+    ]
+    result_columns = ["fixture_id", "status", "home_goals", "away_goals", *optional_stats]
+    results = fixtures[result_columns].copy()
     results["fixture_id"] = pd.to_numeric(results["fixture_id"], errors="coerce")
-    results["home_goals"] = pd.to_numeric(results["home_goals"], errors="coerce")
-    results["away_goals"] = pd.to_numeric(results["away_goals"], errors="coerce")
+    for column in ("home_goals", "away_goals", *optional_stats):
+        results[column] = pd.to_numeric(results[column], errors="coerce")
     results["status"] = results["status"].astype(str).str.upper()
     results = results[
         results["status"].isin(["FT", "AET", "PEN"])
+        & results["fixture_id"].notna()
         & results["home_goals"].notna()
         & results["away_goals"].notna()
     ].drop_duplicates("fixture_id", keep="last")
     if results.empty:
         return 0
+
     ledger["fixture_id"] = pd.to_numeric(ledger["fixture_id"], errors="coerce")
-    before = ledger.get("actual_home_goals", pd.Series(index=ledger.index, dtype=float)).notna()
-    merged = ledger.drop(columns=["actual_home_goals", "actual_away_goals", "actual_1x2",
-                                  "actual_over_2_5", "actual_btts_yes"], errors="ignore")
-    merged = merged.merge(results[["fixture_id", "home_goals", "away_goals"]],
-                          on="fixture_id", how="left")
+    actual_columns = [
+        column for column in ledger.columns
+        if column.startswith("actual_")
+    ]
+    previous_by_prediction = {}
+    for _, old_row in ledger.iterrows():
+        prediction_id = old_row.get("prediction_id")
+        if prediction_id is not None:
+            previous_by_prediction[str(prediction_id)] = {
+                key: old_row.get(key) for key in actual_columns
+                if pd.notna(old_row.get(key))
+            }
+    merged = ledger.drop(columns=actual_columns, errors="ignore").merge(
+        results.drop(columns=["status"]), on="fixture_id", how="left"
+    )
     settled = merged["home_goals"].notna() & merged["away_goals"].notna()
-    merged["actual_home_goals"] = merged["home_goals"].where(settled)
-    merged["actual_away_goals"] = merged["away_goals"].where(settled)
+    home, away = merged["home_goals"], merged["away_goals"]
+    total = home + away
+
+    merged["actual_home_goals"] = home.where(settled)
+    merged["actual_away_goals"] = away.where(settled)
+    merged["actual_total_goals"] = total.where(settled)
     merged["actual_1x2"] = pd.Series(pd.NA, index=merged.index, dtype="object")
-    merged.loc[settled & (merged["home_goals"] > merged["away_goals"]), "actual_1x2"] = "Home"
-    merged.loc[settled & (merged["home_goals"] == merged["away_goals"]), "actual_1x2"] = "Draw"
-    merged.loc[settled & (merged["home_goals"] < merged["away_goals"]), "actual_1x2"] = "Away"
-    merged["actual_over_2_5"] = ((merged["home_goals"] + merged["away_goals"]) > 2.5).where(settled)
-    merged["actual_btts_yes"] = ((merged["home_goals"] > 0) & (merged["away_goals"] > 0)).where(settled)
-    merged = merged.drop(columns=["home_goals", "away_goals"], errors="ignore")
-    newly_settled = int((settled & ~before.reindex(merged.index, fill_value=False)).sum())
+    merged.loc[settled & (home > away), "actual_1x2"] = "Home"
+    merged.loc[settled & (home == away), "actual_1x2"] = "Draw"
+    merged.loc[settled & (home < away), "actual_1x2"] = "Away"
+    merged["actual_double_chance_1x"] = merged["actual_1x2"].isin(["Home", "Draw"]).where(settled)
+    merged["actual_double_chance_x2"] = merged["actual_1x2"].isin(["Draw", "Away"]).where(settled)
+    merged["actual_double_chance_12"] = merged["actual_1x2"].isin(["Home", "Away"]).where(settled)
+    merged["actual_btts_yes"] = ((home > 0) & (away > 0)).where(settled)
+    merged["actual_btts_no"] = ((home == 0) | (away == 0)).where(settled)
+    merged["actual_correct_score"] = (
+        home.astype("Int64").astype("string") + "-" +
+        away.astype("Int64").astype("string")
+    ).where(settled)
+
+    for threshold in (0.5, 1.5, 2.5, 3.5, 4.5, 5.5):
+        suffix = str(threshold).replace(".", "_")
+        merged[f"actual_over_{suffix}"] = (total > threshold).where(settled)
+        merged[f"actual_under_{suffix}"] = (total < threshold).where(settled)
+
+    if {"home_corners", "away_corners"}.issubset(merged.columns):
+        corners = merged["home_corners"] + merged["away_corners"]
+        corners_settled = settled & merged["home_corners"].notna() & merged["away_corners"].notna()
+        merged["actual_total_corners"] = corners.where(corners_settled)
+    if {"home_yellow_cards", "away_yellow_cards"}.issubset(merged.columns):
+        yellows = merged["home_yellow_cards"] + merged["away_yellow_cards"]
+        cards_settled = settled & merged["home_yellow_cards"].notna() & merged["away_yellow_cards"].notna()
+        merged["actual_total_yellow_cards"] = yellows.where(cards_settled)
+    if {"home_red_cards", "away_red_cards"}.issubset(merged.columns):
+        reds = merged["home_red_cards"] + merged["away_red_cards"]
+        red_settled = settled & merged["home_red_cards"].notna() & merged["away_red_cards"].notna()
+        merged["actual_total_red_cards"] = reds.where(red_settled)
+
+    merged = merged.drop(
+        columns=["home_goals", "away_goals", *optional_stats], errors="ignore"
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    history_events = []
+    newly_settled = 0
+    for index, row in merged.loc[settled].iterrows():
+        prediction_id = str(row.get("prediction_id"))
+        previous = previous_by_prediction.get(prediction_id, {})
+        previous_clean = {
+            key: (None if pd.isna(value) else value)
+            for key, value in previous.items()
+        }
+        # Preserve previously observed optional statistics when a later provider
+        # refresh omits them; absence is not evidence that the actual changed.
+        for key, value in previous_clean.items():
+            if key not in merged.columns:
+                merged[key] = pd.NA
+            if pd.isna(merged.at[index, key]):
+                merged.at[index, key] = value
+        snapshot = {
+            key: (None if pd.isna(merged.at[index, key]) else merged.at[index, key])
+            for key in merged.columns if key.startswith("actual_")
+        }
+        current_clean = {key: value for key, value in snapshot.items() if value is not None}
+        settled_at = (
+            merged.at[index, "settled_at_utc"]
+            if "settled_at_utc" in merged.columns else None
+        )
+        if not previous_clean:
+            event_type = "settled"
+            newly_settled += 1
+            merged.at[index, "settlement_status"] = "settled"
+            if settled_at is None or pd.isna(settled_at):
+                merged.at[index, "settled_at_utc"] = now
+        elif any(
+            previous_clean[key] != current_clean[key]
+            for key in previous_clean.keys() & current_clean.keys()
+        ):
+            event_type = "corrected"
+            merged.at[index, "settlement_status"] = "corrected"
+            if settled_at is None or pd.isna(settled_at):
+                merged.at[index, "settled_at_utc"] = now
+        else:
+            event_type = None
+            current_status = (
+                merged.at[index, "settlement_status"]
+                if "settlement_status" in merged.columns else None
+            )
+            if current_status is None or pd.isna(current_status):
+                merged.at[index, "settlement_status"] = "settled"
+        if event_type:
+            event_payload = {
+                "prediction_id": prediction_id,
+                "fixture_id": str(row.get("fixture_id")),
+                "event_type": event_type,
+                "previous_actuals": previous_clean or None,
+                "current_actuals": snapshot,
+                "source": "fixture_reconciliation",
+                "detected_at_utc": now,
+            }
+            fingerprint = hashlib.sha256(
+                json.dumps(event_payload, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+            event_payload["event_key"] = f"{prediction_id}:{fingerprint}"
+            history_events.append(event_payload)
+    if history_events:
+        history_path = DATA / "settlement_history.csv"
+        prior_history = _read_table(history_path, "kfi_settlement_history")
+        combined_history = pd.concat(
+            [prior_history, pd.DataFrame(history_events)], ignore_index=True
+        ).drop_duplicates("event_key", keep="last")
+        _write_table(
+            combined_history, history_path,
+            "kfi_settlement_history", ["event_key"]
+        )
     _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
     return newly_settled
 

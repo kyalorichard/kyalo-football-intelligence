@@ -5,6 +5,10 @@ import numpy as np
 import pandas as pd
 
 
+MODEL_VERSION = "kfi-poisson-elo-dc-v2-venue"
+MODEL_CALIBRATION_STATUS = "uncalibrated_research_baseline"
+
+
 def _numeric(series):
     return pd.to_numeric(series, errors="coerce").dropna()
 
@@ -127,6 +131,12 @@ def calculate_elo_ratings(history: pd.DataFrame, k_factor: float = 20.0,
 def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
                     as_of=None, half_life_days: float = 365.0,
                     use_elo: bool = True, strength_prior: float = 5.0):
+    """Estimate fixture goal rates from recency-weighted overall and venue form.
+
+    Venue-specific attack/defence rates are shrunk toward each team's overall
+    rates. This prevents a handful of home/away observations dominating the
+    forecast while still recognising venue effects.
+    """
     required = {"home_id", "away_id", "home_goals", "away_goals"}
     if history.empty or not required.issubset(history.columns):
         return 1.35, 1.15
@@ -134,25 +144,64 @@ def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
     if h.empty:
         return 1.35, 1.15
 
+    for column in ("home_id", "away_id", "home_goals", "away_goals"):
+        h[column] = pd.to_numeric(h[column], errors="coerce")
+    h = h.dropna(subset=list(required))
+    if h.empty:
+        return 1.35, 1.15
+
     weights = _date_weights(h, as_of=as_of, half_life_days=half_life_days)
     league_home = _weighted_shrunk_mean(h["home_goals"], weights, 1.35, strength=2.0)
     league_away = _weighted_shrunk_mean(h["away_goals"], weights, 1.15, strength=2.0)
     baseline = max(0.1, (league_home + league_away) / 2.0)
+    prior = max(0.0, float(strength_prior))
 
-    def team_rates(team_id):
-        hm = h["home_id"].to_numpy() == team_id
-        aw = h["away_id"].to_numpy() == team_id
-        team_scored = np.concatenate([h.loc[hm, "home_goals"].to_numpy(dtype=float),
-                                      h.loc[aw, "away_goals"].to_numpy(dtype=float)])
-        team_conceded = np.concatenate([h.loc[hm, "away_goals"].to_numpy(dtype=float),
-                                        h.loc[aw, "home_goals"].to_numpy(dtype=float)])
-        team_weights = np.concatenate([weights[hm], weights[aw]])
-        attack = _weighted_shrunk_mean(team_scored, team_weights, baseline, strength=strength_prior) / baseline
-        defence = _weighted_shrunk_mean(team_conceded, team_weights, baseline, strength=strength_prior) / baseline
+    def team_rates(team_id, venue):
+        home_rows = h["home_id"].to_numpy() == team_id
+        away_rows = h["away_id"].to_numpy() == team_id
+        all_scored = np.concatenate([
+            h.loc[home_rows, "home_goals"].to_numpy(dtype=float),
+            h.loc[away_rows, "away_goals"].to_numpy(dtype=float),
+        ])
+        all_conceded = np.concatenate([
+            h.loc[home_rows, "away_goals"].to_numpy(dtype=float),
+            h.loc[away_rows, "home_goals"].to_numpy(dtype=float),
+        ])
+        all_weights = np.concatenate([weights[home_rows], weights[away_rows]])
+        overall_attack = _weighted_shrunk_mean(
+            all_scored, all_weights, baseline, strength=prior
+        ) / baseline
+        overall_defence = _weighted_shrunk_mean(
+            all_conceded, all_weights, baseline, strength=prior
+        ) / baseline
+
+        selected = home_rows if venue == "home" else away_rows
+        scored_column = "home_goals" if venue == "home" else "away_goals"
+        conceded_column = "away_goals" if venue == "home" else "home_goals"
+        venue_scored = h.loc[selected, scored_column].to_numpy(dtype=float)
+        venue_conceded = h.loc[selected, conceded_column].to_numpy(dtype=float)
+        venue_weights = weights[selected]
+        venue_prior = league_home if venue == "home" else league_away
+        conceded_prior = league_away if venue == "home" else league_home
+        venue_attack = _weighted_shrunk_mean(
+            venue_scored, venue_weights, venue_prior, strength=prior
+        ) / max(venue_prior, 0.1)
+        venue_defence = _weighted_shrunk_mean(
+            venue_conceded, venue_weights, conceded_prior, strength=prior
+        ) / max(conceded_prior, 0.1)
+
+        # Weighted sample size controls how quickly venue estimates replace
+        # the more stable all-venue estimate.
+        effective_n = float(venue_weights.sum())
+        blend = effective_n / (effective_n + max(prior, 1e-9))
+        if prior == 0:
+            blend = 1.0 if effective_n > 0 else 0.0
+        attack = (1.0 - blend) * overall_attack + blend * venue_attack
+        defence = (1.0 - blend) * overall_defence + blend * venue_defence
         return attack, defence
 
-    home_attack, home_defence = team_rates(home_id)
-    away_attack, away_defence = team_rates(away_id)
+    home_attack, home_defence = team_rates(home_id, "home")
+    away_attack, away_defence = team_rates(away_id, "away")
     home_rate = league_home * home_attack * away_defence
     away_rate = league_away * away_attack * home_defence
 
@@ -165,7 +214,6 @@ def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
 
     return (float(np.clip(home_rate, 0.15, 4.5)),
             float(np.clip(away_rate, 0.15, 4.5)))
-
 
 def apply_dixon_coles(matrix: np.ndarray, home_rate: float,
                       away_rate: float, rho: float = -0.05) -> np.ndarray:
@@ -228,39 +276,122 @@ def predict_match(fixture: dict, history: pd.DataFrame,
 
     home_win, draw, away_win = (float(np.tril(matrix, -1).sum()),
                                 float(np.trace(matrix)), float(np.triu(matrix, 1).sum()))
+    outcome_probabilities = np.clip(np.array([home_win, draw, away_win], dtype=float), 1e-12, 1.0)
+    outcome_probabilities /= outcome_probabilities.sum()
+    normalized_entropy = float(
+        -np.sum(outcome_probabilities * np.log(outcome_probabilities)) / np.log(3.0)
+    )
+    sorted_probabilities = np.sort(outcome_probabilities)
+    distribution_uncertainty = {
+        "normalized_entropy": round(normalized_entropy, 4),
+        "maximum_outcome_probability": round(float(sorted_probabilities[-1]), 4),
+        "top_two_probability_gap": round(float(sorted_probabilities[-1] - sorted_probabilities[-2]), 4),
+        "level": (
+            "high" if normalized_entropy >= 0.90 else
+            "moderate" if normalized_entropy >= 0.70 else "low"
+        ),
+        "interpretation": (
+            "Describes how dispersed the model's 1X2 probability distribution is. "
+            "It is not a confidence interval, calibrated certainty score, or probability of a forecast being correct."
+        ),
+    }
     total_goals = np.add.outer(goals, goals)
     over15, over25, over35 = (float(matrix[total_goals >= k].sum()) for k in (2, 3, 4))
     btts = float(matrix[np.outer(goals > 0, goals > 0)].sum())
     score_candidates = sorted(
         ((int(i), int(j), float(matrix[i, j])) for i in range(12) for j in range(12)),
         key=lambda item: item[2], reverse=True)[:5]
+    over_lines = {
+        f"over_{line}_5": float(matrix[total_goals >= threshold].sum())
+        for line, threshold in ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6))
+    }
+    under_lines = {
+        key.replace("over_", "under_", 1): 1.0 - probability
+        for key, probability in over_lines.items()
+    }
+    top_score_details = [
+        {"score": f"{home}-{away}", "home_goals": home, "away_goals": away,
+         "probability": probability}
+        for home, away, probability in score_candidates
+    ]
+    valid_history = history.dropna(subset=["home_goals", "away_goals"]).copy() if {"home_goals", "away_goals"}.issubset(history.columns) else pd.DataFrame()
+    home_sample = int(((valid_history["home_id"] == home_id) | (valid_history["away_id"] == home_id)).sum()) if not valid_history.empty and {"home_id", "away_id"}.issubset(valid_history.columns) else 0
+    away_sample = int(((valid_history["home_id"] == away_id) | (valid_history["away_id"] == away_id)).sum()) if not valid_history.empty and {"home_id", "away_id"}.issubset(valid_history.columns) else 0
+    if len(valid_history) >= 150 and min(home_sample, away_sample) >= 12:
+        evidence_level = "strong"
+    elif len(valid_history) >= 60 and min(home_sample, away_sample) >= 6:
+        evidence_level = "moderate"
+    else:
+        evidence_level = "limited"
+    evidence = {
+        "level": evidence_level,
+        "competition_matches": int(len(valid_history)),
+        "home_team_matches": home_sample,
+        "away_team_matches": away_sample,
+        "minimum_team_sample": int(min(home_sample, away_sample)),
+        "interpretation": (
+            "Evidence coverage only; this is not a calibrated probability of being correct."
+        ),
+    }
     result = {
         **fixture, "home_xg_model": round(home_rate, 3), "away_xg_model": round(away_rate, 3),
         "home_win": home_win, "draw": draw, "away_win": away_win,
+        "probability_uncertainty": distribution_uncertainty,
+        **over_lines, **under_lines,
         "over_1_5": over15, "over_2_5": over25, "over_3_5": over35,
         "under_2_5": 1-over25, "under_3_5": 1-over35, "btts_yes": btts, "btts_no": 1-btts,
         "home_or_draw": home_win+draw, "away_or_draw": away_win+draw,
         "home_or_away": home_win+away_win,
         "top_scores": ", ".join(f"{i}-{j} ({p:.1%})" for i,j,p in score_candidates),
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
-        "score_matrix": matrix.tolist(), "history_n": int(len(history)),
+        "top_score_candidates": top_score_details,
+        "score_matrix": matrix.tolist(), "history_n": int(len(history)), "evidence_quality": evidence,
+        "model_version": MODEL_VERSION,
+        "model_family": (
+            "time-decayed team strengths"
+            + (" + Elo" if use_elo else "")
+            + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson")
+            + " goals"
+        ),
+        "calibration_status": MODEL_CALIBRATION_STATUS,
+        "training_cutoff": (
+            str(pd.to_datetime(history["date"], format="mixed", errors="coerce", utc=True).max())
+            if "date" in history and pd.to_datetime(history["date"], format="mixed", errors="coerce", utc=True).notna().any()
+            else None
+        ),
         "dixon_coles_rho": float(dixon_coles_rho),
-        "model_status": ("Time-decayed team strengths" + (" + Elo" if use_elo else "") + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson") + "; parameters provisional; not calibrated"),
+        "model_status": ("Evidence: " + evidence_level + "; time-decayed venue-aware team strengths" + (" + Elo" if use_elo else "") + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson") + "; parameters provisional; not calibrated"),
     }
     corners, yellows, reds = (_count_markets(stat_history, name)
                                for name in ("corners", "yellow_cards", "red_cards"))
+    result["market_availability"] = {
+        "1x2": True, "goals": True, "btts": True, "double_chance": True,
+        "correct_score": True, "corners": corners is not None,
+        "yellow_cards": yellows is not None, "red_cards": reds is not None,
+    }
     result.update({
         "expected_corners": corners["mean"] if corners else None,
         "corners_model_family": corners["family"] if corners else "Insufficient data",
+        "corners_over_7_5": _count_survival(corners, 7) if corners else None,
         "corners_over_8_5": _count_survival(corners, 8) if corners else None,
         "corners_over_9_5": _count_survival(corners, 9) if corners else None,
         "corners_over_10_5": _count_survival(corners, 10) if corners else None,
+        "corners_over_11_5": _count_survival(corners, 11) if corners else None,
+        "corners_under_8_5": 1 - _count_survival(corners, 8) if corners else None,
+        "corners_under_9_5": 1 - _count_survival(corners, 9) if corners else None,
         "expected_yellow_cards": yellows["mean"] if yellows else None,
         "cards_model_family": yellows["family"] if yellows else "Insufficient data",
+        "yellow_over_1_5": _count_survival(yellows, 1) if yellows else None,
         "yellow_over_2_5": _count_survival(yellows, 2) if yellows else None,
         "yellow_over_3_5": _count_survival(yellows, 3) if yellows else None,
         "yellow_over_4_5": _count_survival(yellows, 4) if yellows else None,
+        "yellow_over_5_5": _count_survival(yellows, 5) if yellows else None,
+        "yellow_under_3_5": 1 - _count_survival(yellows, 3) if yellows else None,
+        "yellow_under_4_5": 1 - _count_survival(yellows, 4) if yellows else None,
         "expected_red_cards": reds["mean"] if reds else None,
+        "red_cards_model_family": reds["family"] if reds else "Insufficient data",
+        "red_over_0_5": _count_survival(reds, 0) if reds else None,
+        "red_over_1_5": _count_survival(reds, 1) if reds else None,
     })
     return result
 
@@ -307,6 +438,159 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
     }
     return report, predictions
 
+
+
+
+def season_holdout_backtest(completed: pd.DataFrame, holdout_season: str | None = None,
+                            minimum_train: int = 30, max_test: int | None = None):
+    """Evaluate one fully held-out season using only earlier-season, same-competition history.
+
+    No fixtures from the held-out season enter training, including earlier dates
+    within that season. If no season is supplied, the season with the latest
+    observed fixture date is selected. Results are descriptive and uncalibrated.
+    """
+    required = {"date", "season", "league_id", "fixture_id", "home_id", "away_id",
+                "home_goals", "away_goals"}
+    empty = pd.DataFrame()
+    if completed is None or completed.empty or not required.issubset(completed.columns):
+        return {"n_test": 0, "message": "Required date, season, competition and result fields are unavailable."}, empty, empty
+    data = completed.copy()
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
+    data["season"] = data["season"].astype("string").str.strip()
+    data = data.dropna(subset=list(required)).copy()
+    data = data[(data["season"] != "") & (data["season"].str.lower() != "nan")]
+    data = data.sort_values("date", kind="stable")
+    if data.empty:
+        return {"n_test": 0, "message": "No completed fixtures have valid season labels."}, empty, empty
+
+    if holdout_season is None:
+        latest_date = data["date"].max()
+        holdout_season = str(data.loc[data["date"] == latest_date, "season"].iloc[-1])
+    holdout = data[data["season"].astype(str) == str(holdout_season)].copy()
+    if holdout.empty:
+        return {"n_test": 0, "holdout_season": str(holdout_season),
+                "message": "The requested holdout season is not present in the dataset."}, empty, empty
+
+    holdout_start = holdout["date"].min()
+    historical = data[(data["date"] < holdout_start)
+                      & (data["season"].astype(str) != str(holdout_season))]
+    if historical.empty:
+        return {"n_test": 0, "holdout_season": str(holdout_season),
+                "message": "No earlier-season training history is available."}, empty, empty
+
+    records = []
+    targets = holdout.sort_values("date", kind="stable")
+    if max_test is not None:
+        targets = targets.tail(max(0, int(max_test)))
+    for row in targets.itertuples(index=False):
+        train = historical[historical["league_id"] == row.league_id]
+        if len(train) < minimum_train:
+            continue
+        forecast = predict_match(row._asdict(), train, None)
+        actual = 0 if row.home_goals > row.away_goals else (1 if row.home_goals == row.away_goals else 2)
+        probabilities = np.clip(
+            np.array([forecast["home_win"], forecast["draw"], forecast["away_win"]]),
+            1e-12, 1.0
+        )
+        probabilities /= probabilities.sum()
+        onehot = np.eye(3)[actual]
+        records.append({
+            "date": row.date, "season": str(holdout_season), "league_id": row.league_id,
+            "fixture_id": row.fixture_id,
+            "home_team": getattr(row, "home_team", ""),
+            "away_team": getattr(row, "away_team", ""),
+            "actual": ["Home", "Draw", "Away"][actual],
+            "predicted": ["Home", "Draw", "Away"][int(np.argmax(probabilities))],
+            "p_home": probabilities[0], "p_draw": probabilities[1], "p_away": probabilities[2],
+            "brier": float(np.mean((probabilities - onehot) ** 2)),
+            "log_loss": float(-np.log(probabilities[actual])),
+            "correct": int(np.argmax(probabilities) == actual),
+            "training_n": int(len(train)),
+        })
+    forecasts = pd.DataFrame(records)
+    if forecasts.empty:
+        return {"n_test": 0, "holdout_season": str(holdout_season),
+                "training_seasons": sorted(historical["season"].astype(str).unique().tolist()),
+                "message": f"No holdout fixtures had at least {minimum_train} earlier-season matches in their competition."}, forecasts, empty
+
+    by_competition = forecasts.groupby("league_id", sort=False).agg(
+        n_test=("fixture_id", "nunique"), brier=("brier", "mean"),
+        log_loss=("log_loss", "mean"), accuracy=("correct", "mean"),
+        training_n=("training_n", "max")
+    ).reset_index()
+    report = {
+        "n_test": int(forecasts["fixture_id"].nunique()),
+        "holdout_season": str(holdout_season),
+        "training_seasons": sorted(historical["season"].astype(str).unique().tolist()),
+        "period_start": str(forecasts["date"].min()),
+        "period_end": str(forecasts["date"].max()),
+        "brier": float(forecasts["brier"].mean()),
+        "log_loss": float(forecasts["log_loss"].mean()),
+        "accuracy": float(forecasts["correct"].mean()),
+        "competition_count": int(forecasts["league_id"].nunique()),
+        "method": "Season holdout; training restricted to earlier seasons and same competition; no within-holdout-season training.",
+        "calibration_status": MODEL_CALIBRATION_STATUS,
+    }
+    return report, forecasts, by_competition
+
+
+def walk_forward_market_backtest(completed: pd.DataFrame, max_test: int = 150,
+                                 minimum_train: int = 30):
+    """Evaluate goal-total and BTTS probabilities on strictly prior fixtures."""
+    required = {"date", "league_id", "fixture_id", "home_id", "away_id",
+                "home_goals", "away_goals"}
+    if completed is None or completed.empty or not required.issubset(completed.columns):
+        return pd.DataFrame(), pd.DataFrame(), "Required historical fields are unavailable."
+    data = completed.copy()
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
+    data = data.dropna(subset=list(required)).sort_values("date", kind="stable")
+    if len(data) <= minimum_train:
+        return pd.DataFrame(), pd.DataFrame(), f"Need more than {minimum_train} completed matches."
+
+    market_specs = [
+        ("Over 1.5 goals", "over_1_5", lambda h, a: int(h + a >= 2)),
+        ("Over 2.5 goals", "over_2_5", lambda h, a: int(h + a >= 3)),
+        ("Over 3.5 goals", "over_3_5", lambda h, a: int(h + a >= 4)),
+        ("BTTS Yes", "btts_yes", lambda h, a: int(h > 0 and a > 0)),
+    ]
+    records = []
+    for row in data.tail(max_test).itertuples(index=False):
+        row_data = row._asdict()
+        train = data[
+            (data.league_id == row.league_id)
+            & prior_fixture_mask(data, row_data)
+            & (data.fixture_id != row.fixture_id)
+        ]
+        if len(train) < minimum_train:
+            continue
+        forecast = predict_match(row_data, train, None)
+        for market, probability_column, outcome_fn in market_specs:
+            probability = float(np.clip(forecast[probability_column], 1e-9, 1 - 1e-9))
+            actual = outcome_fn(int(row.home_goals), int(row.away_goals))
+            records.append({
+                "date": row.date, "fixture_id": row.fixture_id,
+                "league_id": row.league_id, "market": market,
+                "home_team": getattr(row, "home_team", ""),
+                "away_team": getattr(row, "away_team", ""),
+                "probability": probability, "actual": actual,
+                "brier": float((probability - actual) ** 2),
+                "log_loss": float(-np.log(probability if actual else 1 - probability)),
+                "correct": int((probability >= 0.5) == bool(actual)),
+            })
+    forecasts = pd.DataFrame(records)
+    if forecasts.empty:
+        return pd.DataFrame(), forecasts, "No test fixtures had sufficient prior same-competition history."
+    summary = forecasts.groupby("market", sort=False).agg(
+        n_test=("fixture_id", "nunique"),
+        brier=("brier", "mean"),
+        log_loss=("log_loss", "mean"),
+        accuracy=("correct", "mean"),
+        mean_probability=("probability", "mean"),
+        observed_rate=("actual", "mean"),
+        period_start=("date", "min"),
+        period_end=("date", "max"),
+    ).reset_index()
+    return summary, forecasts, None
 
 
 def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
@@ -467,20 +751,67 @@ def apply_binary_calibrator(probabilities, calibrator: dict):
 
 def calibrate_multiclass_holdout(predictions: pd.DataFrame, method: str = "platt",
                                  calibration_fraction: float = 0.7):
-    """Chronologically fit one-vs-rest calibrators on earlier rows and evaluate later rows."""
+    """Fit on earlier kickoff timestamps and evaluate on strictly later timestamps.
+
+    Rows sharing a timestamp are kept together so simultaneous fixtures cannot
+    leak across the calibration/holdout boundary.
+    """
     if predictions is None or predictions.empty:
         raise ValueError("No walk-forward predictions are available.")
-    data = predictions.sort_values("date").reset_index(drop=True).copy()
-    split = int(round(len(data) * calibration_fraction))
-    if split < 20 or len(data) - split < 10:
-        raise ValueError("Need at least 20 calibration rows and 10 later holdout rows.")
+    if not 0 < calibration_fraction < 1:
+        raise ValueError("calibration_fraction must be between 0 and 1.")
+
+    required = {"date", "actual", "p_home", "p_draw", "p_away"}
+    missing = required.difference(predictions.columns)
+    if missing:
+        raise ValueError(f"Missing calibration fields: {', '.join(sorted(missing))}.")
+
+    data = predictions.copy()
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
+    for column in ("actual", "p_home", "p_draw", "p_away"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data = data.dropna(subset=list(required)).copy()
+    data = data[data["actual"].isin([0, 1, 2])]
+    probability_columns = ["p_home", "p_draw", "p_away"]
+    probability_values = data[probability_columns].to_numpy(dtype=float)
+    valid_probabilities = (
+        np.isfinite(probability_values).all(axis=1)
+        & (probability_values >= 0).all(axis=1)
+        & (probability_values <= 1).all(axis=1)
+        & (probability_values.sum(axis=1) > 0)
+    )
+    data = data.loc[valid_probabilities].copy()
+    if data.empty:
+        raise ValueError("No rows contain valid dates, outcomes and probabilities.")
+
+    data = data.sort_values("date", kind="stable").reset_index(drop=True)
+    # Split only between distinct timestamps. This prevents simultaneous
+    # fixtures (including date-only source records) entering both partitions.
+    group_sizes = data.groupby("date", sort=True).size()
+    cumulative = group_sizes.cumsum().to_numpy()
+    target_split = int(round(len(data) * calibration_fraction))
+    candidates = cumulative[(cumulative >= 20) & ((len(data) - cumulative) >= 10)]
+    if len(candidates) == 0:
+        raise ValueError(
+            "Need at least 20 calibration rows and 10 later holdout rows, "
+            "with a timestamp boundary between the two periods."
+        )
+    split = int(candidates[np.argmin(np.abs(candidates - target_split))])
     calibration, holdout = data.iloc[:split], data.iloc[split:].copy()
-    columns = ["p_home", "p_draw", "p_away"]
+    if not calibration["date"].max() < holdout["date"].min():
+        raise ValueError("Calibration and holdout timestamps must not overlap.")
+
+    raw_calibration = calibration[probability_columns].to_numpy(dtype=float)
+    raw_calibration = np.clip(raw_calibration, 0.0, None)
+    raw_calibration /= raw_calibration.sum(axis=1, keepdims=True)
     calibrators = []
-    for class_id, column in enumerate(columns):
+    for class_id in range(3):
         y = (calibration["actual"].astype(int).to_numpy() == class_id).astype(int)
-        calibrators.append(fit_binary_calibrator(y, calibration[column].to_numpy(), method))
-    raw = holdout[columns].to_numpy(dtype=float)
+        calibrators.append(fit_binary_calibrator(y, raw_calibration[:, class_id], method))
+
+    raw = holdout[probability_columns].to_numpy(dtype=float)
+    raw = np.clip(raw, 0.0, None)
+    raw /= raw.sum(axis=1, keepdims=True)
     calibrated = np.column_stack([
         apply_binary_calibrator(raw[:, i], calibrators[i]) for i in range(3)
     ])
@@ -492,13 +823,64 @@ def calibrate_multiclass_holdout(predictions: pd.DataFrame, method: str = "platt
     holdout["calibrated_brier"] = np.mean((calibrated - onehot) ** 2, axis=1)
     holdout["raw_log_loss"] = -np.log(np.clip(raw[np.arange(len(actual)), actual], 1e-12, 1))
     holdout["calibrated_log_loss"] = -np.log(np.clip(calibrated[np.arange(len(actual)), actual], 1e-12, 1))
-    for i, column in enumerate(columns):
+    for i, column in enumerate(probability_columns):
         holdout[f"cal_{column}"] = calibrated[:, i]
     report = {
         "method": method, "calibration_n": len(calibration), "holdout_n": len(holdout),
+        "calibration_end": str(calibration["date"].max()),
+        "holdout_start": str(holdout["date"].min()),
         "raw_brier": float(holdout["raw_brier"].mean()),
         "calibrated_brier": float(holdout["calibrated_brier"].mean()),
         "raw_log_loss": float(holdout["raw_log_loss"].mean()),
         "calibrated_log_loss": float(holdout["calibrated_log_loss"].mean()),
     }
     return report, holdout, calibrators
+
+
+def paired_model_comparison(forecasts: pd.DataFrame) -> pd.DataFrame:
+    """Compare model variants on the exact intersection of evaluated fixtures."""
+    required = {"model", "fixture_id", "brier", "log_loss", "correct"}
+    if forecasts is None or forecasts.empty or not required.issubset(forecasts.columns):
+        return pd.DataFrame()
+    data = forecasts[list(required)].copy()
+    data["model"] = data["model"].astype(str)
+    data = data.dropna(subset=["model", "fixture_id", "brier", "log_loss", "correct"])
+    if data.empty:
+        return pd.DataFrame()
+    if data.duplicated(["model", "fixture_id"]).any():
+        raise ValueError("Each model must have at most one forecast per fixture.")
+    models = sorted(data["model"].unique())
+    if len(models) < 2:
+        return pd.DataFrame()
+    fixture_sets = [
+        set(data.loc[data["model"] == model, "fixture_id"].tolist())
+        for model in models
+    ]
+    common_fixtures = set.intersection(*fixture_sets) if fixture_sets else set()
+    if not common_fixtures:
+        return pd.DataFrame()
+    paired = data[data["fixture_id"].isin(common_fixtures)]
+    wide = paired.pivot(
+        index="fixture_id",
+        columns="model",
+        values=["brier", "log_loss", "correct"],
+    )
+    records = []
+    for i, model_a in enumerate(models):
+        for model_b in models[i + 1:]:
+            delta_brier = wide["brier"][model_a] - wide["brier"][model_b]
+            delta_log_loss = wide["log_loss"][model_a] - wide["log_loss"][model_b]
+            delta_accuracy = wide["correct"][model_a] - wide["correct"][model_b]
+            records.append({
+                "model_a": model_a,
+                "model_b": model_b,
+                "n_paired": int(len(common_fixtures)),
+                "mean_delta_brier_a_minus_b": float(delta_brier.mean()),
+                "mean_delta_log_loss_a_minus_b": float(delta_log_loss.mean()),
+                "mean_delta_accuracy_a_minus_b": float(delta_accuracy.mean()),
+                "fixtures_a_lower_brier": int((delta_brier < 0).sum()),
+                "fixtures_b_lower_brier": int((delta_brier > 0).sum()),
+                "fixtures_equal_brier": int((delta_brier == 0).sum()),
+                "comparison_scope": "identical fixture intersection; descriptive paired comparison",
+            })
+    return pd.DataFrame(records)

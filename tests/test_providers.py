@@ -3,10 +3,19 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.providers import OpenFootballClient, FootballDataClient
+from kfi.providers import OpenFootballClient, FootballDataClient, _build_http_session
 
 
 class MultiProviderNormalizationTests(unittest.TestCase):
+    def test_http_session_retries_transient_get_statuses(self):
+        session = _build_http_session(retries=2)
+        retry = session.get_adapter("https://").max_retries
+        self.assertEqual(retry.total, 2)
+        self.assertEqual(set(retry.status_forcelist), {429, 500, 502, 503, 504})
+        self.assertIn("GET", retry.allowed_methods)
+        self.assertTrue(retry.respect_retry_after_header)
+        session.close()
+
     def test_openfootball_preserves_completed_score_and_date_precision(self):
         client = OpenFootballClient()
         payload = {
@@ -94,19 +103,77 @@ class MultiProviderNormalizationTests(unittest.TestCase):
 
     def test_provider_match_key_is_stable_for_same_teams_and_date(self):
         client = OpenFootballClient()
-        payload = {"matches": [{
+        payload = {"name": "Premier League", "matches": [{
             "date": "2026-12-13", "team1": "Arsenal", "team2": "Chelsea",
             "score": {"ft": [2, 1]},
         }]}
         openfootball_row = client._rows(payload, "https://example.test/2026-27/en.1.json")[0]
         football_data_row = FootballDataClient._normalise({
             "id": 9001, "utcDate": "2026-12-13T15:00:00Z", "status": "FINISHED",
-            "competition": {"id": 2021, "code": "PL", "name": "Premier League"},
+            "competition": {"id": 2021, "code": "PL", "name": "Premier League",
+                            "area": {"name": "England"}},
             "homeTeam": {"id": 10, "name": "Arsenal"},
             "awayTeam": {"id": 20, "name": "Chelsea"},
             "score": {"fullTime": {"home": 2, "away": 1}},
         })
         self.assertEqual(openfootball_row["match_key"], football_data_row["match_key"])
+        self.assertEqual(openfootball_row["home_id"], football_data_row["home_id"])
+        self.assertEqual(openfootball_row["away_id"], football_data_row["away_id"])
+        self.assertEqual(openfootball_row["league_id"], football_data_row["league_id"])
+        self.assertEqual(football_data_row["source_home_id"], 10)
+        self.assertEqual(football_data_row["source_away_id"], 20)
+
+    def test_openfootball_records_http_404_as_missing_dataset(self):
+        class NotFoundResponse:
+            status_code = 404
+
+        class NotFoundSession:
+            def get(self, *args, **kwargs):
+                return NotFoundResponse()
+
+        client = OpenFootballClient(session=NotFoundSession())
+        result = client._load("https://example.test/2025-26/en.1.json")
+        self.assertEqual(result["_kfi_http_status"], 404)
+
+    def test_openfootball_counts_only_successfully_parsed_datasets(self):
+        from unittest.mock import patch
+
+        client = OpenFootballClient()
+        urls = [
+            "https://example.test/2025-26/en.1.json",
+            "https://example.test/2025-26/en.2.json",
+            "https://example.test/2025-26/en.3.json",
+        ]
+        payload = {"name": "Premier League", "matches": [{"date": "2026-01-01", "team1": "A", "team2": "B", "score": {"ft": [1, 0]}}]}
+        original_rows = client._rows
+
+        def fake_load(url):
+            if url == urls[2]:
+                return {}
+            return payload
+
+        def fake_rows(data, url):
+            if url == urls[1]:
+                raise ValueError("invalid match structure")
+            return original_rows(data, url)
+
+        with patch.object(client, "dataset_urls", return_value=urls), \
+             patch.object(client, "_load", side_effect=fake_load), \
+             patch.object(client, "_rows", side_effect=fake_rows):
+            rows = client.all_fixtures()
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(client.last_report["requested_datasets"], 3)
+        self.assertEqual(client.last_report["downloaded_datasets"], 2)
+        self.assertEqual(client.last_report["loaded_datasets"], 1)
+        self.assertEqual(client.last_report["missing_datasets"], 1)
+        self.assertEqual(client.last_report["parse_failures"], 1)
+        self.assertEqual(client.last_report["error_count"], 1)
+        outcomes = {item["competition_code"]: item for item in client.last_report["dataset_outcomes"]}
+        self.assertEqual(outcomes["en.1"]["status"], "loaded")
+        self.assertEqual(outcomes["en.1"]["fixtures"], 1)
+        self.assertEqual(outcomes["en.2"]["status"], "parse_failed")
+        self.assertEqual(outcomes["en.3"]["status"], "missing")
 
 
 if __name__ == "__main__":

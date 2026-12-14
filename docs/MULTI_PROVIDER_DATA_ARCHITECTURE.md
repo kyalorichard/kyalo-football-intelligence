@@ -64,6 +64,14 @@ Provider-specific team and competition IDs are not interchangeable. Do not join 
 7. Verify source licences, attribution requirements, API terms and commercial redistribution rights before monetising derived or displayed data.
 8. Cache requests and respect provider rate limits. OpenFootball data is open/public-domain under CC0; its upstream data generation schedule is not the same as a guaranteed live-data SLA.
 
+## Historical catalogue completeness audit
+
+The commercial API endpoint `/v1/coverage` compares the configured OpenFootball dataset URL inventory against source URLs retained on stored fixture records. It reports each configured season/dataset code, stored fixture count, represented/no-record status, and an aggregate representation percentage. The Coverage page renders this audit alongside the observed competition-season matrix.
+
+A dataset with zero stored records is deliberately not labelled as a confirmed upstream 404: it may be missing upstream, empty, unavailable during import, or contain no fixture rows. Provider-run diagnostics remain the source for aggregate missing/download/parse/empty counts. A live catalogue refresh is required before using the representation percentage as an operational acceptance measure.
+
+The API runtime explicitly installs the shared provider HTTP dependency (`requests`) because the expected catalogue inventory is sourced from the shared provider adapter, not a separately maintained duplicate list.
+
 ## Validation
 
 Unit tests cover OpenFootball and football-data.org normalisation, null score handling, stable match keys and provider orchestration. GitHub Actions runs compilation and the full unittest suite on pushes to `main`.
@@ -75,3 +83,10 @@ Unit tests cover OpenFootball and football-data.org normalisation, null score ha
 3. Add source refresh timestamps and a provider health panel.
 4. Add persistent PostgreSQL storage and scheduled ingestion outside Streamlit Community Cloud.
 5. Add licensed live-score, lineup, injury, odds and event-statistics providers only when the product requires them.
+
+### Dataset-level catalogue import outcomes
+
+OpenFootball catalogue runs retain one outcome per requested dataset in the provider-run JSONB telemetry. Outcomes distinguish `loaded`, `missing` (upstream 404), `empty`, `download_failed`, and `parse_failed`, including the season, competition code, source URL, fixture count, and a safe error class where relevant. The Coverage API overlays the latest recorded outcome on the independent stored-provenance count; historical fixture representation and the latest run result are intentionally shown as separate measurements. The telemetry stores complete JSON rather than truncating a serialized JSON string, which could otherwise corrupt the JSON document.
+
+
+The Coverage API also returns aggregate counts for each latest-run outcome. The Coverage page exposes independent search, season, and outcome filters so operators can isolate missing or failed datasets without affecting the competition inventory filters.

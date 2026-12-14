@@ -5,6 +5,8 @@ from datetime import date, datetime, timedelta, timezone as dt_timezone
 from .provider import normalize_fixture, extract_team_match_stats
 from .providers import get_configured_providers, OpenFootballClient, FootballDataClient, APIFootballClient
 from .storage import save_fixtures, save_stats
+from .operations import record_provider_run
+import time
 
 _LAST_CATALOG_REPORT = {}
 
@@ -23,15 +25,43 @@ def _precision_rank(row):
 
 
 def _merge_fixture(existing, incoming):
-    """Prefer the most precise kickoff while retaining provenance from both sources."""
+    """Merge complementary provider metadata without regressing known results."""
     preferred, secondary = (
         (incoming, existing) if _precision_rank(incoming) > _precision_rank(existing)
         else (existing, incoming)
     )
     merged = dict(preferred)
-    for field in ("home_logo", "away_logo", "league_logo", "country_flag", "venue"):
-        if not merged.get(field) and secondary.get(field):
+
+    # Prefer non-empty descriptive metadata from either provider. In particular,
+    # an older row with a date-only kickoff must not erase country/season details
+    # supplied by a later catalogue refresh.
+    for field in (
+        "country", "season", "league", "round", "venue", "kickoff_time_local",
+        "kickoff_timezone", "home_logo", "away_logo", "league_logo", "country_flag",
+    ):
+        if merged.get(field) in (None, "") and secondary.get(field) not in (None, ""):
             merged[field] = secondary[field]
+
+    completed = {"FT", "AET", "PEN"}
+    existing_finished = str(existing.get("status") or "").upper() in completed
+    incoming_finished = str(incoming.get("status") or "").upper() in completed
+    existing_has_score = existing.get("home_goals") is not None and existing.get("away_goals") is not None
+    incoming_has_score = incoming.get("home_goals") is not None and incoming.get("away_goals") is not None
+
+    # A scheduled/empty provider response must never roll back a completed result.
+    if existing_finished and existing_has_score and not (incoming_finished and incoming_has_score):
+        merged["status"] = existing["status"]
+        merged["home_goals"] = existing["home_goals"]
+        merged["away_goals"] = existing["away_goals"]
+    elif incoming_finished and incoming_has_score:
+        merged["status"] = incoming["status"]
+        merged["home_goals"] = incoming["home_goals"]
+        merged["away_goals"] = incoming["away_goals"]
+    else:
+        for field in ("home_goals", "away_goals"):
+            if merged.get(field) is None and secondary.get(field) is not None:
+                merged[field] = secondary[field]
+
     sources = set()
     urls = set()
     for row in (existing, incoming):
@@ -60,6 +90,11 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     date_to = (today + timedelta(days=5)).isoformat()
     combined, errors, successful_sources, provider_reports = {}, [], [], []
     for client in clients:
+        provider_started = datetime.now(dt_timezone.utc)
+        monotonic_started = time.monotonic()
+        provider_status = "success"
+        provider_error = None
+        provider_count = 0
         try:
             if isinstance(client, OpenFootballClient):
                 raw = client.all_fixtures()
@@ -77,17 +112,35 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 row.setdefault("retrieved_at_utc", retrieved_at)
                 _add_fixture(combined, row)
             successful_sources.append(client.source_name)
+            provider_count = len(rows)
             report = getattr(client, "last_report", {})
+            if (
+                report.get("errors")
+                or int(report.get("missing_datasets") or 0) > 0
+                or int(report.get("parse_failures") or 0) > 0
+                or int(report.get("download_failures") or 0) > 0
+                or int(report.get("empty_datasets") or 0) > 0
+            ):
+                provider_status = "partial"
             provider_reports.append({
                 "provider": client.source_name,
-                "status": "success",
+                "status": provider_status,
                 "fixtures_returned": len(rows),
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
                 "datasets_missing": report.get("missing_datasets"),
+                "datasets_downloaded": report.get("downloaded_datasets"),
+                "datasets_parse_failed": report.get("parse_failures", 0),
+                "datasets_download_failed": report.get("download_failures", 0),
+                "datasets_empty": report.get("empty_datasets", 0),
+                "error_count": report.get("error_count", len(report.get("errors", []))),
+                "seasons_requested": report.get("seasons_requested", []),
+                "catalogue_fixture_rows": report.get("fixture_rows", len(rows)),
                 "errors": "; ".join(report.get("errors", [])),
             })
         except Exception as exc:
+            provider_status = "failed"
+            provider_error = type(exc).__name__
             message = f"{type(exc).__name__}: {exc}"
             errors.append(f"{client.source_name}: {message}")
             report = getattr(client, "last_report", {})
@@ -98,8 +151,29 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
                 "datasets_missing": report.get("missing_datasets"),
+                "seasons_requested": report.get("seasons_requested", []),
+                "catalogue_fixture_rows": report.get("fixture_rows", 0),
                 "errors": message + (("; " + "; ".join(report.get("errors", []))) if report.get("errors") else ""),
             })
+        finally:
+            record_provider_run(
+                client.source_name, "fixture_catalogue",
+                provider_status, provider_started,
+                int((time.monotonic() - monotonic_started) * 1000),
+                provider_count, provider_error,
+                {"datasets_requested": getattr(client, "last_report", {}).get("requested_datasets"),
+                 "datasets_loaded": getattr(client, "last_report", {}).get("loaded_datasets"),
+                 "datasets_missing": getattr(client, "last_report", {}).get("missing_datasets"),
+                 "datasets_downloaded": getattr(client, "last_report", {}).get("downloaded_datasets"),
+                 "datasets_parse_failed": getattr(client, "last_report", {}).get("parse_failures", 0),
+                 "datasets_download_failed": getattr(client, "last_report", {}).get("download_failures", 0),
+                 "datasets_empty": getattr(client, "last_report", {}).get("empty_datasets", 0),
+                 "error_count": getattr(client, "last_report", {}).get("error_count", len(getattr(client, "last_report", {}).get("errors", []))),
+                 "errors": getattr(client, "last_report", {}).get("errors", [])[:25],
+                 "seasons_requested": getattr(client, "last_report", {}).get("seasons_requested"),
+                 "fixture_rows": getattr(client, "last_report", {}).get("fixture_rows"),
+                 "dataset_outcomes": getattr(client, "last_report", {}).get("dataset_outcomes", [])}
+            )
     if not combined:
         detail = "; ".join(errors) if errors else "Providers returned no fixture records."
         raise RuntimeError("Fixture catalogue import returned no data. " + detail)
@@ -115,12 +189,12 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     return len(combined)
 
 
-def sync_date(day: str, timezone: str = "Africa/Nairobi"):
-    """Synchronise one date from every configured provider.
+def sync_date(day: str, timezone: str = "Africa/Nairobi", *, skip_sources=None):
+    """Synchronise one date from configured providers.
 
-    Provider failures are isolated: a healthy source can still update KFI if
-    another provider is temporarily unavailable. Exact team/date matches from
-    multiple providers are collapsed, preferring a verified UTC kickoff.
+    Provider failures are isolated so a healthy source can still update KFI.
+    Use skip_sources after a full catalogue refresh to avoid downloading a
+    complete season catalogue again for each individual date.
     """
     clients = get_configured_providers()
     if not clients:
@@ -128,9 +202,21 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi"):
             "No football data provider is configured. OpenFootball is enabled by default; "
             "add FOOTBALL_DATA_TOKEN for football-data.org or configure KFI_DATA_PROVIDERS."
         )
+    skipped = {str(source).strip().lower() for source in (skip_sources or set())}
+    clients = [
+        client for client in clients
+        if str(getattr(client, "source_name", "")).strip().lower() not in skipped
+    ]
+    if not clients:
+        return 0
     combined, errors = {}, []
     successful_sources = []
     for client in clients:
+        provider_started = datetime.now(dt_timezone.utc)
+        monotonic_started = time.monotonic()
+        provider_status = "success"
+        provider_error = None
+        provider_count = 0
         try:
             raw = client.fixtures(day, timezone)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
@@ -139,8 +225,19 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi"):
                 row.setdefault("retrieved_at_utc", retrieved_at)
                 _add_fixture(combined, row)
             successful_sources.append(client.source_name)
+            provider_count = len(rows)
         except Exception as exc:
-            errors.append(f"{client.source_name}: {exc}")
+            provider_status = "failed"
+            provider_error = type(exc).__name__
+            errors.append(f"{client.source_name}: {type(exc).__name__}")
+        finally:
+            record_provider_run(
+                client.source_name, "date_sync", provider_status,
+                provider_started,
+                int((time.monotonic() - monotonic_started) * 1000),
+                provider_count, provider_error,
+                {"requested_date": day}
+            )
     if not successful_sources:
         raise RuntimeError("All configured football providers failed: " + "; ".join(errors))
     save_fixtures(list(combined.values()))

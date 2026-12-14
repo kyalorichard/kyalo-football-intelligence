@@ -14,9 +14,27 @@ from datetime import date
 from functools import lru_cache
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .provider import APIFootballClient, normalize_fixture, extract_team_match_stats
 
+
+def _build_http_session(*, retries: int = 3, backoff_factor: float = 0.6):
+    """Create a GET-only session with bounded retries for transient provider failures."""
+    session = requests.Session()
+    retry = Retry(
+        total=retries, connect=retries, read=retries, status=retries,
+        backoff_factor=backoff_factor,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET"}),
+        respect_retry_after_header=True,
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=16, pool_maxsize=16)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
 
 def _setting(name: str, default: str = "") -> str:
     value = os.getenv(name)
@@ -42,6 +60,19 @@ def _match_key(day: str, home: str, away: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _canonical_competition_id(country: str | None, competition: str) -> int:
+    return _stable_id(f"competition|{_name_key(country or '')}|{_name_key(competition)}")
+
+
+_OPENFOOTBALL_COUNTRIES = {
+    "at": "Austria", "au": "Australia", "be": "Belgium", "de": "Germany",
+    "dz": "Algeria", "eg": "Egypt", "en": "England", "es": "Spain",
+    "fr": "France", "gr": "Greece", "it": "Italy", "ma": "Morocco",
+    "mx": "Mexico", "nl": "Netherlands", "pt": "Portugal", "sco": "Scotland",
+    "tr": "Türkiye", "uefa": "Europe",
+}
+
+
 class OpenFootballClient:
     """Reads OpenFootball's CC0 football.json datasets; dates have day precision."""
 
@@ -49,7 +80,7 @@ class OpenFootballClient:
     base_url = "https://raw.githubusercontent.com/openfootball/football.json/master"
 
     def __init__(self, session=None):
-        self.session = session or requests.Session()
+        self.session = session or _build_http_session()
         self.last_report = {"requested_datasets": 0, "loaded_datasets": 0,
                             "missing_datasets": 0, "fixture_rows": 0, "errors": []}
 
@@ -108,7 +139,7 @@ class OpenFootballClient:
     def _load(self, url):
         response = self.session.get(url, timeout=(4, 10))
         if response.status_code == 404:
-            return {}
+            return {"_kfi_http_status": 404}
         response.raise_for_status()
         payload = response.json()
         # OpenFootball normally publishes {"name": ..., "matches": [...]},
@@ -128,6 +159,8 @@ class OpenFootballClient:
             raise ValueError(f"Unexpected OpenFootball dataset format: {url}")
         competition = payload.get("name") or url.rsplit("/", 1)[-1].replace(".json", "")
         code, season = url.rsplit("/", 1)[-1].replace(".json", ""), url.split("/")[-2]
+        country = _OPENFOOTBALL_COUNTRIES.get(code.split(".", 1)[0])
+        competition_id = _canonical_competition_id(country, competition)
         rows = []
         for match in payload.get("matches", []):
             day, home, away = str(match.get("date") or "")[:10], match.get("team1"), match.get("team2")
@@ -143,10 +176,10 @@ class OpenFootballClient:
                 "kickoff_timezone": None,
                 "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
                 "status": "FT" if hg is not None and ag is not None else "NS",
-                "league_id": _stable_id(f"openfootball|{code}"), "league": competition,
-                "country": None, "season": season,
-                "home_id": _stable_id(f"team|{_name_key(home)}"), "home_team": home,
-                "away_id": _stable_id(f"team|{_name_key(away)}"), "away_team": away,
+                "league_id": competition_id, "source_league_id": code, "league": competition,
+                "country": country, "season": season,
+                "home_id": _stable_id(f"team|{_name_key(home)}"), "source_home_id": None, "home_team": home,
+                "away_id": _stable_id(f"team|{_name_key(away)}"), "source_away_id": None, "away_team": away,
                 "home_goals": hg, "away_goals": ag, "round": match.get("round"),
                 "venue": None, "home_logo": None, "away_logo": None,
                 "league_logo": None, "country_flag": None,
@@ -158,7 +191,9 @@ class OpenFootballClient:
 
         rows, errors = [], []
         urls = self.dataset_urls()
-        loaded, missing = 0, 0
+        downloaded, loaded, missing = 0, 0, 0
+        download_failures, parse_failures, empty_datasets = 0, 0, 0
+        dataset_outcomes = []
         # Historical backfills involve dozens of small files. Fetch concurrently
         # so the expanded catalogue does not turn a refresh into a long serial wait.
         def load_one(url):
@@ -169,24 +204,55 @@ class OpenFootballClient:
 
         with ThreadPoolExecutor(max_workers=8) as executor:
             for url, (payload, error) in zip(urls, executor.map(load_one, urls)):
+                outcome = {"dataset_url": url, "season": url.split("/")[-2],
+                           "competition_code": url.rsplit("/", 1)[-1].removesuffix(".json"),
+                           "fixtures": 0, "status": "pending"}
                 if error is not None:
-                    errors.append(f"{url}: {type(error).__name__}: {error}")
+                    download_failures += 1
+                    outcome.update(status="download_failed", error_type=type(error).__name__)
+                    errors.append(f"download {url}: {type(error).__name__}: {error}")
+                    dataset_outcomes.append(outcome)
                     continue
+                if isinstance(payload, dict) and payload.get("_kfi_http_status") == 404:
+                    missing += 1
+                    outcome["status"] = "missing"
+                    dataset_outcomes.append(outcome)
+                    continue
+                if not payload:
+                    missing += 1
+                    outcome["status"] = "missing"
+                    dataset_outcomes.append(outcome)
+                    continue
+                downloaded += 1
                 try:
-                    if payload:
-                        loaded += 1
-                        rows.extend(self._rows(payload, url))
-                    else:
-                        missing += 1
+                    dataset_rows = self._rows(payload, url)
+                    if not dataset_rows:
+                        empty_datasets += 1
+                        outcome["status"] = "empty"
+                        dataset_outcomes.append(outcome)
+                        continue
+                    rows.extend(dataset_rows)
+                    # Count as loaded only after successful parsing produced fixtures.
+                    loaded += 1
+                    outcome.update(status="loaded", fixtures=len(dataset_rows))
                 except Exception as exc:
-                    errors.append(f"{url}: {type(exc).__name__}: {exc}")
+                    parse_failures += 1
+                    outcome.update(status="parse_failed", error_type=type(exc).__name__)
+                    errors.append(f"parse {url}: {type(exc).__name__}: {exc}")
+                dataset_outcomes.append(outcome)
         self.last_report = {
             "requested_datasets": len(urls),
+            "downloaded_datasets": downloaded,
             "loaded_datasets": loaded,
             "missing_datasets": missing,
+            "download_failures": download_failures,
+            "parse_failures": parse_failures,
+            "empty_datasets": empty_datasets,
             "fixture_rows": len(rows),
             "seasons_requested": sorted({url.split("/")[-2] for url in urls}),
-            "errors": errors,
+            "error_count": len(errors),
+            "dataset_outcomes": dataset_outcomes,
+            "errors": errors[:25],
         }
         if not rows:
             detail = "; ".join(errors[:5]) if errors else "All requested dataset URLs returned 404 or empty matches."
@@ -215,11 +281,11 @@ class FootballDataClient:
         self.token = token or _setting("FOOTBALL_DATA_TOKEN")
         if not self.token:
             raise ValueError("FOOTBALL_DATA_TOKEN is not configured.")
-        self.session = session or requests.Session()
+        self.session = session or _build_http_session()
         self.session.headers.update({"X-Auth-Token": self.token})
 
     def _get_matches(self, **params):
-        response = self.session.get(f"{self.base_url}/matches", params=params, timeout=30)
+        response = self.session.get(f"{self.base_url}/matches", params=params, timeout=(5, 20))
         response.raise_for_status()
         return response.json().get("matches", [])
 
@@ -237,6 +303,8 @@ class FootballDataClient:
             "SUSPENDED": "SUSP", "CANCELLED": "CANC",
         }.get(match.get("status"), match.get("status"))
         code = comp.get("code") or str(comp.get("id") or "unknown")
+        country = (comp.get("area") or {}).get("name")
+        competition_name = comp.get("name") or code
         season_meta = match.get("season") or {}
         season_start = str(season_meta.get("startDate") or "")[:4]
         season_end = str(season_meta.get("endDate") or "")[:4]
@@ -250,11 +318,12 @@ class FootballDataClient:
             "data_source": "football-data.org",
             "source_url": f"https://www.football-data.org/match/{match.get('id')}",
             "date": match.get("utcDate"), "kickoff_precision": "datetime", "status": status,
-            "league_id": comp.get("id"), "league": comp.get("name"),
-            "country": (comp.get("area") or {}).get("name"),
+            "league_id": _canonical_competition_id(country, competition_name),
+            "source_league_id": comp.get("id"), "league": competition_name,
+            "country": country,
             "season": season_label,
-            "home_id": home.get("id"), "home_team": hn,
-            "away_id": away.get("id"), "away_team": an,
+            "home_id": _stable_id(f"team|{_name_key(hn)}"), "source_home_id": home.get("id"), "home_team": hn,
+            "away_id": _stable_id(f"team|{_name_key(an)}"), "source_away_id": away.get("id"), "away_team": an,
             "home_goals": score.get("home"), "away_goals": score.get("away"),
             "round": match.get("matchday"), "venue": match.get("venue"),
             "home_logo": home.get("crest"), "away_logo": away.get("crest"),

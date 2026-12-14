@@ -1,0 +1,118 @@
+from datetime import datetime, timezone
+
+from app.main import coverage
+
+
+class FakeConnection:
+    def __init__(self):
+        self.calls = 0
+
+    def execute(self, query):
+        self.calls += 1
+        if self.calls == 1:
+            return self
+        if self.calls == 2:
+            return self
+        if self.calls == 3:
+            return self
+        if self.calls == 4:
+            return self
+        if self.calls == 5:
+            return self
+        if self.calls == 6:
+            return self
+        if self.calls == 7:
+            return self
+        return self
+
+    def fetchone(self):
+        if self.calls == 6:
+            return {"table_name": "kfi_provider_runs"}
+        if self.calls == 8:
+            return {"fixtures": 125, "missing_season": 5, "missing_country": 2,
+                    "missing_competition": 1, "missing_home_team": 0,
+                    "missing_away_team": 0, "missing_date": 0, "missing_source": 10}
+        return {
+            "fixtures": 125,
+            "countries": 4,
+            "competitions": 9,
+            "seasons": 3,
+            "last_database_update": datetime(2026, 12, 13, tzinfo=timezone.utc),
+            "last_provider_retrieval": "2026-12-13T02:15:00+00:00",
+        }
+
+    def fetchall(self):
+        if self.calls == 2:
+            return [{"country": "Kenya", "fixtures": 50, "competitions": 3, "seasons": 2}]
+        if self.calls == 3:
+            return [{"country": "Kenya", "competition": "Premier League", "fixtures": 50,
+                     "seasons": 2, "last_retrieval": "2026-12-13T02:15:00+00:00"}]
+        if self.calls == 4:
+            return [
+                {"country": "Kenya", "competition": "Premier League", "season": "2024-25", "fixtures": 25},
+                {"country": "Kenya", "competition": "Premier League", "season": "2025-26", "fixtures": 25},
+            ]
+        if self.calls == 5:
+            return [{"source_urls": "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json", "fixtures": 40}]
+        if self.calls == 7:
+            return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": "success", "latest_error": "Temporary upstream timeout",
+                     "latest_details": {"dataset_outcomes": [
+                         {"dataset_url": "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json", "status": "loaded", "fixtures": 40},
+                         {"dataset_url": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json", "status": "missing", "fixtures": 0},
+                     ]}}]
+        if self.calls == 9:
+            return [{"source": "openfootball", "fixtures": 125}]
+        return []
+
+
+def test_coverage_reports_only_stored_catalogue_dimensions(monkeypatch):
+    import json
+
+    urls = [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json",
+    ]
+    monkeypatch.setenv("OPENFOOTBALL_DATASETS", json.dumps(urls))
+    result = coverage(conn=FakeConnection())
+
+    assert result["summary"]["fixtures"] == 125
+    assert result["summary"]["countries"] == 4
+    assert result["countries"][0]["country"] == "Kenya"
+    assert result["competitions"][0]["competition"] == "Premier League"
+    assert result["sources"][0] == {"source": "openfootball", "fixtures": 125}
+    assert [row["season"] for row in result["season_coverage"]] == ["2024-25", "2025-26"]
+    assert result["provider_health_available"] is True
+    assert result["provider_health"][0]["failed_runs"] == 1
+    assert result["provider_health"][0]["latest_status"] == "success"
+    assert result["provider_health"][0]["freshness_status"] in {"fresh", "stale"}
+    assert result["missing_data"]["missing_season"] == 5
+    assert result["catalogue_coverage_summary"] == {
+        "provider": "openfootball",
+        "expected_datasets": 2,
+        "represented_datasets": 1,
+        "datasets_without_fixture_records": 1,
+        "representation_pct": 50.0,
+    }
+    assert result["catalogue_status_counts"] == {
+        "loaded": 1, "missing": 1, "empty": 0, "download_failed": 0,
+        "parse_failed": 0, "represented": 0, "no_fixture_records": 0,
+    }
+    dataset_coverage = {row["competition_code"]: row for row in result["catalogue_coverage"]}
+    assert dataset_coverage["it.1"]["fixtures"] == 40
+    assert dataset_coverage["it.1"]["status"] == "loaded"
+    assert dataset_coverage["it.1"]["latest_run_fixtures"] == 40
+    assert dataset_coverage["en.1"]["status"] == "missing"
+    assert dataset_coverage["en.1"]["latest_run_fixtures"] == 0
+    assert sum(row["fixtures"] for row in result["season_coverage"]) == 50
+    assert "do not represent all competitions available worldwide" in result["coverage_note"]
+
+
+def test_coverage_survives_invalid_catalogue_configuration(monkeypatch):
+    monkeypatch.setenv("OPENFOOTBALL_DATASETS", "{not-valid-json")
+    result = coverage(conn=FakeConnection())
+
+    assert result["catalogue_configuration_status"] == "invalid"
+    assert "catalogue configuration is invalid" in result["catalogue_configuration_error"]
+    assert result["catalogue_coverage"] == []
+    assert result["catalogue_coverage_summary"]["expected_datasets"] == 0
+    assert result["catalogue_coverage_summary"]["representation_pct"] is None
