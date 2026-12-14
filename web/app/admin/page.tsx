@@ -27,6 +27,7 @@ export default function AdminPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [operations, setOperations] = useState<any>(null);
   const [identityReview, setIdentityReview] = useState<any>(null);
+  const [aiIntelligence, setAiIntelligence] = useState<any>(null);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
@@ -97,6 +98,7 @@ export default function AdminPage() {
         add("operations", "/v1/admin/operations");
         add("footballIntegrity", "/v1/admin/football-integrity");
         add("identityReview", "/v1/admin/identity-review");
+        add("aiIntelligence", "/v1/admin/ai-intelligence");
         add("modelIntelligence", "/v1/admin/model-intelligence");
       }
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
@@ -127,6 +129,7 @@ export default function AdminPage() {
         : "");
       setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
       setIdentityReview(mapped.identityReview ?? null);
+      setAiIntelligence(mapped.aiIntelligence ?? null);
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setCustomers(mapped.customers?.items ?? []); setAdminUsers(mapped.adminUsers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
@@ -441,6 +444,19 @@ export default function AdminPage() {
               {(identityReview.unresolved_samples ?? []).map((item:any,index:number)=><tr key={index}><td>{item.home_team || "Unknown"} vs {item.away_team || "Unknown"}</td><td>{item.date || "—"}</td><td>{item.competition || "Unspecified"}</td><td>{item.reason}</td></tr>)}
             </tbody></table>{(identityReview.unresolved_samples ?? []).length===0&&<p className="empty">No unresolved identity samples detected.</p>}</div>
             <p className="fine">The review centre is diagnostic and read-only. It does not merge, delete or rewrite fixture records. Candidate lists are capped at {identityReview.sample_limit ?? 40} rows per category.</p>
+          </>}
+          <h4>AI &amp; Machine Learning Intelligence</h4>
+          {!aiIntelligence ? <p className="empty">AI configuration diagnostics are unavailable. Confirm the API is updated and the operations administrator role is active.</p> : <>
+            <div className="adminMetricGrid">
+              <article className="adminMetric"><small>OpenAI enrichment</small><strong>{aiIntelligence.openai?.configured ? "Configured" : "Not configured"}</strong><small>{aiIntelligence.openai?.model || "gpt-4.1-mini"}</small></article>
+              <article className="adminMetric"><small>Experimental 1X2 model</small><strong>Research only</strong><small>HistGradientBoosting</small></article>
+              <article className="adminMetric"><small>Production fallback</small><strong>Active baseline</strong><small>{aiIntelligence.production_fallback}</small></article>
+            </div>
+            <h5>Data-source registry</h5>
+            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Source</th><th>Data domain</th><th>Access / license</th><th>Configured</th><th>Enabled</th></tr></thead><tbody>
+              {(aiIntelligence.sources ?? []).map((source:any)=><tr key={source.key}><td>{source.key}</td><td>{source.category}</td><td>{source.access} · {source.license}</td><td>{source.configured ? "Yes" : "No"}</td><td>{source.enabled ? "Yes" : "No"}</td></tr>)}
+            </tbody></table></div>
+            <p className="fine">{aiIntelligence.openai?.role}. {aiIntelligence.note}</p>
           </>}
           <h4>Recent automated executions</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Operation</th><th>Result</th><th>Started</th><th>Duration</th><th>Records</th><th>Diagnostic</th></tr></thead><tbody>
