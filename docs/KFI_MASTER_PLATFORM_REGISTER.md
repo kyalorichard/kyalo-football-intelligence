@@ -15,7 +15,7 @@ This register describes repository evidence, not an assertion that every feature
 | API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
 | Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
-| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–024 present in repository; deployed migration state must be verified |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–025 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
 | Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
@@ -148,7 +148,7 @@ Repository migrations currently present:
 16. `016_integrated_intelligence_contracts.sql`
 17. `017_payment_subscription_link.sql`
 
-**Release gate:** compare the deployed database against all 24 migrations (001–024). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
+**Release gate:** compare the deployed database against all 24 migrations (001–025). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
 ## 7. CI, deployment and operations register
 
@@ -180,11 +180,11 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P0 — Integration and release safety
 - [ ] Establish a single source of truth for branch and PR history.
 - [ ] Map frontend pages to API contracts and access rules.
-- [ ] Verify migrations 001–024 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
+- [ ] Verify migrations 001–025 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
 - [ ] Confirm public/premium/admin data boundaries with regression tests.
 - [ ] Reconcile README and deployment documentation with the current architecture.
 - [ ] Confirm latest CI and deployment status for exact commits.
-- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–024 migration sequence.
+- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–025 migration sequence.
 - [x] Extend API readiness to fail closed when migration 012–015 customer workflow tables are missing; add regression coverage.
 
 ### P1 — Data and prediction reliability
@@ -349,7 +349,7 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 
 ## Finalisation correction — migration sequence
 
-The repository migration sequence has been normalised to unique, ordered versions 001–024. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake and 024 model serving pointers. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
+The repository migration sequence has been normalised to unique, ordered versions 001–025. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers and 025 operator-approved AI team aliases. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
 
 The model serving pointer is currently a control-plane schema only. ONNX artifacts can be validated and staged, but no live inference adapter consumes the pointer; existing prediction serving remains unchanged until that integration is implemented and separately validated.
 
