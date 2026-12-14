@@ -195,7 +195,8 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Align catalogue provider status reporting with the full partial-detection logic, including empty datasets; add a regression test so incomplete season imports cannot be labelled fully successful.
 - [ ] Add provider-specific schedules/SLAs, quota visibility and actionable alert delivery.
 - [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
-- [ ] Add uncertainty intervals, minimum evidence gates and calibration acceptance criteria.
+- [x] Add 1X2 probability-distribution entropy, top-outcome probability and top-two gap diagnostics to each new forecast; expose the diagnostics on Match Centre with explicit non-calibration caveats. These are dispersion measures, not confidence intervals.
+- [ ] Add empirical uncertainty intervals, minimum evidence gates and market-specific calibration acceptance criteria; no calibration transform is enabled.
 - [ ] Market-specific calibration and model release gates.
 - [x] Append-only settlement event history and subscriber settlement status/result display implemented; CI and storage-backend validation pending.
 - [ ] Validate count markets only where underlying match statistics exist.
