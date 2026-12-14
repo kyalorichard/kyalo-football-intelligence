@@ -8,7 +8,8 @@ from kfi.models import (
     predict_match, team_goal_rates, walk_forward_backtest,
     calculate_elo_ratings, apply_dixon_coles, walk_forward_model_comparison,
     reliability_table, fit_binary_calibrator, apply_binary_calibrator,
-    calibrate_multiclass_holdout, prior_fixture_mask, walk_forward_market_backtest
+    calibrate_multiclass_holdout, prior_fixture_mask, walk_forward_market_backtest,
+    season_holdout_backtest
 )
 
 
@@ -164,6 +165,26 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(forecasts["probability"].between(0, 1).all())
         self.assertTrue(forecasts["brier"].ge(0).all())
         self.assertTrue(forecasts["log_loss"].ge(0).all())
+
+    def test_season_holdout_uses_only_earlier_season_training(self):
+        frame = self.history.copy()
+        frame["season"] = ["2024-25"] * 60 + ["2025-26"] * 20
+        report, forecasts, by_competition = season_holdout_backtest(
+            frame, holdout_season="2025-26", minimum_train=30
+        )
+        self.assertEqual(report["holdout_season"], "2025-26")
+        self.assertEqual(report["training_seasons"], ["2024-25"])
+        self.assertEqual(report["n_test"], 20)
+        self.assertTrue((forecasts["training_n"] == 60).all())
+        self.assertEqual(len(by_competition), 1)
+        self.assertLess(pd.Timestamp(report["period_start"]), pd.Timestamp(report["period_end"]))
+
+    def test_season_holdout_rejects_missing_season_history(self):
+        frame = self.history.drop(columns=["season"], errors="ignore")
+        report, forecasts, by_competition = season_holdout_backtest(frame)
+        self.assertEqual(report["n_test"], 0)
+        self.assertTrue(forecasts.empty)
+        self.assertTrue(by_competition.empty)
 
     def test_market_backtest_requires_prior_training_history(self):
         summary, forecasts, error = walk_forward_market_backtest(
