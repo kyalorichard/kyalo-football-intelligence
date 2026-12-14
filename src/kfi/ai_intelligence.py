@@ -462,3 +462,220 @@ def build_market_experiment_records(
             status="completed",
         ))
     return records
+
+
+def _build_market_research_frame(fixtures: pd.DataFrame) -> pd.DataFrame:
+    """Create chronological market labels with leakage-safe pre-match features."""
+    required = {"date", "home_id", "away_id", "home_goals", "away_goals"}
+    if fixtures is None or fixtures.empty or not required.issubset(fixtures.columns):
+        return pd.DataFrame(columns=[*FEATURE_COLUMNS, "target_1x2",
+                                     "target_over_2_5", "target_btts_yes", "date"])
+    source = fixtures.copy()
+    source["date"] = pd.to_datetime(source["date"], errors="coerce", utc=True)
+    source = source.dropna(subset=["date", "home_id", "away_id", "home_goals", "away_goals"])
+    source = source.sort_values(["date"], kind="stable").reset_index(drop=True)
+    rows = []
+    for index, fixture in source.iterrows():
+        history = source.iloc[:index]
+        if len(history) < 8:
+            continue
+        features = build_match_features(history, fixture.to_dict())
+        if features["home_games"] < 1 or features["away_games"] < 1:
+            continue
+        home_goals, away_goals = int(fixture.home_goals), int(fixture.away_goals)
+        rows.append({
+            **features,
+            "target_1x2": 0 if home_goals > away_goals else 1 if home_goals == away_goals else 2,
+            "target_over_2_5": int(home_goals + away_goals >= 3),
+            "target_btts_yes": int(home_goals > 0 and away_goals > 0),
+            "date": fixture.date,
+        })
+    return pd.DataFrame(rows, columns=[*FEATURE_COLUMNS, "target_1x2",
+                                       "target_over_2_5", "target_btts_yes", "date"])
+
+
+def _score_market_fold(train: pd.DataFrame, test: pd.DataFrame) -> dict[str, dict[str, Any]]:
+    """Fit and score each market independently for one strictly later holdout."""
+    try:
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        from sklearn.metrics import accuracy_score, log_loss
+    except ImportError:
+        return {"_error": {"status": "dependency_missing"}}
+    results = {}
+    x_train = train[list(FEATURE_COLUMNS)]
+    x_test = test[list(FEATURE_COLUMNS)]
+    for key, title in (
+        ("target_1x2", "1X2"),
+        ("target_over_2_5", "Over 2.5 goals"),
+        ("target_btts_yes", "BTTS Yes"),
+    ):
+        y_train = train[key].astype(int)
+        y_test = test[key].astype(int)
+        if y_train.nunique() < 2 or y_test.nunique() < 2:
+            results[key] = {
+                "label": title, "status": "insufficient_class_diversity",
+                "train_rows": len(train), "holdout_rows": len(test),
+            }
+            continue
+        model = HistGradientBoostingClassifier(
+            max_iter=120, learning_rate=0.06, max_leaf_nodes=15,
+            l2_regularization=1.0, random_state=42,
+        )
+        model.fit(x_train, y_train)
+        probabilities = model.predict_proba(x_test)
+        predicted = model.predict(x_test)
+        classes = list(model.classes_)
+        if key == "target_1x2":
+            aligned = np.zeros((len(test), 3), dtype=float)
+            for column, class_value in enumerate(classes):
+                aligned[:, int(class_value)] = probabilities[:, column]
+            brier = float(np.mean(np.sum(
+                (np.eye(3)[y_test.to_numpy()] - aligned) ** 2, axis=1
+            ) / 3.0))
+            loss = float(log_loss(y_test, aligned, labels=[0, 1, 2]))
+            top_probability = aligned.max(axis=1)
+            observed = (predicted == y_test.to_numpy()).astype(float)
+        else:
+            positive_index = classes.index(1)
+            positive = probabilities[:, positive_index]
+            brier = float(np.mean((positive - y_test.to_numpy()) ** 2))
+            loss = float(log_loss(y_test, probabilities, labels=classes))
+            top_probability = positive
+            observed = y_test.to_numpy(dtype=float)
+        # Equal-width probability bins are descriptive calibration diagnostics,
+        # not a calibration transform or acceptance decision.
+        edges = np.linspace(0.0, 1.0, 6)
+        bins = []
+        for bin_index in range(5):
+            mask = ((top_probability >= edges[bin_index]) &
+                    (top_probability <= edges[bin_index + 1]
+                     if bin_index == 4 else top_probability < edges[bin_index + 1]))
+            if mask.any():
+                bins.append({
+                    "lower": float(edges[bin_index]),
+                    "upper": float(edges[bin_index + 1]),
+                    "n": int(mask.sum()),
+                    "mean_predicted": float(top_probability[mask].mean()),
+                    "observed_rate": float(observed[mask].mean()),
+                })
+        results[key] = {
+            "label": title, "status": "research_only",
+            "train_rows": len(train), "holdout_rows": len(test),
+            "accuracy": float(accuracy_score(y_test, predicted)),
+            "log_loss": loss, "brier_score": brier,
+            "calibration_bins": bins,
+            "promotion_eligible": False,
+        }
+    return results
+
+
+def evaluate_market_walk_forward(
+    fixtures: pd.DataFrame,
+    minimum_train_rows: int = 120,
+    test_window: int = 60,
+    step_size: int = 60,
+    max_folds: int | None = None,
+) -> dict[str, Any]:
+    """Evaluate market models over expanding chronological training windows.
+
+    Each fold trains only on rows strictly earlier than its holdout. The
+    function is research-only and performs no persistence or model promotion.
+    """
+    if minimum_train_rows < 20 or test_window < 2 or step_size < 1:
+        raise ValueError("Use minimum_train_rows >= 20, test_window >= 2 and step_size >= 1.")
+    frame = _build_market_research_frame(fixtures)
+    if len(frame) < minimum_train_rows + 2:
+        return {"status": "insufficient_data", "rows": len(frame), "folds": []}
+    folds = []
+    start = minimum_train_rows
+    while start < len(frame):
+        stop = min(start + test_window, len(frame))
+        train, test = frame.iloc[:start], frame.iloc[start:stop]
+        if len(test) < 2:
+            break
+        fold_markets = _score_market_fold(train, test)
+        if "_error" in fold_markets:
+            return {"status": "dependency_missing", "rows": len(frame), "folds": []}
+        folds.append({
+            "fold": len(folds) + 1,
+            "train_start": pd.Timestamp(train.date.iloc[0]).isoformat(),
+            "train_end": pd.Timestamp(train.date.iloc[-1]).isoformat(),
+            "holdout_start": pd.Timestamp(test.date.iloc[0]).isoformat(),
+            "holdout_end": pd.Timestamp(test.date.iloc[-1]).isoformat(),
+            "train_rows": len(train), "holdout_rows": len(test),
+            "markets": fold_markets,
+            "promotion_eligible": False,
+        })
+        if max_folds is not None and len(folds) >= max_folds:
+            break
+        start += step_size
+    return {
+        "status": "research_only" if folds else "insufficient_data",
+        "evaluation": "expanding_window",
+        "rows": len(frame), "fold_count": len(folds), "folds": folds,
+        "promotion_eligible": False,
+        "note": "Chronological research diagnostics only; no calibration transform or production promotion.",
+    }
+
+
+def evaluate_market_season_holdout(
+    fixtures: pd.DataFrame,
+    season_column: str = "season",
+    minimum_train_rows: int = 120,
+    minimum_test_rows: int = 20,
+) -> dict[str, Any]:
+    """Train on earlier seasons and evaluate each subsequent season independently."""
+    if minimum_train_rows < 20 or minimum_test_rows < 2:
+        raise ValueError("Season evaluation requires minimum_train_rows >= 20 and minimum_test_rows >= 2.")
+    if fixtures is None or fixtures.empty:
+        return {"status": "insufficient_data", "folds": []}
+    if season_column not in fixtures.columns:
+        return {"status": "season_column_missing", "season_column": season_column, "folds": []}
+    frame = _build_market_research_frame(fixtures)
+    season_map = fixtures[["date", season_column]].copy()
+    season_map["date"] = pd.to_datetime(season_map["date"], errors="coerce", utc=True)
+    season_map = season_map.dropna(subset=["date", season_column])
+    season_map = season_map.drop_duplicates(subset=["date"], keep="last")
+    frame = frame.merge(season_map, on="date", how="left")
+    seasons = list(pd.unique(frame[season_column].dropna()))
+    seasons = sorted(seasons, key=lambda value: str(value))
+    folds = []
+    for season in seasons[1:]:
+        test_mask = frame[season_column] == season
+        train = frame.loc[~test_mask & frame[season_column].isin(seasons[:seasons.index(season)])]
+        test = frame.loc[test_mask]
+        if len(train) < minimum_train_rows or len(test) < minimum_test_rows:
+            folds.append({
+                "season": str(season), "status": "insufficient_sample",
+                "train_rows": len(train), "holdout_rows": len(test),
+                "promotion_eligible": False,
+            })
+            continue
+        # Explicitly verify the calendar ordering before fitting.
+        if pd.Timestamp(train.date.max()) >= pd.Timestamp(test.date.min()):
+            folds.append({
+                "season": str(season), "status": "non_chronological_season",
+                "train_rows": len(train), "holdout_rows": len(test),
+                "promotion_eligible": False,
+            })
+            continue
+        markets = _score_market_fold(train, test)
+        if "_error" in markets:
+            return {"status": "dependency_missing", "folds": []}
+        folds.append({
+            "season": str(season), "status": "research_only",
+            "train_start": pd.Timestamp(train.date.min()).isoformat(),
+            "train_end": pd.Timestamp(train.date.max()).isoformat(),
+            "holdout_start": pd.Timestamp(test.date.min()).isoformat(),
+            "holdout_end": pd.Timestamp(test.date.max()).isoformat(),
+            "train_rows": len(train), "holdout_rows": len(test),
+            "markets": markets, "promotion_eligible": False,
+        })
+    valid = [fold for fold in folds if fold.get("status") == "research_only"]
+    return {
+        "status": "research_only" if valid else "insufficient_data",
+        "evaluation": "season_holdout", "season_column": season_column,
+        "fold_count": len(valid), "folds": folds,
+        "promotion_eligible": False,
+        "note": "Each test season is evaluated using earlier seasons only; no automatic promotion.",
+    }
