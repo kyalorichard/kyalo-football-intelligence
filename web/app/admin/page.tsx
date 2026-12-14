@@ -459,13 +459,13 @@ export default function AdminPage() {
             <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Source</th><th>Data domain</th><th>Access / license</th><th>Configured</th><th>Enabled</th></tr></thead><tbody>
               {(aiIntelligence.sources ?? []).map((source:any)=><tr key={source.key}><td>{source.key}</td><td>{source.category}</td><td>{source.access} · {source.license}</td><td>{source.configured ? "Yes" : "No"}</td><td>{source.enabled ? "Yes" : "No"}</td></tr>)}
             </tbody></table></div>
-            {#if aiIntelligence.latest_model_run}
+            {aiIntelligence.latest_model_run && <>
             <h5>Latest market-model research</h5>
             <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Market</th><th>Sample</th><th>Accuracy</th><th>Log loss</th><th>Brier score</th><th>Status</th></tr></thead><tbody>
               {Object.entries(aiIntelligence.latest_model_run.markets ?? {}).map(([key,value]:[string,any])=><tr key={key}><td>{value.label || key}</td><td>{Number(value.holdout_rows ?? 0).toLocaleString()}</td><td>{value.accuracy == null ? "—" : Number(value.accuracy).toFixed(3)}</td><td>{value.log_loss == null ? "—" : Number(value.log_loss).toFixed(3)}</td><td>{value.brier_score == null ? "—" : Number(value.brier_score).toFixed(3)}</td><td>{value.status}</td></tr>)}
             </tbody></table></div>
             <p className="fine">Latest experiment: {aiIntelligence.latest_model_run.model_version || "Unversioned"} · {aiIntelligence.latest_model_run.status}. Results are research diagnostics, not calibrated production probabilities.</p>
-          {/if}
+            </>}
           <p className="fine">News enrichment automation: {aiIntelligence.automation?.news_enrichment_enabled ? "Enabled" : "Disabled"} · ML research automation: {aiIntelligence.automation?.ml_research_enabled ? "Enabled" : "Disabled"}. {aiIntelligence.openai?.role}. {aiIntelligence.note}</p>
           </>}
           <h4>Recent automated executions</h4>
