@@ -41,3 +41,13 @@ The administrator endpoint and Platform Operations Centre display whether the fl
 The current experimental classifier evaluates 1X2, Over 2.5 and BTTS Yes on a shared chronological holdout. Double Chance can be derived from the 1X2 distribution; Correct Score remains tied to the validated score matrix. Corners and cards are not trained by this first model batch because reliable, consistently populated historical team-statistics labels have not yet been demonstrated across the fixture catalogue. They must be added only after a data-coverage audit and market-specific sample sufficiency check.
 
 The provider registry distinguishes implemented connectors from planned ones. Sportmonks is listed as a potential licensed source but its connector is not implemented in this batch. Existing fixture catalogue ingestion remains the current historical source pipeline; this AI stage does not start a new historical backfill or silently activate paid providers.
+
+
+## Source registry operations (WP1)
+
+The administrator source registry exposes connector implementation/configuration state, source domain and licence metadata, plus optional operator-owned freshness and quota configuration. Configure these backend-only JSON objects when provider/account terms have been confirmed:
+
+- `KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON`: map source keys to positive freshness thresholds in hours, for example `{"openfootball":24,"football_data_org":12}`.
+- `KFI_SOURCE_QUOTAS_JSON`: map source keys to account-confirmed quota metadata, for example `{"football_data_org":{"requests_per_minute":10,"plan":"free"}}`.
+
+These values are operator configuration, not automatically discovered provider limits. Invalid JSON is ignored and displayed as unconfigured. Never include credentials, tokens or private account identifiers in either setting.
