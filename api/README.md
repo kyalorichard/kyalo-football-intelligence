@@ -58,3 +58,12 @@ Rewarded decisions require a fulfilment reference and are written to the adminis
 
 ## Resumable historical recovery
 Apply migration `018_historical_recovery_jobs.sql` to the isolated staging database before running the historical recovery CLI. Preview remains read-only. For a bounded staging import, use `python api/scripts/plan_historical_recovery.py --execute --seasons 2023-24,2024-25 --competitions en.1,de.1 --max-datasets 40 --confirm-staging`. Save the returned job UUID. Resume interrupted or failed datasets with `python api/scripts/plan_historical_recovery.py --resume-job <JOB-UUID> --confirm-staging`. Execution requires the staging environment marker, both explicit backfill flags, and a verified staging database URL. Completed datasets are skipped on resume; failed and unfinished datasets are retried through the standard idempotent ingestion path.
+
+
+## Finalisation tools — feature and model evidence
+
+- Read-only feature snapshot audit: `PYTHONPATH=api:. python api/scripts/build_feature_snapshots.py --report-only --limit 500`.
+- Staging feature snapshot generation: set `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_FEATURE_SNAPSHOT_WRITES=true`, verify the database target, then run `PYTHONPATH=api:. python api/scripts/build_feature_snapshots.py --limit 500 --confirm-staging`.
+- Staging research experiment persistence: set `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true`, verify the database target, then run `PYTHONPATH=api:. python api/scripts/run_market_research.py --minimum-rows 120 --confirm-staging`.
+
+The feature build uses the complete loaded fixture catalogue as historical context while bounding only the target fixtures. The research script persists deterministic chronological experiment metadata into `kfi_model_experiments`; it does not create artifacts, promote models or change the live prediction engine. The Match Centre's optional source-linked news endpoint is `GET /v1/matches/{fixture_id}/intelligence`; it reads previously extracted evidence and does not make an LLM request at page-load time.
