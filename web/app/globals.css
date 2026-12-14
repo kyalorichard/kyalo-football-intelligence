@@ -580,3 +580,8 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .fixturePagination button:disabled{opacity:.45;cursor:not-allowed}
 .fixtureMeta b.fixtureLive{color:var(--green)}
 @media(max-width:650px){.fixtureFilterActions{align-items:flex-start;flex-direction:column}.fixtureResultsHead{align-items:flex-start}.fixtureResultsHead label{width:100%;margin-left:0}.fixturePagination{gap:9px}.fixturePagination button{padding-inline:12px}.fixturePagination span{min-width:85px}}
+
+
+/* Explicitly unavailable market explanations in the subscriber prediction centre */
+.premiumUnavailableMarkets{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.premiumUnavailableMarkets span{display:inline-flex;max-width:100%;padding:7px 9px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:10px;line-height:1.5}
