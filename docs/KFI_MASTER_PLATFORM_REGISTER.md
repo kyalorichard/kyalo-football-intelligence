@@ -95,7 +95,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 
 | Capability | Current implementation evidence | Remaining acceptance criteria |
 |---|---|---|
-| Provider ingestion | OpenFootball, football-data.org and opt-in API-Football adapters | Provider freshness, retries, quotas, source provenance and coverage reports |
+| Provider ingestion | OpenFootball, football-data.org and opt-in API-Football adapters; `/v1/coverage` now exposes persisted provider run totals, latest status, last completion and error summary when telemetry exists | Validate telemetry against deployed job runs; add alert thresholds, provider-specific freshness SLAs and quota visibility |
 | Seasons and competitions | Season-aware catalogue; `/v1/coverage` now returns distinct season labels and fixture counts per country/competition, displayed in the Coverage page | Validate against live catalogue; add missing-season detection and historical completeness |
 | Fixture identity | Match reconciliation and team identity utilities | Curated alias governance and conflict-resolution review |
 | Prediction generation | Versioned model and prediction pipeline | Reproducible generation, stale-data safeguards and release governance |
@@ -176,7 +176,8 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 
 ### P1 — Data and prediction reliability
 - [x] Season-by-competition coverage matrix and actual season count display implemented in API and Coverage page; CI and live-catalogue validation pending.
-- [ ] Provider freshness, failure and missing-data reporting.
+- [x] Provider freshness and ingestion run/failure reporting implemented in `/v1/coverage` and the Coverage page; CI and live telemetry validation pending.
+- [ ] Provider-specific alert thresholds, freshness SLAs, quota visibility and missing-data diagnostics.
 - [ ] Season holdout and competition-stratified model evaluation.
 - [ ] Market-specific calibration and model release gates.
 - [ ] Settlement correction history and subscriber settlement display.
