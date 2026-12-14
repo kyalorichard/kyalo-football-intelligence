@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase";
 
 type RecordData = Record<string, unknown>;
-type MatchResponse = { fixture: RecordData; prediction: RecordData | null };
+type MatchResponse = { fixture: RecordData; prediction: RecordData | null; historical_intelligence?: RecordData | null };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const pct = (value: unknown) => {
@@ -72,6 +72,16 @@ export default function MatchDetailPage() {
 
   const fixture = data?.fixture ?? {};
   const prediction = data?.prediction;
+  const historical = data?.historical_intelligence ?? null;
+  const historicalHome = historical?.home_team as RecordData | undefined;
+  const historicalAway = historical?.away_team as RecordData | undefined;
+  const headToHead = historical?.head_to_head as RecordData | undefined;
+  const formWindows = [5, 10, 15];
+  const formMetric = (team: RecordData | undefined, window: number, key: string) => {
+    const form = team?.form as Record<string, RecordData> | undefined;
+    const sample = form?.[String(window)];
+    return sample?.[key] ?? "—";
+  };
   const marketRows: [string, unknown][] = prediction ? ([
     ["Over 1.5 goals", prediction.p_over_1_5 ?? prediction.over_1_5],
     ["Over 2.5 goals", prediction.p_over_2_5 ?? prediction.over_2_5],
@@ -121,6 +131,47 @@ export default function MatchDetailPage() {
         <h2>{text(fixture.home_team, "Home")} <span className="versus">vs</span> {text(fixture.away_team, "Away")}</h2>
         <p className="sectionLead">{text(fixture.league ?? fixture.competition, "Competition pending")} · {text(fixture.country, "Country not supplied")} · {text(fixture.date, "Date pending")}{fixture.kickoff_time_local ? ` · ${fixture.kickoff_time_local}` : ""}</p>
         <div className="matchScore">{fixture.home_goals != null && fixture.away_goals != null ? `${fixture.home_goals} – ${fixture.away_goals}` : text(fixture.status, "Schedule pending")}</div>
+        {historical ? <section className="matchPanel historicalIntelligence">
+          <div className="eyebrow">HISTORICAL TEAM INTELLIGENCE</div>
+          <h3>Recent form and matchup context</h3>
+          <p className="fine">{text(historical.source_matches, "0")} completed matches available · {text(historical.season, "Season not identified")} · pre-kickoff results only</p>
+          <div className="historicalTeamGrid">
+            {([{ team: historicalHome, label: fixture.home_team, side: "Home team" }, { team: historicalAway, label: fixture.away_team, side: "Away team" }] as Array<{team: RecordData | undefined; label: unknown; side: string}>).map(({team, label, side}) =>
+              <div className="historicalTeamCard" key={side}>
+                <div className="eyebrow">{side}</div><h4>{text(label)}</h4>
+                <div className="historicalFormTable">
+                  <div className="historicalFormRow historicalFormHeader"><span>Window</span><span>W-D-L</span><span>Pts/Match</span><span>GF–GA</span></div>
+                  {formWindows.map((window) => <div className="historicalFormRow" key={window}>
+                    <span>Last {window}</span>
+                    <strong>{formMetric(team, window, "wins")}-{formMetric(team, window, "draws")}-{formMetric(team, window, "losses")}</strong>
+                    <strong>{formMetric(team, window, "points_per_match")}</strong>
+                    <strong>{formMetric(team, window, "goals_for")}–{formMetric(team, window, "goals_against")}</strong>
+                  </div>)}
+                </div>
+                <div className="historicalVenueGrid">
+                  {(["home_form", "away_form"] as const).map((venue) => {
+                    const sample = team?.[venue] as RecordData | undefined;
+                    return <div key={venue}><small>{venue === "home_form" ? "At home" : "Away"}</small>
+                      <strong>{text(sample?.points_per_match, "—")} PPM</strong>
+                      <span>{text(sample?.matches, "0")} matches · {text(sample?.goals_for, "0")}–{text(sample?.goals_against, "0")} goals</span>
+                    </div>;
+                  })}
+                </div>
+                <p className="fine">League position: {text(team?.league_position, "Not available")}</p>
+              </div>)}
+          </div>
+          {headToHead ? <div className="historicalH2h">
+            <h4>Head-to-head · latest 10 meetings</h4>
+            <div className="historicalH2hMetrics">
+              <div><small>{text(fixture.home_team, "Home")} wins</small><strong>{text(headToHead.home_team_wins, "0")}</strong></div>
+              <div><small>Draws</small><strong>{text(headToHead.draws, "0")}</strong></div>
+              <div><small>{text(fixture.away_team, "Away")} wins</small><strong>{text(headToHead.away_team_wins, "0")}</strong></div>
+              <div><small>Meetings available</small><strong>{text(headToHead.matches_available, "0")}</strong></div>
+            </div>
+          </div> : null}
+          {Array.isArray(historical.data_limitations) && historical.data_limitations.length > 0 ?
+            <p className="fine">{(historical.data_limitations as unknown[]).map(String).join(" ")}</p> : null}
+        </section> : null}
         {!prediction ? <div className="empty"><h3>No published forecast for this match</h3><p>The fixture is in the catalogue, but KFI has not stored a prediction for it yet.</p></div> :
           <>
             <section className="matchPanel predictionSnapshot" aria-labelledby="prediction-snapshot-title">
@@ -230,7 +281,7 @@ export default function MatchDetailPage() {
                 <span>Difference: {premiumHomeXg !== null && premiumAwayXg !== null ? Math.abs(premiumHomeXg - premiumAwayXg).toFixed(2) : "Not available"} goals. This is a model output, not a guarantee of match dominance.</span>
               </div>}
               <div className="modelDataLimits">
-                <div><strong>Not currently included in this match view</strong><span>Dedicated last-five-match form, venue-specific recent form and head-to-head summaries are not supplied by the current match-detail response. They are not inferred or fabricated.</span></div>
+                <div><strong>Historical evidence and limitations</strong><span>Form, venue splits, standings and head-to-head summaries are derived from completed scorelines in the available competition history. They are descriptive indicators and are not calibrated feature attributions.</span></div>
               </div>
               <div className="modelContextGrid">
                 <div><small>Model version</small><strong>{text(prediction.model_version, "Not recorded")}</strong></div>
