@@ -102,3 +102,23 @@ Each provider health row now includes:
 - `alert_reasons` with machine-readable causes.
 
 The latest error field now belongs to the latest provider run. An older failure is not shown as the error for a newer successful run. These are visible operational alerts in the Coverage interface; external email/SMS delivery is not claimed by this change.
+
+
+## Bounded historical recovery planner
+
+Use `python api/scripts/plan_historical_recovery.py` to preview the configured OpenFootball dataset inventory. Optional filters:
+
+```bash
+python api/scripts/plan_historical_recovery.py --seasons 2023-24,2024-25 --competitions en.1,de.1 --max-datasets 40
+```
+
+The default is preview-only and performs no writes. The planner accepts only HTTPS dataset URLs from the OpenFootball raw GitHub catalogue, deduplicates URLs and caps each plan at 250 datasets. It reports the selected season/competition inventory before execution.
+
+Execution is staging-only and requires all of the following:
+- `KFI_ENVIRONMENT=staging`
+- `KFI_ALLOW_HISTORICAL_BACKFILL=true`
+- `REFRESH_FULL_CATALOGUE=true`
+- A staging `DATABASE_URL` (or `SUPABASE_DB_URL`)
+- Explicit `--confirm-staging`
+
+Then add `--execute` to the same command. Execution scopes the process to OpenFootball and the selected URLs, then uses the normal fixture validation, provenance attachment and idempotent storage merge path. A truncated plan is never executed. The script does not verify that a database URL is genuinely staging; the operator must confirm the target before setting the staging marker.
