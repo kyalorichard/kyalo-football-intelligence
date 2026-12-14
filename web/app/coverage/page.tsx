@@ -17,12 +17,14 @@ type Country = { country: string; fixtures: number; competitions: number; season
 type Competition = { country: string; competition: string; fixtures: number; seasons: number; last_retrieval: string | null };
 type Source = { source: string; fixtures: number };
 type SeasonCoverage = { country: string; competition: string; season: string; fixtures: number };
-type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null };
-type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; provider_health: ProviderHealth[]; provider_health_available: boolean; coverage_note: string };
+type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_status: "fresh" | "stale" | "unknown" };
+type MissingData = { fixtures: number; missing_season: number; missing_country: number; missing_competition: number; missing_home_team: number; missing_away_team: number; missing_date: number; missing_source: number };
+type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const number = (value: number) => value.toLocaleString();
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString() : "Not recorded";
+const pctCompleteness = (total: number, missing: number) => `${(((total - missing) / total) * 100).toFixed(1)}%`;
 
 export default function CoveragePage() {
   const [data, setData] = useState<Coverage | null>(null);
@@ -84,15 +86,32 @@ export default function CoveragePage() {
         <div className="eyebrow">PROVIDER OPERATIONS</div><h3>Provider freshness and ingestion health</h3>
         {!data.provider_health_available ? <p className="coverageMuted">Provider run telemetry is not yet available in the connected database. This is different from a provider reporting healthy.</p> :
           data.provider_health.length === 0 ? <p className="coverageMuted">No provider runs have been recorded yet.</p> :
-          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Provider</th><th>Last run</th><th>Latest status</th><th>Successful</th><th>Partial</th><th>Failed</th><th>Latest error</th></tr></thead><tbody>
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Provider</th><th>Last run</th><th>Freshness</th><th>Latest status</th><th>Successful</th><th>Partial</th><th>Failed</th><th>Latest error</th></tr></thead><tbody>
             {data.provider_health.map((provider) => <tr key={provider.provider}>
               <td>{provider.provider}</td><td>{dateTime(provider.last_finished_at)}</td>
+              <td>{provider.freshness_status}{provider.age_hours !== null ? ` · ${provider.age_hours}h` : ""}</td>
               <td>{provider.latest_status ?? "Not recorded"}</td><td>{number(provider.successful_runs)}</td>
               <td>{number(provider.partial_runs)}</td><td>{number(provider.failed_runs)}</td>
               <td>{provider.latest_error ?? "None recorded"}</td>
             </tr>)}
           </tbody></table></div>}
         <p className="coverageMuted">Run totals are cumulative records in the operational telemetry table; they are not live provider availability checks.</p>
+      </section>
+
+      <section className="coveragePanel">
+        <div className="eyebrow">DATA QUALITY</div><h3>Missing metadata diagnostics</h3>
+        <p className="coverageMuted">Counts show records with missing fields in the current fixture catalogue. They are not estimates of missing matches from a competition.</p>
+        <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Metadata field</th><th>Records missing</th><th>Completeness</th></tr></thead><tbody>
+          {([
+            ["Season", data.missing_data.missing_season], ["Country", data.missing_data.missing_country],
+            ["Competition", data.missing_data.missing_competition], ["Home team", data.missing_data.missing_home_team],
+            ["Away team", data.missing_data.missing_away_team], ["Fixture date", data.missing_data.missing_date],
+            ["Provider attribution", data.missing_data.missing_source],
+          ] as Array<[string, number]>).map(([field, missing]) => <tr key={field}>
+            <td>{field}</td><td>{number(missing)}</td>
+            <td>{data.missing_data.fixtures ? pctCompleteness(data.missing_data.fixtures, missing) : "—"}</td>
+          </tr>)}
+        </tbody></table></div>
       </section>
 
       <section className="coveragePanel">
