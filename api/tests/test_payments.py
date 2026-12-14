@@ -66,7 +66,7 @@ def test_subscription_link_migration_uses_payment_order_foreign_key():
 
     migration = (
         Path(__file__).resolve().parents[2]
-        / "database/migrations/016_payment_subscription_link.sql"
+        / "database/migrations/017_payment_subscription_link.sql"
     ).read_text(encoding="utf-8")
     assert "ADD COLUMN IF NOT EXISTS payment_order_id UUID" in migration
     assert "REFERENCES kfi_payment_orders(id)" in migration
