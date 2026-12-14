@@ -59,6 +59,7 @@ export default function PremiumPredictionsPage() {
   const [error, setError] = useState("");
   const [plan, setPlan] = useState("");
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  const [savedItems, setSavedItems] = useState<Forecast[]>([]);
   const [savedOnly, setSavedOnly] = useState(false);
   const [savingPrediction, setSavingPrediction] = useState("");
 
@@ -85,6 +86,7 @@ export default function PremiumPredictionsPage() {
         if (active) {
           setItems(Array.isArray(body.items) ? body.items : []);
           setPlan(String(body.subscriber_plan ?? ""));
+          setSavedItems(Array.isArray(savedBody.items) ? savedBody.items : []);
           setSavedIds(new Set((Array.isArray(savedBody.items) ? savedBody.items : [])
             .map((item: Forecast) => String(item.saved_prediction_id ?? item.prediction_id ?? ""))
             .filter(Boolean)));
@@ -126,19 +128,31 @@ export default function PremiumPredictionsPage() {
         if (isSaved) next.delete(predictionId); else next.add(predictionId);
         return next;
       });
+      setSavedItems(current => isSaved
+        ? current.filter(item => String(item.prediction_id ?? "") !== predictionId)
+        : [p, ...current.filter(item => String(item.prediction_id ?? "") !== predictionId)]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not update saved prediction history.");
     } finally { setSavingPrediction(""); }
   }
 
+  const allItems = useMemo(() => {
+    const combined = new Map<string, Forecast>();
+    [...items, ...savedItems].forEach((item, index) => {
+      const key = String(item.prediction_id ?? item.fixture_id ?? index);
+      combined.set(key, item);
+    });
+    return Array.from(combined.values());
+  }, [items, savedItems]);
+
   const matchingFixtures = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return items.filter((p) => {
+    return allItems.filter((p) => {
       const identity = [p.home_team, p.away_team, p.competition].filter(Boolean).join(" ").toLowerCase();
       return (!term || identity.includes(term))
         && (!savedOnly || savedIds.has(String(p.prediction_id ?? "")));
     });
-  }, [items, query, savedOnly, savedIds]);
+  }, [allItems, query, savedOnly, savedIds]);
 
   const filtered = useMemo(() => {
     return matchingFixtures.filter((p) => {
