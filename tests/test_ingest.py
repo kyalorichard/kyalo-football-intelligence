@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.ingest import sync_date, sync_fixture_catalog, _merge_fixture
+from kfi.ingest import sync_date, sync_fixture_catalog, _merge_fixture, _validate_fixture_rows
 from kfi.providers import OpenFootballClient
 
 
@@ -19,6 +19,40 @@ class FakeProvider:
             "away_id": 20, "away_team": "Away",
             "home_goals": None, "away_goals": None,
         }]
+
+
+class FixtureValidationTests(unittest.TestCase):
+    def test_rejects_malformed_rows_without_dropping_valid_fixtures(self):
+        rows = [
+            {"fixture_id": 1, "date": "2026-12-14", "home_team": "Home",
+             "away_team": "Away", "home_goals": 2, "away_goals": 1},
+            {"fixture_id": 2, "date": "not-a-date", "home_team": "Home",
+             "away_team": "Away"},
+            {"fixture_id": 3, "date": "2026-12-14", "home_team": "Home",
+             "away_team": "Home"},
+            {"fixture_id": 4, "date": "2026-12-14", "home_team": "Home",
+             "away_team": "Away", "home_goals": 1, "away_goals": None},
+            {"fixture_id": 5, "date": "2026-12-14", "home_team": "Home",
+             "away_team": "Away", "home_goals": -1, "away_goals": 0},
+        ]
+        accepted, rejected = _validate_fixture_rows(rows)
+        self.assertEqual([row["fixture_id"] for row in accepted], [1])
+        self.assertEqual(
+            {item["reason"] for item in rejected},
+            {"invalid_fixture_date", "same_home_and_away_team",
+             "incomplete_score_pair", "invalid_score_value"},
+        )
+
+    def test_fixture_validation_accepts_unplayed_and_completed_matches(self):
+        accepted, rejected = _validate_fixture_rows([
+            {"fixture_id": "scheduled", "date": "2026-12-14T18:00:00Z",
+             "home_team": "Home", "away_team": "Away"},
+            {"fixture_id": "finished", "date": "2026-12-14",
+             "home_team": "Home", "away_team": "Away",
+             "home_goals": 0, "away_goals": 0},
+        ])
+        self.assertEqual(len(accepted), 2)
+        self.assertEqual(rejected, [])
 
 
 class IngestionOrchestrationTests(unittest.TestCase):
