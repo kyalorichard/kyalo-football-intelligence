@@ -8,7 +8,7 @@
 5. Health check: `http://localhost:8000/health`.
 
 ## Kenya payments
-Apply migrations `001_commercial_platform.sql` through `010_referral_reward_fulfilment.sql` in numeric order before enabling the full commercial backend. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
+Apply migrations `001_commercial_platform.sql` through `013_match_alert_worker_state.sql` in numeric order before enabling all customer watchlist and alert features. Test migrations on staging and back up the database before production application. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
 
 Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
 
@@ -40,3 +40,17 @@ Checkout amounts are selected from backend configuration; the browser never supp
 Apply `database/migrations/010_referral_reward_fulfilment.sql` after migration 009. Operations administrators can configure a referral code's reward type/value, redemption cap, expiry and active/paused/expired status through `PATCH /v1/admin/referrals/{referral_code_id}`. Finance or operations administrators can mark an eligible qualified redemption as rewarded or rejected through `PATCH /v1/admin/referral-redemptions/{redemption_id}`.
 
 Rewarded decisions require a fulfilment reference and are written to the administrator audit log. KFI does **not** automatically apply discounts, credits or membership extensions: staff must complete the approved reward using the appropriate billing/subscription process, then record its reference. Only qualified referrals with a non-`none` reward configuration can be processed. The operation is deliberately guarded against duplicate fulfilment by allowing transitions only from `qualified`.
+
+
+## Customer watchlists and alerts
+- Apply migrations 012 and 013 after migrations 001-011.
+- Signed-in customers manage saved teams and competitions through `GET/POST/DELETE /v1/account/watchlist` and alert settings through `GET/PATCH /v1/account/alert-preferences`.
+- The Next.js page is `/account/preferences`; the workspace navigation and dashboard link to it.
+- Run `PYTHONPATH=api python api/scripts/match_alert_worker.py` every five minutes. It dispatches saved-entity match-status, new-prediction and settlement-correction notifications, using idempotent event keys. Email delivery is handed to the existing outbox worker.
+- Quiet-hour settings are persisted for later enforcement; the current alert worker does not yet defer delivery during quiet hours. Do not advertise quiet-hour suppression until that control is implemented and tested.
+
+## Prediction evaluation and calibration gates
+- `GET /v1/performance` reports market-specific accuracy, Brier score, log loss, reliability bins, expected calibration error and 95% Wilson intervals for accuracy where applicable.
+- Calibration gate defaults: `KFI_CALIBRATION_MIN_SAMPLE=100`, `KFI_CALIBRATION_MAX_ECE=0.10`, `KFI_CALIBRATION_MAX_BRIER=0.25`. Override only through reviewed backend environment configuration.
+- Gate statuses are `insufficient_evidence`, `review_required` or `candidate_for_review`. A candidate status is not model approval, calibration, or automatic deployment.
+- Match Centre exposes persisted provider team statistics when `kfi_team_match_stats` exists; missing metrics are not inferred.
