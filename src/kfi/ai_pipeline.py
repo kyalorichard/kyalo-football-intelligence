@@ -262,6 +262,8 @@ def run_ai_intelligence_cycle() -> dict:
         existing_evidence, cache_status = _load_existing_ai_evidence(
             [str(item.get("record_key")) for item in feed_items if item.get("record_key")]
         )
+        known_teams, entity_registry_status = _load_fixture_team_identities()
+        entity_resolution_counts: dict[str, int] = {}
         cache_hits = 0
         active_model = os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini").strip() or "gpt-4.1-mini"
         for item in feed_items:
@@ -299,11 +301,16 @@ def run_ai_intelligence_cycle() -> dict:
             })
             if extraction_status == "ok":
                 for index, event in enumerate(extracted.get("events", [])):
+                    resolution = _resolve_event_team(str(event.get("team") or ""), known_teams)
+                    resolution_status = resolution["entity_resolution_status"]
+                    entity_resolution_counts[resolution_status] = entity_resolution_counts.get(resolution_status, 0) + 1
                     event_rows.append({
                         "record_key": hashlib.sha256(
                             f"{item['record_key']}|{index}|{event.get('event_type')}".encode()
                         ).hexdigest(),
-                        **event, "source_url": item["article_url"],
+                        **event, **resolution,
+                        "team": resolution.get("canonical_team_name") or event.get("team"),
+                        "source_url": item["article_url"],
                         "source_feed_url": item["source_url"],
                         "evidence_key": item["record_key"],
                         "published_at_source": item.get("published_at_source"),
@@ -316,6 +323,8 @@ def run_ai_intelligence_cycle() -> dict:
         report["news"]["evidence_persisted"] = _persist_ai_records("kfi_ai_news_evidence", evidence_rows)
         report["news"]["events_persisted"] = _persist_ai_records("kfi_ai_events", event_rows)
         report["news"]["events_extracted"] = len(event_rows)
+        report["news"]["entity_registry_status"] = entity_registry_status
+        report["news"]["entity_resolution_counts"] = entity_resolution_counts
         report["news"]["cache_status"] = cache_status
         report["news"]["cache_hits"] = cache_hits
         report["news"]["extraction_attempted"] = sum(extraction_status_counts.values())
