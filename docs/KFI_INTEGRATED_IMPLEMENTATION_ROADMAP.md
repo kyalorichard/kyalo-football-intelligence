@@ -237,6 +237,8 @@ These cannot be marked complete from repository code alone:
 - Integrate evidence-linked match context and grounded explanations into Match Centre and research tools.
 - Add prompt/version controls, rate/cost limits, caching, injection protection and graceful failure. GPT must not override statistical probabilities or invent match facts.
 
+**Repository implementation status (14 Dec 2026):** Opt-in allowlisted HTTPS RSS/Atom ingestion, source evidence persistence, source publication/retrieval timestamps, strict structured GPT extraction, prompt-injection instructions, prompt/model versioning, token/latency telemetry, source-link coverage, successful-extraction caching, exact canonical team-name/identity-key matching and Match Centre source-linked evidence are implemented. Unknown/ambiguous/unkeyed entities are held out of the Match Centre and counted in admin diagnostics. Remaining work: operator-approved feed configuration and credentials, human alias/conflict review workflow, a measured GPT evaluation set, explicit budget thresholds, and staging evidence for actual scheduled ingestion and browser journeys.
+
 ### Workstream D — Model artifact serving and governance
 - Complete ONNX artifact validation and immutable artifact storage introduced in migration 023.
 - Add market-specific inference adapters and feature-schema compatibility checks.
@@ -281,7 +283,7 @@ M6 is complete only when all seven workstreams are integrated, critical end-to-e
 ### Current starting point and explicit carry-forward
 - Model comparison evidence, registry history, drift monitoring and controlled registry rollback exist.
 - Migration 023 and ONNX artifact staging/validation are in the repository; serving activation and actual inference integration remain outstanding.
-- Historical completeness, provider reconciliation, full feature availability auditing, market-wide evaluation and GPT evidence integration remain acceptance work.
+- Historical completeness, provider reconciliation, full feature availability auditing, market-wide evaluation and GPT operational acceptance remain acceptance work. The GPT code path exists, but feeds/credentials, human entity review, evaluation evidence and scheduled execution must still be verified.
 - Existing production forecast generation remains unchanged until the M6 activation gates are met.
 
 
