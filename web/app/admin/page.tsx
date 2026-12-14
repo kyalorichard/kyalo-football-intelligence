@@ -31,6 +31,8 @@ export default function AdminPage() {
   const [adjudicationDrafts, setAdjudicationDrafts] = useState<Record<string, any>>({});
   const [aiIntelligence, setAiIntelligence] = useState<any>(null);
   const [aiEntityReview, setAiEntityReview] = useState<any[]>([]);
+  const [aiEntityReviewCanonicalTeams, setAiEntityReviewCanonicalTeams] = useState<any[]>([]);
+  const [aiAliasSelections, setAiAliasSelections] = useState<Record<string, string>>({});
   const [aiEntityReviewConfigured, setAiEntityReviewConfigured] = useState(false);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [registeredModels, setRegisteredModels] = useState<any[]>([]);
@@ -153,6 +155,7 @@ export default function AdminPage() {
       setFixtureAdjudications(mapped.fixtureAdjudications?.items ?? []);
       setAiIntelligence(mapped.aiIntelligence ?? null);
       setAiEntityReview(mapped.aiEntityReview?.items ?? []);
+      setAiEntityReviewCanonicalTeams(mapped.aiEntityReview?.canonical_teams ?? []);
       setAiEntityReviewConfigured(Boolean(mapped.aiEntityReview?.configured));
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setRegisteredModels(mapped.registeredModels?.items ?? []);
@@ -579,6 +582,30 @@ export default function AdminPage() {
   const money = (minor: number | null | undefined, currency = "KES") =>
     minor == null ? "—" : new Intl.NumberFormat("en-KE", { style: "currency", currency }).format(minor / 100);
 
+  async function resolveAiAlias(aliasName: string) {
+    const identityKey = aiAliasSelections[aliasName];
+    if (!identityKey) {
+      setError("Select the canonical KFI team before resolving this alias.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await request("/v1/admin/ai-intelligence/team-aliases", {
+        method: "POST",
+        body: JSON.stringify({ alias_name: aliasName, team_identity_key: identityKey }),
+      });
+      setNotice(`Alias “${aliasName}” mapped to ${result.canonical_team_name}; ${Number(result.events_resolved ?? 0)} existing evidence events resolved.`);
+      setAiAliasSelections((current) => ({ ...current, [aliasName]: "" }));
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not resolve the AI team alias.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return <main className="section pageSection adminPage">
     <WorkspaceNav />
     <div className="adminHeading"><div><div className="eyebrow">PLATFORM OPERATIONS</div><h2>Administrator Control Centre</h2><p className="sectionLead">Manage subscriptions, payments, advertising campaigns and KFI services.</p></div><button className="adminRefresh" onClick={() => void load()} disabled={loading}>Refresh data</button></div>
@@ -700,11 +727,16 @@ export default function AdminPage() {
             <h5>AI team identity review queue</h5>
             {!aiEntityReviewConfigured ? <p className="fine">The AI event store is not configured yet. The review queue will appear after the first permitted enrichment run.</p> :
               aiEntityReview.length === 0 ? <p className="fine">No ambiguous or unresolved team entities are currently awaiting review.</p> :
-              <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Team mention</th><th>Resolution</th><th>Event</th><th>Person</th><th>Publisher evidence</th><th>Published</th></tr></thead><tbody>
+              <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Team mention</th><th>Resolution</th><th>Event</th><th>Person</th><th>Publisher evidence</th><th>Published</th><th>Canonical mapping</th><th>Action</th></tr></thead><tbody>
                 {aiEntityReview.map((item:any,index:number)=><tr key={item.evidence_key ?? index}>
                   <td>{item.team ?? "Unknown"}</td><td>{item.entity_resolution_status}</td><td>{item.event_type ?? "—"}</td><td>{item.person ?? "—"}</td>
                   <td>{item.source_url ? <a href={item.source_url} target="_blank" rel="noreferrer">Open source ↗</a> : "No safe source link"}</td>
                   <td>{item.published_at_utc ? new Date(item.published_at_utc).toLocaleString() : "Not supplied"}</td>
+                  <td><select aria-label={`Canonical team for ${item.team ?? "unresolved mention"}`} value={aiAliasSelections[item.team] ?? ""} onChange={(event) => setAiAliasSelections((current) => ({ ...current, [item.team]: event.target.value }))}>
+                    <option value="">Select canonical team…</option>
+                    {aiEntityReviewCanonicalTeams.map((team:any)=><option key={team.team_identity_key} value={team.team_identity_key}>{team.team_name}</option>)}
+                  </select></td>
+                  <td><button type="button" className="adminActionButton" disabled={!item.team || !aiAliasSelections[item.team] || saving} onClick={() => void resolveAiAlias(item.team)}>Resolve alias</button></td>
                 </tr>)}
               </tbody></table></div>}
             {aiIntelligence.latest_model_run && <>
