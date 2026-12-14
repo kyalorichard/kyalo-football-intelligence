@@ -2056,6 +2056,32 @@ def admin_identity_review(
              (SELECT COUNT(*) FROM conflict_groups) AS provider_conflict_count,
              (SELECT COUNT(*) FROM unresolved) AS unresolved_record_count,
              (SELECT COUNT(*) FROM fixture_rows
+                WHERE payload->>'reconciliation_status' = 'score_conflict') AS score_conflict_record_count,
+             COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                         'fixture_id', payload->>'fixture_id',
+                         'date', fixture_date,
+                         'competition', competition,
+                         'country', country,
+                         'home_team', home_team,
+                         'away_team', away_team,
+                         'conflicts', payload->'reconciliation_conflicts',
+                         'evidence', (SELECT jsonb_agg(jsonb_build_object(
+                           'provider', e->>'provider',
+                           'source_id', e->>'source_id',
+                           'source_payload_hash', e->>'source_payload_hash',
+                           'observed_status', e->>'observed_status',
+                           'home_goals', e->'home_goals',
+                           'away_goals', e->'away_goals',
+                           'kickoff_precision', e->>'kickoff_precision'))
+                           FROM jsonb_array_elements(
+                             CASE WHEN jsonb_typeof(payload->'_kfi_reconciliation_evidence') = 'array'
+                                  THEN payload->'_kfi_reconciliation_evidence' ELSE '[]'::jsonb END
+                           ) AS e)
+                       ) ORDER BY fixture_date DESC)
+                       FROM (SELECT * FROM fixture_rows
+                             WHERE payload->>'reconciliation_status' = 'score_conflict'
+                             ORDER BY fixture_date DESC LIMIT 40) c), '[]'::jsonb) AS score_conflict_samples,
+             (SELECT COUNT(*) FROM fixture_rows
                 WHERE home_team = '' OR away_team = '') AS unresolved_team_count,
              (SELECT COUNT(*) FROM fixture_rows
                 WHERE competition = '') AS unresolved_competition_count,
@@ -2077,6 +2103,7 @@ def admin_identity_review(
         "duplicate_group_count": int(row["duplicate_group_count"] or 0),
         "provider_conflict_count": int(row["provider_conflict_count"] or 0),
         "unresolved_record_count": int(row["unresolved_record_count"] or 0),
+        "score_conflict_record_count": int(row.get("score_conflict_record_count") or 0),
         "unresolved_team_count": int(row["unresolved_team_count"] or 0),
         "unresolved_competition_count": int(row["unresolved_competition_count"] or 0),
     }
@@ -2084,6 +2111,7 @@ def admin_identity_review(
     counts["duplicate_groups"] = row["duplicate_groups"] or []
     counts["provider_conflicts"] = row["provider_conflicts"] or []
     counts["unresolved_samples"] = row["unresolved_samples"] or []
+    counts["score_conflict_samples"] = row.get("score_conflict_samples") or []
     counts["sample_limit"] = 40
     counts["note"] = (
         "Read-only diagnostics. Duplicate candidates use exact normalized date, competition and team names; "
