@@ -255,3 +255,10 @@ A module is complete only when:
 - The experimental classifier is research-only, uses a chronological holdout and cannot promote itself. The existing Poisson/Elo/Dixon–Coles baseline remains the production fallback.
 - Added tests for leakage-aware features, training-frame ordering, secret-safe source registry, optional GPT behaviour and the admin endpoint.
 - No historical backfill, scheduled scrape, live model training, calibration, production promotion, deployment or merge to `main` was performed.
+
+### AI pipeline follow-on implementation
+- Added `src/kfi/ai_pipeline.py`: opt-in RSS/Atom ingestion from explicit HTTPS hostname allowlists, bounded feed size/item counts, no redirects, public-address validation, source URL/hash provenance, GPT extraction, and idempotent PostgreSQL persistence.
+- Added chronological shared-holdout model research for 1X2, Over 2.5 and BTTS Yes. The daily scheduler runs this stage only when `KFI_ML_RESEARCH_ENABLED=true`; permitted news enrichment requires `KFI_NEWS_ENRICHMENT_ENABLED=true` plus explicit feed URL and hostname configuration.
+- Added persistence tables created lazily: `kfi_ai_news_evidence`, `kfi_ai_events`, `kfi_ml_experiment_runs`. The admin endpoint/panel reports their counts and latest experiment metrics.
+- The market classifier is research-only and cannot change the production forecast. Corners/cards are deferred pending reliable historical-statistics coverage. Sportmonks is catalogued as a potential licensed provider but its connector is not implemented.
+- These stages are opt-in and remain disabled unless server-side environment flags are configured. No feed URLs, paid provider keys, staging database backfill, or production model promotion were configured or run in this implementation.
