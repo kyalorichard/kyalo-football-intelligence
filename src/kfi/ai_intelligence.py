@@ -341,7 +341,10 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
         response.raise_for_status()
         body = response.json()
         elapsed_ms = round((time.monotonic() - started) * 1000, 2)
-        usage_raw = body.get("usage") if isinstance(body, dict) else None
+        if not isinstance(body, dict):
+            return {"status": "invalid_response", "events": [], "model": model,
+                    "usage": {}, "latency_ms": elapsed_ms}
+        usage_raw = body.get("usage")
         usage_raw = usage_raw if isinstance(usage_raw, dict) else {}
         usage = {
             key: int(usage_raw[key]) for key in ("input_tokens", "output_tokens", "total_tokens")
