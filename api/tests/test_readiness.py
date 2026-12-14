@@ -22,7 +22,7 @@ REQUIRED_TABLES = {
     "kfi_user_saved_predictions", "kfi_referral_redemptions",
     "kfi_data_provenance", "kfi_feature_snapshots", "kfi_model_experiments",
     "kfi_model_registry", "kfi_model_registry_audit", "kfi_model_comparisons",
-    "kfi_model_artifacts", "kfi_model_serving_audit",
+    "kfi_model_artifacts", "kfi_model_serving_audit", "kfi_model_serving_pointers",
 }
 
 
@@ -87,3 +87,11 @@ def test_readiness_fails_when_model_artifact_migration_is_missing():
         readiness(ReadyConnection(incomplete))
     assert exc.value.status_code == 503
     assert "kfi_model_artifacts" in exc.value.detail["missing_tables"]
+
+
+def test_readiness_fails_when_model_serving_pointer_migration_is_missing():
+    incomplete = REQUIRED_TABLES - {"kfi_model_serving_pointers"}
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection(incomplete))
+    assert exc.value.status_code == 503
+    assert "kfi_model_serving_pointers" in exc.value.detail["missing_tables"]
