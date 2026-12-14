@@ -435,8 +435,7 @@ def coverage(conn=Depends(db_connection)):
                       COUNT(*) FILTER (WHERE status = 'failed') AS failed_runs,
                       MAX(finished_at) AS last_finished_at,
                       (ARRAY_AGG(status ORDER BY finished_at DESC))[1] AS latest_status,
-                      (ARRAY_AGG(error_summary ORDER BY finished_at DESC)
-                         FILTER (WHERE error_summary IS NOT NULL))[1] AS latest_error,
+                      (ARRAY_AGG(error_summary ORDER BY finished_at DESC))[1] AS latest_error,
                       (ARRAY_AGG(details ORDER BY finished_at DESC))[1] AS latest_details
                FROM kfi_provider_runs
                GROUP BY provider ORDER BY provider"""
@@ -484,7 +483,21 @@ def coverage(conn=Depends(db_connection)):
            )) AS source_rows(source)
            GROUP BY source ORDER BY fixtures DESC, source"""
     ).fetchall()
-    stale_after_hours = max(1.0, float(os.getenv("KFI_PROVIDER_STALE_AFTER_HOURS", "36")))
+    try:
+        stale_after_hours = float(os.getenv("KFI_PROVIDER_STALE_AFTER_HOURS", "36"))
+        if not math.isfinite(stale_after_hours) or stale_after_hours <= 0:
+            stale_after_hours = 36.0
+    except (TypeError, ValueError, OverflowError):
+        stale_after_hours = 36.0
+    try:
+        from kfi.ai_intelligence import source_registry
+        source_slas = {
+            str(item.get("key", "")).strip().lower(): item.get("freshness_sla_hours")
+            for item in source_registry()
+            if item.get("freshness_sla_hours") is not None
+        }
+    except Exception:
+        source_slas = {}
     now_utc = datetime.now(timezone.utc)
     provider_health = []
     for row in provider_rows:
@@ -492,15 +505,44 @@ def coverage(conn=Depends(db_connection)):
         if last_finished and last_finished.tzinfo is None:
             last_finished = last_finished.replace(tzinfo=timezone.utc)
         age_hours = ((now_utc - last_finished).total_seconds() / 3600) if last_finished else None
+        provider_key = str(row["provider"] or "").strip().lower()
+        provider_sla = source_slas.get(provider_key, stale_after_hours)
+        try:
+            provider_sla = float(provider_sla)
+            if not math.isfinite(provider_sla) or provider_sla <= 0:
+                provider_sla = stale_after_hours
+        except (TypeError, ValueError, OverflowError):
+            provider_sla = stale_after_hours
+        latest_status = row["latest_status"]
+        freshness_status = (
+            "unknown" if age_hours is None
+            else "stale" if age_hours > provider_sla
+            else "fresh"
+        )
+        alert_reasons = []
+        if latest_status == "failed":
+            alert_reasons.append("latest_run_failed")
+        elif latest_status == "partial":
+            alert_reasons.append("latest_run_partial")
+        if freshness_status == "stale":
+            alert_reasons.append("provider_data_stale")
+        alert_status = (
+            "critical" if "latest_run_failed" in alert_reasons
+            else "warning" if alert_reasons
+            else "healthy" if freshness_status == "fresh" and latest_status == "success"
+            else "unknown"
+        )
         provider_health.append({
             "provider": row["provider"], "runs": int(row["runs"]),
             "successful_runs": int(row["successful_runs"]),
             "partial_runs": int(row["partial_runs"]), "failed_runs": int(row["failed_runs"]),
             "last_finished_at": last_finished.isoformat() if last_finished else None,
-            "latest_status": row["latest_status"], "latest_error": row["latest_error"],
+            "latest_status": latest_status, "latest_error": row["latest_error"],
             "age_hours": round(age_hours, 1) if age_hours is not None else None,
-            "freshness_status": ("unknown" if age_hours is None else
-                                 "stale" if age_hours > stale_after_hours else "fresh"),
+            "freshness_sla_hours": provider_sla,
+            "freshness_status": freshness_status,
+            "alert_status": alert_status,
+            "alert_reasons": alert_reasons,
         })
     return {
         "summary": {
