@@ -28,6 +28,10 @@ class FakeConnection:
     def fetchone(self):
         if self.calls == 5:
             return {"table_name": "kfi_provider_runs"}
+        if self.calls == 7:
+            return {"fixtures": 125, "missing_season": 5, "missing_country": 2,
+                    "missing_competition": 1, "missing_home_team": 0,
+                    "missing_away_team": 0, "missing_date": 0, "missing_source": 10}
         return {
             "fixtures": 125,
             "countries": 4,
@@ -50,7 +54,7 @@ class FakeConnection:
             ]
         if self.calls == 6:
             return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": "success", "latest_error": "Temporary upstream timeout"}]
-        if self.calls == 7:
+        if self.calls == 8:
             return [{"source": "openfootball", "fixtures": 125}]
         return []
 
@@ -67,5 +71,7 @@ def test_coverage_reports_only_stored_catalogue_dimensions():
     assert result["provider_health_available"] is True
     assert result["provider_health"][0]["failed_runs"] == 1
     assert result["provider_health"][0]["latest_status"] == "success"
+    assert result["provider_health"][0]["freshness_status"] in {"fresh", "stale"}
+    assert result["missing_data"]["missing_season"] == 5
     assert sum(row["fixtures"] for row in result["season_coverage"]) == 50
     assert "do not represent all competitions available worldwide" in result["coverage_note"]
