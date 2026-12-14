@@ -7,7 +7,7 @@
 - **Web:** Next.js application in `web/` (Vercel root directory: `web`).
 - **API:** FastAPI application in `api/` (Render root directory: `api`).
 - **Shared intelligence:** provider ingestion, model and prediction services in `src/kfi/`.
-- **Database:** PostgreSQL/Supabase migrations in `database/migrations/`; migrations 001–015 are present in the repository, but their application state must be verified in each environment.
+- **Database:** PostgreSQL/Supabase migrations in `database/migrations/`; migrations 001–017 are present in the repository, but their application state must be verified in each environment.
 - **Background operations:** GitHub Actions workflows and API worker scripts.
 - **Research UI:** Streamlit application in `app/streamlit_app.py`, retained separately from the commercial web deployment.
 
