@@ -1047,8 +1047,11 @@ def prediction_backtest(
         evaluation = getattr(evaluation, "default", "walk_forward")
     if not isinstance(holdout_season, (str, type(None))):
         holdout_season = getattr(holdout_season, "default", None)
-    if evaluation not in {"walk_forward", "season_holdout"}:
-        raise HTTPException(status_code=422, detail="evaluation must be walk_forward or season_holdout.")
+    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward"}:
+        raise HTTPException(
+            status_code=422,
+            detail="evaluation must be walk_forward, season_holdout or market_walk_forward."
+        )
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
            WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT', 'AET', 'PEN', 'FINISHED')
@@ -1087,11 +1090,44 @@ def prediction_backtest(
 
     try:
         import pandas as pd
-        from src.kfi.models import paired_model_comparison, walk_forward_model_comparison, season_holdout_backtest
+        from src.kfi.models import (
+            paired_model_comparison, walk_forward_model_comparison,
+            season_holdout_backtest, walk_forward_market_backtest,
+        )
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
 
     frame = pd.DataFrame(usable)
+    if evaluation == "market_walk_forward":
+        market_summary, market_forecasts, message = walk_forward_market_backtest(
+            frame, max_test=max_test, minimum_train=minimum_train
+        )
+        if market_summary.empty or market_forecasts.empty:
+            return {
+                "available": False, "evaluation": evaluation,
+                "message": message or "No market forecasts had sufficient prior same-competition history.",
+                "completed_catalogue_rows": len(completed),
+                "usable_completed_fixtures": len(usable),
+                "competition_filter": competition, "max_test": max_test,
+                "minimum_train": minimum_train, "markets": [], "sample_forecasts": [],
+            }
+        sample = market_forecasts.head(40).copy()
+        sample["date"] = sample["date"].astype(str)
+        return {
+            "available": True, "evaluation": evaluation,
+            "message": (
+                "Market-specific chronological walk-forward evaluation. Each forecast uses "
+                "only earlier completed matches in the same competition. Metrics are descriptive "
+                "and do not calibrate or promote the live model."
+            ),
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+            "minimum_train": minimum_train, "max_test": max_test,
+            "markets": market_summary.to_dict(orient="records"),
+            "sample_forecasts": sample.to_dict(orient="records"),
+        }
+
     if evaluation == "season_holdout":
         if "season" not in frame.columns:
             return {
