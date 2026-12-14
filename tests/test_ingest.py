@@ -287,3 +287,50 @@ class IngestionOrchestrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_cross_provider_score_disagreement_is_flagged_without_erasing_evidence(self):
+        first = {
+            "fixture_id": 101, "match_key": "same-score-conflict",
+            "data_source": "provider-a", "source_id": "provider-a:101",
+            "source_payload_hash": "hash-a", "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+            "kickoff_precision": "datetime",
+        }
+        second = {
+            "fixture_id": 202, "match_key": "same-score-conflict",
+            "data_source": "provider-b", "source_id": "provider-b:202",
+            "source_payload_hash": "hash-b", "status": "FT",
+            "home_goals": 1, "away_goals": 1,
+            "kickoff_precision": "datetime",
+        }
+        merged = _merge_fixture(first, second)
+        self.assertEqual(merged["reconciliation_status"], "score_conflict")
+        self.assertEqual(merged["reconciliation_source_count"], 2)
+        self.assertEqual(len(merged["_kfi_reconciliation_evidence"]), 2)
+        self.assertEqual(
+            merged["reconciliation_conflicts"][0]["type"],
+            "completed_score_mismatch",
+        )
+        self.assertEqual(
+            merged["reconciliation_conflicts"][0]["observed_scores"],
+            [{"home_goals": 1, "away_goals": 1}, {"home_goals": 2, "away_goals": 1}],
+        )
+
+    def test_cross_provider_matching_completed_scores_are_reconciled(self):
+        first = {
+            "fixture_id": 101, "match_key": "same-score",
+            "data_source": "provider-a", "source_id": "provider-a:101",
+            "source_payload_hash": "hash-a", "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+        }
+        second = {
+            "fixture_id": 202, "match_key": "same-score",
+            "data_source": "provider-b", "source_id": "provider-b:202",
+            "source_payload_hash": "hash-b", "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+        }
+        merged = _merge_fixture(first, second)
+        self.assertEqual(merged["reconciliation_status"], "reconciled")
+        self.assertEqual(merged["reconciliation_source_count"], 2)
+        self.assertEqual(merged["reconciliation_conflicts"], [])
