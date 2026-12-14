@@ -1305,6 +1305,24 @@ def admin_capabilities(admin: UserContext = Depends(require_admin)):
     return {"role": admin.plan, "capabilities": role_permissions.get(admin.plan, [])}
 
 
+def _data_freshness(last_updated, checked_at, threshold_hours: float = 8.0):
+    """Classify persisted data freshness without treating missing timestamps as healthy."""
+    if last_updated is None:
+        return {
+            "status": "unknown",
+            "last_updated": None,
+            "age_hours": None,
+            "threshold_hours": threshold_hours,
+        }
+    age_hours = max(0.0, (checked_at - last_updated).total_seconds() / 3600)
+    return {
+        "status": "stale" if age_hours > threshold_hours else "fresh",
+        "last_updated": last_updated.isoformat(),
+        "age_hours": round(age_hours, 2),
+        "threshold_hours": threshold_hours,
+    }
+
+
 @app.get("/v1/admin/operations")
 def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
     """Read-only operational snapshot for platform administrators."""
@@ -1424,8 +1442,36 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                FROM kfi_operation_runs
                ORDER BY operation, started_at DESC LIMIT 20"""
         ).fetchall()
+    fixture_freshness = _data_freshness(fixtures["last_updated"], db["checked_at"])
+    prediction_freshness = _data_freshness(predictions["last_updated"], db["checked_at"])
+    freshness_alerts = []
+    for label, freshness in (
+        ("Fixture catalogue", fixture_freshness),
+        ("Prediction ledger", prediction_freshness),
+    ):
+        if freshness["status"] == "stale":
+            severity = "critical" if freshness["age_hours"] > 24 else "warning"
+            freshness_alerts.append({
+                "severity": severity,
+                "source": label,
+                "message": f"{label} has not been updated within the {freshness['threshold_hours']:.0f}-hour freshness window.",
+                "detail": f"Last update was {freshness['age_hours']:.1f} hours ago.",
+            })
+        elif freshness["status"] == "unknown":
+            freshness_alerts.append({
+                "severity": "warning",
+                "source": label,
+                "message": f"No update timestamp is available for the {label.lower()}.",
+                "detail": "Confirm that the ingestion and prediction workers have completed at least one successful run.",
+            })
     return {
         "checked_at": db["checked_at"].isoformat(),
+        "freshness": {
+            "threshold_hours": 8,
+            "fixtures": fixture_freshness,
+            "predictions": prediction_freshness,
+            "alerts": freshness_alerts,
+        },
         "database": {
             "status": "ok",
             "name": db["database_name"],
