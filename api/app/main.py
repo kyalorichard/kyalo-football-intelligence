@@ -2069,7 +2069,7 @@ def admin_identity_review(
                            'provider', e->>'provider',
                            'source_id', e->>'source_id',
                            'source_payload_hash', e->>'source_payload_hash',
-                           'observed_status', e->>'observed_status',
+                           'status', e->>'status',
                            'home_goals', e->'home_goals',
                            'away_goals', e->'away_goals',
                            'kickoff_precision', e->>'kickoff_precision'))
