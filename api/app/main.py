@@ -554,11 +554,17 @@ def prediction_performance(conn=Depends(db_connection)):
             else:
                 bucket["mean_confidence"] = None
                 bucket["observed_frequency"] = None
+        calibration_error = (
+            sum(bucket["count"] * abs(bucket["mean_confidence"] - bucket["observed_frequency"])
+                for bucket in bins if bucket["count"]) / evaluated
+            if evaluated else None
+        )
         return {
             "evaluated": evaluated,
             "accuracy": correct / evaluated if evaluated else None,
             "brier_score": sum(briers) / evaluated if evaluated else None,
             "log_loss": sum(losses) / evaluated if evaluated else None,
+            "expected_calibration_error": calibration_error,
             "reliability": bins,
         }
 
