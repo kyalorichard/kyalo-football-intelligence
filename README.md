@@ -23,7 +23,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 
 KFI now supports a provider-independent ingestion layer:
 
-- **OpenFootball** is the default no-token source. KFI's default interactive import targets the current season's configured core competitions to keep Streamlit requests bounded. Historical backfills can be supplied explicitly through OPENFOOTBALL_DATASETS; competition availability varies by season, so this is not a claim of complete league or worldwide coverage. The football.json datasets are published under CC0 and contain fixtures/results for selected competitions. Dataset update cadence varies; the JSON mirror documents daily generation for current-season files.
+- **OpenFootball** is the default no-token source. The API catalogue importer requests the five configured seasons `2022-23` through `2026-27` by default, using the competition files defined for each season. Set `OPENFOOTBALL_SEASONS` to change the season list. If `OPENFOOTBALL_DATASETS` is set, that explicit JSON URL array overrides the season-based defaults; check this variable if the admin panel reports fewer seasons or datasets than expected. Set `REFRESH_FULL_CATALOGUE=true` to enable full-catalogue refreshes in the API worker. The Streamlit interactive import remains bounded separately. Competition availability varies by season, so this is not a claim of complete league or worldwide coverage. The football.json datasets are published under CC0 and contain fixtures/results for selected competitions. Dataset update cadence varies; the JSON mirror documents daily generation for current-season files.
 - **football-data.org v4** is optional. Register for a token and add `FOOTBALL_DATA_TOKEN` to Streamlit Secrets. Its Free tier currently lists 12 competitions, basic fixtures/results/tables and 10 calls per minute; verify current limits before production use.
 - **API-Football** remains an opt-in adapter, but is not called by default. Set `KFI_DATA_PROVIDERS` explicitly to include it only when account access is valid.
 
@@ -32,7 +32,9 @@ Default provider selection: `openfootball,football_data`. A missing football-dat
 ```toml
 FOOTBALL_DATA_TOKEN = "your-private-token"
 KFI_DATA_PROVIDERS = "openfootball,football_data"
-# Optional custom list of raw OpenFootball JSON dataset URLs:
+OPENFOOTBALL_SEASONS = "2022-23,2023-24,2024-25,2025-26,2026-27"
+REFRESH_FULL_CATALOGUE = "true"
+# Optional explicit URL list; when set, it overrides OPENFOOTBALL_SEASONS:
 # OPENFOOTBALL_DATASETS = '["https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json"]'
 ```
 

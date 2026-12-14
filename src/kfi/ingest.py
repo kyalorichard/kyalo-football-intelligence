@@ -123,6 +123,8 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
                 "datasets_missing": report.get("missing_datasets"),
+                "seasons_requested": report.get("seasons_requested", []),
+                "catalogue_fixture_rows": report.get("fixture_rows", len(rows)),
                 "errors": "; ".join(report.get("errors", [])),
             })
         except Exception as exc:
@@ -138,6 +140,8 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
                 "datasets_missing": report.get("missing_datasets"),
+                "seasons_requested": report.get("seasons_requested", []),
+                "catalogue_fixture_rows": report.get("fixture_rows", 0),
                 "errors": message + (("; " + "; ".join(report.get("errors", []))) if report.get("errors") else ""),
             })
         finally:
