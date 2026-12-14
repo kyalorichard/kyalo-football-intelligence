@@ -123,3 +123,55 @@ def test_market_season_holdout_endpoint_reports_missing_season_labels():
     assert result["available"] is False
     assert result["status"] == "season_column_missing"
     assert result["promotion_eligible"] is False
+
+
+def test_calibrated_market_endpoint_uses_separate_middle_window(monkeypatch):
+    import src.kfi.ai_intelligence as intelligence
+
+    def fake_evaluate(frame, minimum_train_rows, minimum_calibration_rows, minimum_test_rows):
+        assert minimum_train_rows == 30
+        assert minimum_calibration_rows == 30
+        assert minimum_test_rows == 35
+        return {
+            "status": "research_only",
+            "evaluation": "train_calibrate_test",
+            "train_rows": 40,
+            "calibration_rows": 30,
+            "test_rows": 35,
+            "markets": {
+                "target_over_2_5": {
+                    "status": "research_only",
+                    "raw": {"brier_score": 0.24, "log_loss": 0.68, "ece": 0.12, "n": 35},
+                    "calibrated": {"brier_score": 0.21, "log_loss": 0.64, "ece": 0.08, "n": 35},
+                    "promotion_eligible": False,
+                }
+            },
+            "promotion_eligible": False,
+            "note": "Calibration research only.",
+        }
+
+    monkeypatch.setattr(intelligence, "evaluate_market_three_way_calibration", fake_evaluate)
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    rows = [{
+        "payload": {
+            "fixture_id": str(i + 1),
+            "date": (start + timedelta(days=7 * i)).isoformat(),
+            "status": "FT", "league_id": "league-1",
+            "home_id": 10 if i % 2 == 0 else 20,
+            "away_id": 20 if i % 2 == 0 else 10,
+            "home_goals": 2 if i % 3 else 1,
+            "away_goals": 1 if i % 4 else 0,
+        }
+    } for i in range(75)]
+
+    result = prediction_backtest(
+        competition=None, evaluation="market_calibrated_holdout",
+        holdout_season=None, max_test=35, minimum_train=30,
+        user=None, conn=FakeConnection(rows),
+    )
+    assert result["available"] is True
+    assert result["evaluation"] == "market_calibrated_holdout"
+    assert result["train_rows"] == 40
+    assert result["calibration_rows"] == 30
+    assert result["test_rows"] == 35
+    assert result["promotion_eligible"] is False
