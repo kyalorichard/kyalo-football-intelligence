@@ -489,9 +489,13 @@ def _build_market_research_frame(fixtures: pd.DataFrame) -> pd.DataFrame:
             "target_over_2_5": int(home_goals + away_goals >= 3),
             "target_btts_yes": int(home_goals > 0 and away_goals > 0),
             "date": fixture.date,
+            **({"fixture_id": fixture["fixture_id"]} if "fixture_id" in source.columns else {}),
+            **({ "season": fixture["season"] } if "season" in source.columns else {}),
         })
+    extra_columns = [name for name in ("fixture_id", "season") if name in source.columns]
     return pd.DataFrame(rows, columns=[*FEATURE_COLUMNS, "target_1x2",
-                                       "target_over_2_5", "target_btts_yes", "date"])
+                                       "target_over_2_5", "target_btts_yes", "date",
+                                       *extra_columns])
 
 
 def _score_market_fold(train: pd.DataFrame, test: pd.DataFrame) -> dict[str, dict[str, Any]]:
@@ -587,10 +591,21 @@ def evaluate_market_walk_forward(
     if len(frame) < minimum_train_rows + 2:
         return {"status": "insufficient_data", "rows": len(frame), "folds": []}
     folds = []
-    start = minimum_train_rows
-    while start < len(frame):
-        stop = min(start + test_window, len(frame))
-        train, test = frame.iloc[:start], frame.iloc[start:stop]
+    date_values = list(pd.unique(frame["date"]))
+    start_date_index = 0
+    # Find the earliest date boundary with enough training rows. Never split
+    # fixtures sharing a kickoff date across train and holdout.
+    while start_date_index < len(date_values):
+        boundary = date_values[start_date_index]
+        if int((frame["date"] < boundary).sum()) >= minimum_train_rows:
+            break
+        start_date_index += 1
+    while start_date_index < len(date_values):
+        boundary = date_values[start_date_index]
+        future_dates = date_values[start_date_index:start_date_index + max(1, test_window)]
+        end_boundary = future_dates[-1]
+        train = frame.loc[frame["date"] < boundary]
+        test = frame.loc[(frame["date"] >= boundary) & (frame["date"] <= end_boundary)]
         if len(test) < 2:
             break
         fold_markets = _score_market_fold(train, test)
@@ -608,7 +623,7 @@ def evaluate_market_walk_forward(
         })
         if max_folds is not None and len(folds) >= max_folds:
             break
-        start += step_size
+        start_date_index += step_size
     return {
         "status": "research_only" if folds else "insufficient_data",
         "evaluation": "expanding_window",
@@ -632,17 +647,20 @@ def evaluate_market_season_holdout(
     if season_column not in fixtures.columns:
         return {"status": "season_column_missing", "season_column": season_column, "folds": []}
     frame = _build_market_research_frame(fixtures)
-    season_map = fixtures[["date", season_column]].copy()
-    season_map["date"] = pd.to_datetime(season_map["date"], errors="coerce", utc=True)
-    season_map = season_map.dropna(subset=["date", season_column])
-    season_map = season_map.drop_duplicates(subset=["date"], keep="last")
-    frame = frame.merge(season_map, on="date", how="left")
-    seasons = list(pd.unique(frame[season_column].dropna()))
-    seasons = sorted(seasons, key=lambda value: str(value))
+    if "fixture_id" not in frame.columns or "fixture_id" not in fixtures.columns:
+        return {"status": "fixture_id_required_for_season_holdout", "folds": []}
+    season_map = fixtures[["fixture_id", season_column]].dropna(subset=[season_column])
+    frame = frame.merge(season_map, on="fixture_id", how="left", suffixes=("", "_source"))
+    season_order = (
+        frame.dropna(subset=[season_column]).groupby(season_column)["date"]
+        .min().sort_values()
+    )
+    seasons = list(season_order.index)
     folds = []
     for season in seasons[1:]:
         test_mask = frame[season_column] == season
-        train = frame.loc[~test_mask & frame[season_column].isin(seasons[:seasons.index(season)])]
+        prior_seasons = seasons[:seasons.index(season)]
+        train = frame.loc[frame[season_column].isin(prior_seasons)]
         test = frame.loc[test_mask]
         if len(train) < minimum_train_rows or len(test) < minimum_test_rows:
             folds.append({
