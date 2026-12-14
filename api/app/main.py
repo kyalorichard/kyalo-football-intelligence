@@ -583,7 +583,7 @@ def prediction_performance(conn=Depends(db_connection)):
     for group in ordered_groups[:-1]:
         running += len(group)
         cumulative.append(running)
-    split = min(cumulative, key=lambda value: abs(value - target_split)) if cumulative else 0
+    split = min(cumulative, key=lambda value: abs(value - target_split)) if cumulative else len(valid_rows)
     holdout = evaluate_1x2(valid_rows[split:]) if split else evaluate_1x2([])
     market_stats = {}
 
