@@ -133,6 +133,7 @@ class MultiProviderNormalizationTests(unittest.TestCase):
             "https://example.test/2025-26/en.3.json",
         ]
         payload = {"matches": [{"date": "2026-01-01", "team1": "A", "team2": "B"}]}
+        original_rows = client._rows
 
         def fake_load(url):
             if url == urls[2]:
@@ -142,7 +143,7 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         def fake_rows(data, url):
             if url == urls[1]:
                 raise ValueError("invalid match structure")
-            return client._rows(data, url)
+            return original_rows(data, url)
 
         with patch.object(client, "dataset_urls", return_value=urls), \
              patch.object(client, "_load", side_effect=fake_load), \
