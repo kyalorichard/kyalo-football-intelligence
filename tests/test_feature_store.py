@@ -84,7 +84,7 @@ class FeatureStoreTests(unittest.TestCase):
 
     def test_feature_audit_preserves_real_provider_timestamps_only(self):
         history = self.history.copy()
-        history.loc[0, "_kfi_source_provenance"] = [{
+        history.at[0, "_kfi_source_provenance"] = [{
             "provider_id": "licensed_feed", "source_id": "fixture-1",
             "source_payload_hash": "abc", "published_at": "2025-01-01T08:00:00Z",
             "retrieved_at": "2025-01-01T08:05:00Z",
