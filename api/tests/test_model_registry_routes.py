@@ -75,3 +75,86 @@ def test_model_artifact_upload_rejects_hash_mismatch_before_database_access():
         )
     assert exc.value.status_code == 422
     assert "SHA-256" in exc.value.detail
+
+
+
+def test_model_serving_diagnostics_route_is_registered():
+    routes = {(route.path, frozenset(route.methods or [])) for route in app.routes}
+    assert (
+        "/v1/admin/model-serving/{market}/diagnostics",
+        frozenset({"GET"}),
+    ) in routes
+
+
+def test_model_serving_diagnostics_reports_missing_pointer_without_enabling_traffic():
+    from app.main import assess_model_serving_pointer
+
+    result = assess_model_serving_pointer(None)
+    assert result["status"] == "no_serving_pointer"
+    assert result["control_plane_valid"] is False
+    assert result["inference_adapter_enabled"] is False
+    assert result["traffic_changed"] is False
+
+
+def test_model_serving_diagnostics_checks_artifact_integrity_and_registry_contract():
+    import hashlib
+    from app.main import assess_model_serving_pointer
+
+    artifact = b"validated-artifact-payload"
+    digest = hashlib.sha256(artifact).hexdigest()
+    pointer = {
+        "pointer_market": "1x2",
+        "pointer_model_name": "kfi-model",
+        "pointer_model_version": "v2",
+        "artifact_id": "artifact-1",
+        "artifact_sha256": digest,
+        "artifact_bytes": artifact,
+        "artifact_model_name": "kfi-model",
+        "artifact_model_version": "v2",
+        "artifact_market": "1x2",
+        "artifact_experiment_id": "experiment-1",
+        "validation_status": "validated",
+        "registry_model_name": "kfi-model",
+        "registry_model_version": "v2",
+        "registry_market": "1x2",
+        "registry_experiment_id": "experiment-1",
+        "registry_state": "approved",
+        "calibration_status": "passed",
+        "experiment_status": "completed",
+    }
+    result = assess_model_serving_pointer(pointer)
+    assert result["control_plane_valid"] is True
+    assert result["checks"]["artifact_sha256_matches"] is True
+    assert result["checks"]["registry_identity_matches"] is True
+    assert result["inference_adapter_enabled"] is False
+    assert result["traffic_changed"] is False
+
+
+def test_model_serving_diagnostics_rejects_hash_mismatch():
+    from app.main import assess_model_serving_pointer
+
+    pointer = {
+        "pointer_market": "1x2",
+        "pointer_model_name": "kfi-model",
+        "pointer_model_version": "v2",
+        "artifact_id": "artifact-1",
+        "artifact_sha256": "0" * 64,
+        "artifact_bytes": b"tampered",
+        "artifact_model_name": "kfi-model",
+        "artifact_model_version": "v2",
+        "artifact_market": "1x2",
+        "artifact_experiment_id": "experiment-1",
+        "validation_status": "validated",
+        "registry_model_name": "kfi-model",
+        "registry_model_version": "v2",
+        "registry_market": "1x2",
+        "registry_experiment_id": "experiment-1",
+        "registry_state": "approved",
+        "calibration_status": "passed",
+        "experiment_status": "completed",
+    }
+    result = assess_model_serving_pointer(pointer)
+    assert result["control_plane_valid"] is False
+    assert result["checks"]["artifact_sha256_matches"] is False
+    assert result["inference_adapter_enabled"] is False
+    assert result["traffic_changed"] is False
