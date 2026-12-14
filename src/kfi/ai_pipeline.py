@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .ai_intelligence import extract_match_context, train_experimental_market_models
+from .ai_intelligence import GPT_PROMPT_VERSION, extract_match_context, train_experimental_market_models
 from .storage import load_fixtures
 
 
@@ -206,9 +206,15 @@ def run_ai_intelligence_cycle() -> dict:
             [str(item.get("record_key")) for item in feed_items if item.get("record_key")]
         )
         cache_hits = 0
+        active_model = os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini").strip() or "gpt-4.1-mini"
         for item in feed_items:
             prior = existing_evidence.get(str(item.get("record_key")))
-            if prior and prior.get("extraction_status") == "ok":
+            if (
+                prior
+                and prior.get("extraction_status") == "ok"
+                and prior.get("extraction_prompt_version") == GPT_PROMPT_VERSION
+                and prior.get("extraction_model") == active_model
+            ):
                 cache_hits += 1
                 continue
             extracted = extract_match_context(
