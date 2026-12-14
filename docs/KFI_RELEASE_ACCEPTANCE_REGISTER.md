@@ -74,3 +74,15 @@ All items below must be verified against the same staging release candidate:
 The repository contains substantial implemented functionality, but the following external and integration gates are not established by source code alone: staging migrations, staging/production deployments, real provider credentials and coverage, scheduled worker execution, backup/restore evidence, full GPT integration, live model inference integration, browser end-to-end tests and Pesapal sandbox verification.
 
 Keep work on `development`. Do not merge to `main`, enable live payments, switch model serving, or describe the platform as production-ready until the staging acceptance checklist is evidenced for one exact candidate commit.
+
+
+## 6. Consolidated finalisation additions
+
+The current development branch additionally includes:
+
+- Feature-level completeness and temporal-lineage diagnostics. Source publication/retrieval times are reported only when supplied by source provenance; unknown values remain unknown.
+- A read-only feature audit mode and a corrected feature snapshot builder that uses the full loaded catalogue as history while bounding only the target fixture batch.
+- A staging-only reproducible market-research persistence script that writes deterministic experiment manifests to `kfi_model_experiments`, with idempotent insert and no promotion side effects.
+- A read-only Match Centre AI evidence endpoint and frontend panel. It only displays stored extracted events matching the fixture's exact home/away team names; it does not invoke an LLM on page load or alter forecasts.
+
+These code paths require the staging acceptance tests in section 4. In particular, the new scripts have not been executed against the user's staging database, and the news panel remains empty until feed configuration, an enabled enrichment cycle and matching source events exist.
