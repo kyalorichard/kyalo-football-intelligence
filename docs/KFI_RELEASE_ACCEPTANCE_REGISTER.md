@@ -86,3 +86,8 @@ The current development branch additionally includes:
 - A read-only Match Centre AI evidence endpoint and frontend panel. It only displays stored extracted events matching the fixture's exact home/away team names; it does not invoke an LLM on page load or alter forecasts.
 
 These code paths require the staging acceptance tests in section 4. In particular, the new scripts have not been executed against the user's staging database, and the news panel remains empty until feed configuration, an enabled enrichment cycle and matching source events exist.
+
+
+## 7. Read-only staging audit automation
+
+The repository now includes `api/scripts/audit_staging_release.py` and a manual GitHub Actions workflow named **KFI staging release acceptance audit**. The workflow reads only from the dedicated staging database secret `KFI_STAGING_DATABASE_URL`, emits a JSON acceptance report and retains it as an artifact. It is not an automated production approval. The report must be reviewed alongside browser, auth, payment, worker, provider and restore evidence.
