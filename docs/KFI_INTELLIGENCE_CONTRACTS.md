@@ -44,3 +44,15 @@ Apply `database/migrations/016_integrated_intelligence_contracts.sql` after migr
 - Candidate training cannot self-promote; no model is inserted as production by this migration.
 - The migration must be applied and schema-verified in staging before persistence integration.
 - Raw evidence should retain source terms/licence references and must not store credentials or unrestricted article bodies.
+
+
+## Market experiment record generation
+
+Chronological market evaluation now exposes its exact training and holdout time
+windows. `build_market_experiment_records()` converts only completed
+research-only market results into deterministic experiment records containing
+sample sizes, accuracy, log loss, Brier score, dataset hash and feature-row hash.
+The builder rejects missing or overlapping windows, omits markets without a
+valid research result, and performs no database writes. Experiment records are
+research lineage, not approval: `promotion_eligible` remains false and the
+production Poisson/Elo/Dixon–Coles forecast path is unchanged.
