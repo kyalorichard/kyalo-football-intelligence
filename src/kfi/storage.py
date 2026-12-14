@@ -478,7 +478,10 @@ def reconcile_prediction_records(fixtures):
             merged.at[index, "settlement_status"] = "settled"
             if settled_at is None or pd.isna(settled_at):
                 merged.at[index, "settled_at_utc"] = now
-        elif previous_clean != current_clean:
+        elif any(
+            previous_clean[key] != current_clean[key]
+            for key in previous_clean.keys() & current_clean.keys()
+        ):
             event_type = "corrected"
             merged.at[index, "settlement_status"] = "corrected"
             if settled_at is None or pd.isna(settled_at):
