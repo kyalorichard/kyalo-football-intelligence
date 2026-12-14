@@ -26,6 +26,7 @@ export default function AdminPage() {
   const [token, setToken] = useState("");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [operations, setOperations] = useState<any>(null);
+  const [identityReview, setIdentityReview] = useState<any>(null);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
@@ -95,6 +96,7 @@ export default function AdminPage() {
       if (["super_admin", "operations_admin"].includes(role)) {
         add("operations", "/v1/admin/operations");
         add("footballIntegrity", "/v1/admin/football-integrity");
+        add("identityReview", "/v1/admin/identity-review");
         add("modelIntelligence", "/v1/admin/model-intelligence");
       }
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
@@ -124,6 +126,7 @@ export default function AdminPage() {
         ? `Some administrator panels could not load: ${failedPanels.join(", ")}. Other available panels remain usable.`
         : "");
       setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
+      setIdentityReview(mapped.identityReview ?? null);
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setCustomers(mapped.customers?.items ?? []); setAdminUsers(mapped.adminUsers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
@@ -160,8 +163,8 @@ export default function AdminPage() {
     let active = true;
     const refreshOperations = async () => {
       try {
-        const [snapshot, intelligence] = await Promise.all([request("/v1/admin/operations"), request("/v1/admin/model-intelligence")]);
-        if (active) { setOperations(snapshot); setModelIntelligence(intelligence); }
+        const [snapshot, intelligence, identity] = await Promise.all([request("/v1/admin/operations"), request("/v1/admin/model-intelligence"), request("/v1/admin/identity-review")]);
+        if (active) { setOperations(snapshot); setModelIntelligence(intelligence); setIdentityReview(identity); }
       } catch {
         // Keep the last known snapshot visible; manual refresh surfaces errors.
       }
@@ -415,6 +418,30 @@ export default function AdminPage() {
             <article className="adminMetric"><small>Duplicate fixture/model forecasts</small><strong>{Number(operations.football_integrity.duplicate_prediction_fixtures ?? 0).toLocaleString()}</strong></article>
           </div>
           <p className="fine">Ledger check: {operations.football_integrity.status}. Latest forecast: {operations.football_integrity.latest_prediction_at ? new Date(operations.football_integrity.latest_prediction_at).toLocaleString() : "No forecast timestamp recorded"}. {operations.football_integrity.note}</p></>}
+          <h4>Data Integrity &amp; Identity Review Centre</h4>
+          {!identityReview ? <p className="empty">Identity review diagnostics are unavailable. Refresh checks and verify the operations administrator role.</p> : <>
+            <div className="adminMetricGrid">
+              <article className="adminMetric"><small>Duplicate fixture groups</small><strong>{Number(identityReview.duplicate_group_count ?? 0).toLocaleString()}</strong></article>
+              <article className="adminMetric"><small>Provider conflicts</small><strong>{Number(identityReview.provider_conflict_count ?? 0).toLocaleString()}</strong></article>
+              <article className="adminMetric"><small>Unresolved identity records</small><strong>{Number(identityReview.unresolved_record_count ?? 0).toLocaleString()}</strong></article>
+              <article className="adminMetric"><small>Unresolved team identities</small><strong>{Number(identityReview.unresolved_team_count ?? 0).toLocaleString()}</strong></article>
+              <article className="adminMetric"><small>Unresolved competitions</small><strong>{Number(identityReview.unresolved_competition_count ?? 0).toLocaleString()}</strong></article>
+            </div>
+            <p className="fine">Review status: {identityReview.status}. {identityReview.note}</p>
+            <h5>Potential duplicate fixtures</h5>
+            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Competition</th><th>Fixture</th><th>Records</th><th>Providers</th></tr></thead><tbody>
+              {(identityReview.duplicate_groups ?? []).map((item:any,index:number)=><tr key={index}><td>{item.fixture_date}</td><td>{item.competition || "Unspecified"}</td><td>{item.home_team} vs {item.away_team}</td><td>{item.record_count}</td><td>{(item.providers ?? []).join(", ")}</td></tr>)}
+            </tbody></table>{(identityReview.duplicate_groups ?? []).length===0&&<p className="empty">No duplicate candidate groups detected.</p>}</div>
+            <h5>Provider result conflicts</h5>
+            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Identity key</th><th>Observed results</th></tr></thead><tbody>
+              {(identityReview.provider_conflicts ?? []).map((item:any,index:number)=><tr key={index}><td>{String(item.identity_key ?? "").slice(0,18)}…</td><td>{(item.observed_results ?? []).join(" · ")}</td></tr>)}
+            </tbody></table>{(identityReview.provider_conflicts ?? []).length===0&&<p className="empty">No conflicting status or score groups detected.</p>}</div>
+            <h5>Unresolved identity samples</h5>
+            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Fixture</th><th>Date</th><th>Competition</th><th>Reason</th></tr></thead><tbody>
+              {(identityReview.unresolved_samples ?? []).map((item:any,index:number)=><tr key={index}><td>{item.home_team || "Unknown"} vs {item.away_team || "Unknown"}</td><td>{item.date || "—"}</td><td>{item.competition || "Unspecified"}</td><td>{item.reason}</td></tr>)}
+            </tbody></table>{(identityReview.unresolved_samples ?? []).length===0&&<p className="empty">No unresolved identity samples detected.</p>}</div>
+            <p className="fine">The review centre is diagnostic and read-only. It does not merge, delete or rewrite fixture records. Candidate lists are capped at {identityReview.sample_limit ?? 40} rows per category.</p>
+          </>}
           <h4>Recent automated executions</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Operation</th><th>Result</th><th>Started</th><th>Duration</th><th>Records</th><th>Diagnostic</th></tr></thead><tbody>
             {(operations.automation?.latest_runs ?? []).map((run:any,index:number)=><tr key={index}><td>{run.operation}</td><td>{run.status}</td><td>{run.started_at ? new Date(run.started_at).toLocaleString() : "—"}</td><td>{Number(run.duration_ms ?? 0).toLocaleString()} ms</td><td>{run.records_processed ?? "—"}</td><td>{run.error_summary ?? "—"}</td></tr>)}
