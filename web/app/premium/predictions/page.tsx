@@ -138,6 +138,12 @@ export default function PremiumPredictionsPage() {
             {typeof p.expected_red_cards === "number" && <span>Expected red cards: {num(p.expected_red_cards)}</span>}
           </div>}
           <div className="premiumExtra">
+            <span>Settlement: {String(p.settlement_status ?? (p.actual_home_goals != null && p.actual_away_goals != null ? "settled" : "pending")).toUpperCase()}</span>
+            {p.actual_home_goals != null && p.actual_away_goals != null && <span>Actual result: {String(p.actual_home_goals)}–{String(p.actual_away_goals)}{p.actual_1x2 ? ` · ${String(p.actual_1x2)}` : ""}</span>}
+            {p.settled_at_utc ? <span>Settled: {String(p.settled_at_utc)}</span> : null}
+            {p.settlement_status === "corrected" ? <span><b>Result corrected:</b> the recorded outcome was updated after an earlier settlement.</span> : null}
+          </div>
+          <div className="premiumExtra">
             <span>Model version: {String(p.model_version ?? "Not recorded")}</span>
             <span>Training matches: {typeof p.history_n === "number" ? p.history_n : "Not recorded"}</span>
             <span>Training data cutoff: {String(p.training_cutoff ?? "Not recorded")}</span>
