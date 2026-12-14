@@ -2189,7 +2189,125 @@ def admin_ai_entity_review(
             "retrieved_at_utc": event.get("retrieved_at_utc"),
             "extracted_at_utc": event.get("extracted_at_utc"),
         })
-    return {"configured": True, "count": len(items), "items": items}
+    canonical_rows = conn.execute(
+        """SELECT DISTINCT team_name, identity_key FROM (
+             SELECT payload->>'home_team' AS team_name,
+                    NULLIF(payload->>'home_identity_key','') AS identity_key
+             FROM kfi_fixtures
+             UNION ALL
+             SELECT payload->>'away_team' AS team_name,
+                    NULLIF(payload->>'away_identity_key','') AS identity_key
+             FROM kfi_fixtures
+           ) teams
+           WHERE NULLIF(team_name,'') IS NOT NULL AND identity_key IS NOT NULL
+           ORDER BY team_name LIMIT 1000"""
+    ).fetchall()
+    canonical_teams = [
+        {"team_name": row["team_name"], "team_identity_key": row["identity_key"]}
+        for row in canonical_rows
+    ]
+    return {"configured": True, "count": len(items), "items": items,
+            "canonical_teams": canonical_teams}
+
+
+@app.post("/v1/admin/ai-intelligence/team-aliases", status_code=201)
+def admin_create_ai_team_alias(
+    request: AITeamAliasCreate,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Create an audited alias mapping and resolve existing matching evidence rows."""
+    alias_name = request.alias_name.strip()
+    identity_key = request.team_identity_key.strip()
+    alias_key = re.sub(r"[^a-z0-9]+", " ", alias_name.casefold()).strip()
+    if not alias_key or len(alias_name) > 120 or not identity_key or len(identity_key) > 160:
+        raise HTTPException(status_code=422, detail="Alias and canonical identity key are required and must be within their length limits.")
+    registry = conn.execute(
+        "SELECT to_regclass(%s) IS NOT NULL AS available", ("public.kfi_ai_team_aliases",)
+    ).fetchone()
+    if not registry or not registry["available"]:
+        raise HTTPException(status_code=503, detail="Apply database migration 025 before creating AI team aliases.")
+
+    canonical_rows = conn.execute(
+        """SELECT DISTINCT team_name FROM (
+             SELECT payload->>'home_team' AS team_name,
+                    NULLIF(payload->>'home_identity_key','') AS identity_key
+             FROM kfi_fixtures
+             UNION ALL
+             SELECT payload->>'away_team' AS team_name,
+                    NULLIF(payload->>'away_identity_key','') AS identity_key
+             FROM kfi_fixtures
+           ) teams
+           WHERE identity_key=%s AND NULLIF(team_name,'') IS NOT NULL""",
+        (identity_key,),
+    ).fetchall()
+    canonical_names = sorted({str(row["team_name"]).strip() for row in canonical_rows if row["team_name"]})
+    if not canonical_names:
+        raise HTTPException(status_code=404, detail="Canonical team identity was not found in the fixture catalogue.")
+    if len(canonical_names) != 1:
+        raise HTTPException(status_code=409, detail="Canonical identity maps to multiple team names; resolve the fixture identity conflict first.")
+    canonical_name = canonical_names[0]
+    canonical_key = re.sub(r"[^a-z0-9]+", " ", canonical_name.casefold()).strip()
+    if alias_key == canonical_key:
+        raise HTTPException(status_code=422, detail="Alias already matches the canonical team name.")
+
+    conflicts = conn.execute(
+        """SELECT DISTINCT identity_key FROM (
+             SELECT payload->>'home_team' AS team_name,
+                    NULLIF(payload->>'home_identity_key','') AS identity_key
+             FROM kfi_fixtures
+             UNION ALL
+             SELECT payload->>'away_team' AS team_name,
+                    NULLIF(payload->>'away_identity_key','') AS identity_key
+             FROM kfi_fixtures
+           ) teams
+           WHERE btrim(lower(regexp_replace(COALESCE(team_name,''),'[^a-zA-Z0-9]+',' ','g')))= %s
+             AND identity_key IS NOT NULL AND identity_key <> %s""",
+        (alias_key, identity_key),
+    ).fetchall()
+    if conflicts:
+        raise HTTPException(status_code=409, detail="This alias is already a canonical name for another team.")
+
+    existing = conn.execute(
+        "SELECT team_identity_key FROM kfi_ai_team_aliases WHERE alias_key=%s FOR UPDATE",
+        (alias_key,),
+    ).fetchone()
+    if existing:
+        if existing["team_identity_key"] == identity_key:
+            return {"alias_key": alias_key, "canonical_team_name": canonical_name,
+                    "team_identity_key": identity_key, "events_resolved": 0, "idempotent": True}
+        raise HTTPException(status_code=409, detail="This alias is already mapped to a different canonical team.")
+
+    conn.execute(
+        """INSERT INTO kfi_ai_team_aliases
+           (alias_key,alias_name,canonical_team_name,team_identity_key,created_by)
+           VALUES (%s,%s,%s,%s,%s)""",
+        (alias_key, alias_name, canonical_name, identity_key, admin.id),
+    )
+    resolved = conn.execute(
+        """UPDATE kfi_ai_events
+           SET payload = jsonb_set(
+               jsonb_set(
+                 jsonb_set(
+                   jsonb_set(payload, '{team}', to_jsonb(%s::text), true),
+                   '{canonical_team_name}', to_jsonb(%s::text), true),
+                 '{canonical_team_identity_key}', to_jsonb(%s::text), true),
+               '{entity_resolution_status}', to_jsonb('exact_name_match'::text), true),
+               updated_at=NOW()
+           WHERE btrim(lower(regexp_replace(COALESCE(payload->>'team',''),'[^a-zA-Z0-9]+',' ','g'))) = %s
+             AND payload->>'entity_resolution_status' IN ('ambiguous','needs_review')
+           RETURNING record_key""",
+        (canonical_name, canonical_name, identity_key, alias_key),
+    ).fetchall()
+    _admin_audit(
+        conn, admin, "ai.team_alias_created", "ai_team_alias", alias_key,
+        {"canonical_team_name": canonical_name, "team_identity_key": identity_key,
+         "events_resolved": len(resolved)},
+    )
+    conn.commit()
+    return {"alias_key": alias_key, "canonical_team_name": canonical_name,
+            "team_identity_key": identity_key, "events_resolved": len(resolved),
+            "idempotent": False}
 
 
 @app.get("/v1/admin/identity-review")
