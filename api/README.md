@@ -67,3 +67,17 @@ Apply migration `018_historical_recovery_jobs.sql` to the isolated staging datab
 - Staging research experiment persistence: set `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true`, verify the database target, then run `PYTHONPATH=api:. python api/scripts/run_market_research.py --minimum-rows 120 --confirm-staging`.
 
 The feature build uses the complete loaded fixture catalogue as historical context while bounding only the target fixtures. The research script persists deterministic chronological experiment metadata into `kfi_model_experiments`; it does not create artifacts, promote models or change the live prediction engine. The Match Centre's optional source-linked news endpoint is `GET /v1/matches/{fixture_id}/intelligence`; it reads previously extracted evidence and does not make an LLM request at page-load time.
+
+
+## Integrated staging release audit
+
+Run a read-only acceptance audit after migrations and staging data setup:
+
+```bash
+KFI_ENVIRONMENT=staging DATABASE_URL="$KFI_STAGING_DATABASE_URL" \
+  PYTHONPATH=api:. python api/scripts/audit_staging_release.py
+```
+
+The audit reports required schema, fixture/prediction volumes, historical recovery checkpoints, feature completeness and temporal provenance, persisted market experiments, model artifacts/serving pointers, stored AI events and payment release status. It does not modify the database and does not replace browser, authorization, payment sandbox, scheduled-worker or backup-restore testing.
+
+A manual GitHub Actions workflow, **KFI staging release acceptance audit**, runs the same script on `development`. Configure `KFI_STAGING_DATABASE_URL` as a GitHub Actions secret containing only the dedicated staging connection string. The report is retained as a workflow artifact.
