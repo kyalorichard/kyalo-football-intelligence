@@ -66,7 +66,8 @@ The existing OpenFootball, football-data.org and opt-in API-Football adapters, s
 - [x] Season-level expected-versus-represented dataset matrix exposed through Coverage API and workspace; latest provider outcomes remain distinct from stored-record representation.
 - [x] Cross-provider merge retains source observations and flags contradictory completed scores without silently discarding either observation; historical pre-feature records remain unaudited.
 - [x] Resumable recovery checkpoints classify each dataset from structured provider outcomes (`loaded`, `missing`, `empty`, `download_failed`, `parse_failed`); transient download/parse failures remain retryable and completed datasets are skipped on resume. Migration 019 extends the checkpoint status contract.
-- [x] Operations-admin identity review exposes a bounded, read-only queue of retained completed-score conflicts with redacted provider evidence; no automatic adjudication or result overwrite.
+- [x] Operations-admin identity review exposes a bounded queue of retained completed-score conflicts with redacted provider evidence.
+- [x] Operations administrators can record a separate, append-only result adjudication with a required rationale and source-evidence snapshot, or withdraw it with a reason. Every decision is written to the admin audit log; raw fixture payloads and historical prediction records remain unchanged. Migration 020 adds the adjudication ledger.
 
 ### WP1 acceptance
 
