@@ -1762,6 +1762,103 @@ def admin_football_integrity(
     return checks
 
 
+@app.get("/v1/admin/identity-review")
+def admin_identity_review(
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Read-only review queue for fixture identity, duplicate and provider conflicts.
+
+    Candidate groups are exact normalized date/competition/home/away matches.
+    No fixture rows are merged, deleted or rewritten by this endpoint.
+    """
+    row = conn.execute(
+        """WITH fixture_rows AS (
+             SELECT payload,
+                    COALESCE(payload->>'date', payload->>'fixture_date', '') AS fixture_date,
+                    COALESCE(payload->>'home_team', '') AS home_team,
+                    COALESCE(payload->>'away_team', '') AS away_team,
+                    COALESCE(payload->>'league', payload->>'competition', '') AS competition,
+                    COALESCE(payload->>'country', '') AS country,
+                    UPPER(COALESCE(payload->>'status', '')) AS status,
+                    payload->>'home_goals' AS home_goals,
+                    payload->>'away_goals' AS away_goals,
+                    COALESCE(payload->>'data_sources', payload->>'data_source', 'unknown') AS sources,
+                    COALESCE(NULLIF(payload->>'competition_identity_key',''),
+                             lower(regexp_replace(COALESCE(payload->>'league', payload->>'competition',''), '[^a-zA-Z0-9]+', ' ', 'g'))) AS competition_key,
+                    COALESCE(NULLIF(payload->>'home_identity_key',''),
+                             lower(regexp_replace(COALESCE(payload->>'home_team',''), '[^a-zA-Z0-9]+', ' ', 'g'))) AS home_key,
+                    COALESCE(NULLIF(payload->>'away_identity_key',''),
+                             lower(regexp_replace(COALESCE(payload->>'away_team',''), '[^a-zA-Z0-9]+', ' ', 'g'))) AS away_key
+             FROM kfi_fixtures
+           ), keyed AS (
+             SELECT *, concat_ws('|', left(fixture_date,10), competition_key, home_key, away_key) AS identity_key
+             FROM fixture_rows
+             WHERE left(fixture_date,10) <> '' AND competition_key <> '' AND home_key <> '' AND away_key <> ''
+           ), duplicate_groups AS (
+             SELECT identity_key, MIN(fixture_date) AS fixture_date,
+                    MIN(competition) AS competition, MIN(country) AS country,
+                    MIN(home_team) AS home_team, MIN(away_team) AS away_team,
+                    COUNT(*) AS record_count,
+                    array_agg(DISTINCT sources) AS providers,
+                    array_agg(DISTINCT payload->>'fixture_id') AS fixture_ids
+             FROM keyed GROUP BY identity_key HAVING COUNT(*) > 1
+           ), conflict_groups AS (
+             SELECT identity_key,
+                    COUNT(DISTINCT concat_ws('|', status, COALESCE(home_goals,''), COALESCE(away_goals,''))) AS variants,
+                    array_agg(DISTINCT concat_ws(' ', status,
+                      COALESCE(home_goals,'?') || '-' || COALESCE(away_goals,'?'))) AS observed_results
+             FROM keyed GROUP BY identity_key
+             HAVING COUNT(DISTINCT concat_ws('|', status, COALESCE(home_goals,''), COALESCE(away_goals,''))) > 1
+           ), unresolved AS (
+             SELECT payload FROM fixture_rows
+             WHERE home_team = '' OR away_team = '' OR competition = ''
+                OR (COALESCE(payload->>'home_id','') = '' AND COALESCE(payload->>'home_identity_key','') = '')
+                OR (COALESCE(payload->>'away_id','') = '' AND COALESCE(payload->>'away_identity_key','') = '')
+                OR (COALESCE(payload->>'league_id','') = '' AND COALESCE(payload->>'competition_identity_key','') = '')
+           )
+           SELECT
+             (SELECT COUNT(*) FROM duplicate_groups) AS duplicate_group_count,
+             (SELECT COUNT(*) FROM conflict_groups) AS provider_conflict_count,
+             (SELECT COUNT(*) FROM unresolved) AS unresolved_record_count,
+             (SELECT COUNT(*) FROM fixture_rows
+                WHERE home_team = '' OR away_team = '') AS unresolved_team_count,
+             (SELECT COUNT(*) FROM fixture_rows
+                WHERE competition = '') AS unresolved_competition_count,
+             COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.record_count DESC)
+                       FROM (SELECT * FROM duplicate_groups ORDER BY record_count DESC LIMIT 40) d), '[]'::jsonb) AS duplicate_groups,
+             COALESCE((SELECT jsonb_agg(to_jsonb(c))
+                       FROM (SELECT * FROM conflict_groups LIMIT 40) c), '[]'::jsonb) AS provider_conflicts,
+             COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                         'fixture_id', payload->>'fixture_id',
+                         'date', COALESCE(payload->>'date', payload->>'fixture_date'),
+                         'home_team', payload->>'home_team',
+                         'away_team', payload->>'away_team',
+                         'competition', COALESCE(payload->>'league', payload->>'competition'),
+                         'country', payload->>'country',
+                         'reason', 'Missing team or competition identity fields'))
+                       FROM (SELECT payload FROM unresolved LIMIT 40) u), '[]'::jsonb) AS unresolved_samples"""
+    ).fetchone()
+    counts = {
+        "duplicate_group_count": int(row["duplicate_group_count"] or 0),
+        "provider_conflict_count": int(row["provider_conflict_count"] or 0),
+        "unresolved_record_count": int(row["unresolved_record_count"] or 0),
+        "unresolved_team_count": int(row["unresolved_team_count"] or 0),
+        "unresolved_competition_count": int(row["unresolved_competition_count"] or 0),
+    }
+    counts["status"] = "attention_required" if any(counts.values()) else "ok"
+    counts["duplicate_groups"] = row["duplicate_groups"] or []
+    counts["provider_conflicts"] = row["provider_conflicts"] or []
+    counts["unresolved_samples"] = row["unresolved_samples"] or []
+    counts["sample_limit"] = 40
+    counts["note"] = (
+        "Read-only diagnostics. Duplicate candidates use exact normalized date, competition and team names; "
+        "provider conflicts require differing status or score values. Review provenance before any manual correction. "
+        "No records are automatically merged or changed."
+    )
+    return counts
+
+
 @app.get("/v1/admin/capabilities")
 def admin_capabilities(admin: UserContext = Depends(require_admin)):
     """Return the signed-in administrator's effective section permissions."""
