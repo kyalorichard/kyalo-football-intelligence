@@ -50,3 +50,10 @@ KFI now stores each champion/challenger comparison in `kfi_model_comparisons` (m
 The administrator model registry now exposes per-version lifecycle audit history. Approval and production transitions require a persisted passing comparison linked to the candidate experiment; a comparison from a different cohort is rejected.
 
 The rolling model monitor compares settled 1X2 forecasts in the latest window with the immediately preceding equal-length window, grouped by model version and competition. It reports accuracy, multiclass Brier score and mean maximum predicted probability, and raises descriptive review signals for large deterioration or shifts. Cohorts below the minimum sample threshold remain insufficient-sample. These signals do not establish statistical significance, trigger retraining, or change production forecasts.
+
+
+## Controlled registry rollback
+
+The super-admin rollback endpoint moves the current production registry version to retired and an approved target version to production in one database transaction. It requires a passing persisted matched-cohort comparison of the target against the current production version, a minimum comparison sample of 100, and passed calibration or an audited waiver. Both lifecycle changes receive registry audit records and one administrator audit event. If either transition fails, the transaction is not committed.
+
+This operation changes registry state only. It explicitly returns `serving_traffic_changed: false`; the live prediction engine and deployed artifacts are not switched by this endpoint. Serving rollback requires a separate artifact activation and deployment integration.
