@@ -288,3 +288,42 @@ def test_team_entity_resolution_is_exact_and_fails_closed_on_ambiguity():
     assert ambiguous["canonical_team_identity_key"] is None
     assert unknown["entity_resolution_status"] == "needs_review"
     assert unkeyed["entity_resolution_status"] == "needs_review"
+
+
+def test_ai_cycle_enforces_per_run_extraction_budget(monkeypatch):
+    monkeypatch.setenv("KFI_NEWS_ENRICHMENT_ENABLED", "true")
+    monkeypatch.setenv("KFI_GPT_MAX_EXTRACTIONS_PER_RUN", "1")
+    monkeypatch.delenv("KFI_ML_RESEARCH_ENABLED", raising=False)
+    items = [{
+        "record_key": f"budget-{index}",
+        "source_url": "https://news.example.org/rss",
+        "article_url": f"https://news.example.org/story/{index}",
+        "title": f"Story {index}",
+        "evidence": f"Evidence {index}",
+        "retrieved_at_utc": "2026-12-14T08:05:00+00:00",
+    } for index in range(3)]
+    monkeypatch.setattr(ai_pipeline, "fetch_permitted_news_feeds", lambda: {
+        "status": "success", "errors": [], "items": items,
+    })
+    monkeypatch.setattr(ai_pipeline, "_load_existing_ai_evidence", lambda keys: ({}, "not_configured"))
+    monkeypatch.setattr(ai_pipeline, "_load_fixture_team_identities", lambda: ({}, "not_configured"))
+    calls = []
+    monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda *args, **kwargs: (
+        calls.append(True) or {"status": "ok", "model": "test-model",
+                               "prompt_version": "kfi-match-context-v1",
+                               "usage": {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12},
+                               "latency_ms": 50, "events": []}
+    ))
+    persisted = {}
+    monkeypatch.setattr(ai_pipeline, "_persist_ai_records", lambda table, records: (
+        persisted.setdefault(table, records) and len(records) or len(records)
+    ))
+
+    result = ai_pipeline.run_ai_intelligence_cycle()
+
+    assert len(calls) == 1
+    assert result["news"]["max_extractions_per_run"] == 1
+    assert result["news"]["extraction_attempted"] == 1
+    assert result["news"]["budget_deferred"] == 2
+    assert result["news"]["extraction_status_counts"]["budget_deferred"] == 2
+    assert len(persisted["kfi_ai_news_evidence"]) == 3
