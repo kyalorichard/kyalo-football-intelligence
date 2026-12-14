@@ -74,7 +74,13 @@ def daily_pipeline():
     catalogue_error = None
     catalogue_report = {}
     date_sync_succeeded = False
-    refresh_full_catalogue = os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"}
+    # Historical backfills require two independent, explicit opt-ins. This protects
+    # production/staging databases from accidental multi-season imports.
+    refresh_requested = os.getenv("REFRESH_FULL_CATALOGUE", "false").strip().lower() in {"1", "true", "yes"}
+    backfill_authorized = os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"}
+    refresh_full_catalogue = refresh_requested and backfill_authorized
+    if refresh_requested and not backfill_authorized:
+        LOG.warning("Historical catalogue refresh requested but blocked: set KFI_ALLOW_HISTORICAL_BACKFILL=true only after verifying the target database is staging.")
     if refresh_full_catalogue:
         try:
             count = sync_fixture_catalog()
