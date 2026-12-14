@@ -15,7 +15,7 @@ This register describes repository evidence, not an assertion that every feature
 | API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
 | Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
-| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–015 present in repository; deployed migration state must be verified |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–016 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
 | Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
@@ -75,7 +75,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 - `GET /v1/plans`
 - `POST /v1/payments/checkout`
 - `GET /v1/payments/{tx_ref}`
-- `GET /v1/webhooks/pesapal`
+- `GET/POST /v1/webhooks/pesapal`
 - Cancellation/refund request processing and admin reconciliation endpoints
 
 ### Advertising and marketing
@@ -145,6 +145,7 @@ Repository migrations currently present:
 13. `013_match_alert_worker_state.sql`
 14. `014_pending_alerts_quiet_hours.sql`
 15. `015_user_saved_prediction_history.sql`
+16. `016_payment_subscription_link.sql`
 
 **Release gate:** compare the deployed database against all 15 migrations (001–015). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
