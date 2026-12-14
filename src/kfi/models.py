@@ -296,8 +296,8 @@ def predict_match(fixture: dict, history: pd.DataFrame,
         for home, away, probability in score_candidates
     ]
     valid_history = history.dropna(subset=["home_goals", "away_goals"]).copy() if {"home_goals", "away_goals"}.issubset(history.columns) else pd.DataFrame()
-    home_sample = int(((valid_history.get("home_id") == home_id) | (valid_history.get("away_id") == home_id)).sum()) if not valid_history.empty else 0
-    away_sample = int(((valid_history.get("home_id") == away_id) | (valid_history.get("away_id") == away_id)).sum()) if not valid_history.empty else 0
+    home_sample = int(((valid_history["home_id"] == home_id) | (valid_history["away_id"] == home_id)).sum()) if not valid_history.empty and {"home_id", "away_id"}.issubset(valid_history.columns) else 0
+    away_sample = int(((valid_history["home_id"] == away_id) | (valid_history["away_id"] == away_id)).sum()) if not valid_history.empty and {"home_id", "away_id"}.issubset(valid_history.columns) else 0
     if len(valid_history) >= 150 and min(home_sample, away_sample) >= 12:
         evidence_level = "strong"
     elif len(valid_history) >= 60 and min(home_sample, away_sample) >= 6:
