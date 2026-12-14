@@ -2049,6 +2049,81 @@ def _data_freshness(last_updated, checked_at, threshold_hours: float = 8.0):
     }
 
 
+
+
+@app.get("/v1/admin/model-monitoring")
+def admin_model_monitoring(
+    window_days: int = Query(default=30, ge=7, le=180),
+    minimum_sample: int = Query(default=30, ge=10, le=1000),
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Compare rolling settled-forecast quality; signals are descriptive only."""
+    rows = conn.execute(
+        """WITH base AS (
+             SELECT COALESCE(NULLIF(payload->>'model_version',''),'unknown') AS model_version,
+                    COALESCE(NULLIF(payload->>'competition',''),'Unspecified') AS competition,
+                    payload->>'actual_1x2' AS actual,
+                    (payload->>'p_home')::float8 AS ph,
+                    (payload->>'p_draw')::float8 AS pd,
+                    (payload->>'p_away')::float8 AS pa,
+                    COALESCE(NULLIF(payload->>'settled_at_utc','')::timestamptz,
+                             NULLIF(payload->>'fixture_date','')::timestamptz) AS settled_at
+             FROM kfi_prediction_ledger
+             WHERE payload->>'settlement_status' IN ('settled','corrected')
+               AND payload->>'actual_1x2' IN ('Home','Draw','Away')
+               AND payload->>'p_home' IS NOT NULL AND payload->>'p_draw' IS NOT NULL
+               AND payload->>'p_away' IS NOT NULL
+           ), scored AS (
+             SELECT model_version, competition, settled_at,
+                    CASE WHEN (actual='Home' AND ph>=GREATEST(pd,pa))
+                               OR (actual='Draw' AND pd>=GREATEST(ph,pa))
+                               OR (actual='Away' AND pa>=GREATEST(ph,pd))
+                         THEN 1.0 ELSE 0.0 END AS accuracy,
+                    POWER(ph-CASE WHEN actual='Home' THEN 1 ELSE 0 END,2)
+                    + POWER(pd-CASE WHEN actual='Draw' THEN 1 ELSE 0 END,2)
+                    + POWER(pa-CASE WHEN actual='Away' THEN 1 ELSE 0 END,2) AS brier,
+                    GREATEST(ph,pd,pa) AS confidence,
+                    CASE WHEN settled_at >= NOW()-(%s*INTERVAL '1 day') THEN 'current'
+                         ELSE 'previous' END AS period
+             FROM base WHERE settled_at >= NOW()-(2*%s*INTERVAL '1 day')
+           )
+           SELECT model_version,competition,period,COUNT(*) AS n,
+                  AVG(accuracy) AS accuracy,AVG(brier) AS brier,
+                  AVG(confidence) AS confidence,MIN(settled_at) AS start_at,
+                  MAX(settled_at) AS end_at
+           FROM scored GROUP BY model_version,competition,period
+           ORDER BY model_version,competition,period""",
+        (window_days, window_days),
+    ).fetchall()
+    grouped = {}
+    for row in rows:
+        grouped.setdefault((row["model_version"],row["competition"]),{})[row["period"]] = dict(row)
+    items = []
+    for (model, competition), periods in grouped.items():
+        current, previous = periods.get("current"), periods.get("previous")
+        alerts, status = [], "insufficient_window_coverage"
+        deltas = None
+        if current and previous:
+            if min(int(current["n"]),int(previous["n"])) < minimum_sample:
+                status = "insufficient_sample"
+            else:
+                deltas = {
+                    "accuracy": float(current["accuracy"])-float(previous["accuracy"]),
+                    "brier": float(current["brier"])-float(previous["brier"]),
+                    "confidence": float(current["confidence"])-float(previous["confidence"]),
+                }
+                if deltas["brier"] >= 0.05: alerts.append("brier_deterioration")
+                if deltas["accuracy"] <= -0.10: alerts.append("accuracy_decline")
+                if abs(deltas["confidence"]) >= 0.10: alerts.append("confidence_shift")
+                status = "drift_review" if alerts else "within_descriptive_thresholds"
+        items.append({"model_version":model,"competition":competition,"status":status,
+                      "alerts":alerts,"current":current,"previous":previous,"deltas":deltas})
+    return {"window_days":window_days,"minimum_sample":minimum_sample,"items":items,
+            "drift_alerts":sum(x["status"]=="drift_review" for x in items),
+            "research_only":True,"automatic_retraining":False,"promotion_automatic":False,
+            "note":"Descriptive rolling signals only; investigate sample mix, coverage and result corrections before acting."}
+
 @app.get("/v1/admin/model-intelligence")
 def admin_model_intelligence(
     admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
