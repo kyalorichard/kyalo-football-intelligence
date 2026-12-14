@@ -104,7 +104,7 @@ PUBLIC_MATCH_PREDICTION_FIELDS = (
     "model_status", "model_family", "dixon_coles_rho", "calibration_status",
     "training_cutoff", "history_n", "home_team", "away_team", "competition",
     "fixture_date", "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
-    "prediction_1x2",
+    "probability_uncertainty", "prediction_1x2",
 )
 
 
