@@ -95,15 +95,20 @@ class AITeamAliasConnection:
             return {"available": self.alias_table if "kfi_ai_team_aliases" in str(self.params) else self.event_table}
         if "SELECT team_identity_key FROM kfi_ai_team_aliases" in self.query:
             return self.existing_alias
+        if "UPDATE kfi_ai_events" in self.query:
+            return {"record_key": "event-updated"}
         return None
 
     def fetchall(self):
         if "SELECT DISTINCT team_name" in self.query:
+            if "identity_key" in self.query:
+                return [{"team_name": "Manchester United", "identity_key": "team-1"}]
             return [{"team_name": "Manchester United"}]
-        if "SELECT DISTINCT identity_key" in self.query:
-            return []
-        if "UPDATE kfi_ai_events" in self.query:
-            return [{"record_key": "event-1"}, {"record_key": "event-2"}]
+        if "SELECT record_key, payload FROM kfi_ai_events" in self.query:
+            return [
+                {"record_key": "event-1", "payload": {"team": "Man Utd"}},
+                {"record_key": "event-2", "payload": {"team": "Man Utd"}},
+            ]
         return []
 
     def commit(self):
