@@ -272,6 +272,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 "datasets_downloaded": report.get("downloaded_datasets"),
                 "datasets_parse_failed": report.get("parse_failures", 0),
                 "datasets_download_failed": report.get("download_failures", 0),
+                "dataset_outcomes": report.get("dataset_outcomes", []),
                 "datasets_empty": report.get("empty_datasets", 0),
                 "error_count": report.get("error_count", len(report.get("errors", []))),
                 "seasons_requested": report.get("seasons_requested", []),
@@ -291,6 +292,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
                 "datasets_missing": report.get("missing_datasets"),
+                "dataset_outcomes": report.get("dataset_outcomes", []),
                 "seasons_requested": report.get("seasons_requested", []),
                 "catalogue_fixture_rows": report.get("fixture_rows", 0),
                 "errors": message + (("; " + "; ".join(report.get("errors", []))) if report.get("errors") else ""),
@@ -316,18 +318,19 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                  "fixtures_rejected": len(rejected_rows),
                  "rejection_reasons": sorted({item["reason"] for item in rejected_rows})}
             )
-    if not combined:
-        detail = "; ".join(errors) if errors else "Providers returned no fixture records."
-        raise RuntimeError("Fixture catalogue import returned no data. " + detail)
-    saved = save_fixtures(list(combined.values()))
     global _LAST_CATALOG_REPORT
     _LAST_CATALOG_REPORT = {
         "fixtures_retrieved": len(combined),
-        "fixtures_saved_or_merged": saved,
+        "fixtures_saved_or_merged": 0,
         "providers": provider_reports,
         "provider_errors": errors,
         "successful_sources": successful_sources,
     }
+    if not combined:
+        detail = "; ".join(errors) if errors else "Providers returned no fixture records."
+        raise RuntimeError("Fixture catalogue import returned no data. " + detail)
+    saved = save_fixtures(list(combined.values()))
+    _LAST_CATALOG_REPORT["fixtures_saved_or_merged"] = saved
     return len(combined)
 
 
