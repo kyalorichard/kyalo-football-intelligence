@@ -4775,6 +4775,11 @@ def readiness(conn=Depends(db_connection)):
         )
 
     auth_configured = bool(settings.supabase_url and settings.supabase_anon_key)
+    if not auth_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured; set the Supabase URL and anon key before declaring the API ready.",
+        )
     pesapal_configured = bool(
         settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id
     )
