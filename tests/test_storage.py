@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.storage import save_fixtures, _save_fixture_rows_postgres
+from kfi.storage import save_fixtures, _save_fixture_rows_postgres, reconcile_prediction_records
 import psycopg
 
 
@@ -96,6 +96,49 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
             self.assertEqual(saved.iloc[0]["status"], "FT")
             self.assertEqual(int(saved.iloc[0]["home_goals"]), 2)
             self.assertEqual(int(saved.iloc[0]["away_goals"]), 1)
+
+
+    def test_settlement_history_is_idempotent_and_records_corrections(self):
+        ledger = pd.DataFrame([{
+            "prediction_id": "pred-1", "fixture_id": 101,
+            "generated_at_utc": "2026-12-01T10:00:00Z",
+            "model_version": "test-model", "p_home": 0.6,
+        }])
+        tables = {"kfi_prediction_ledger": ledger}
+        history = []
+
+        def fake_read(path, table):
+            return tables.get(table, pd.DataFrame()).copy()
+
+        def fake_write(frame, path, table, key_columns, **kwargs):
+            if table == "kfi_prediction_ledger":
+                tables[table] = frame.copy()
+            elif table == "kfi_settlement_history":
+                history.extend(frame.to_dict(orient="records"))
+
+        finished = pd.DataFrame([{
+            "fixture_id": 101, "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+        }])
+        with patch("kfi.storage._read_table", side_effect=fake_read), \
+             patch("kfi.storage._write_table", side_effect=fake_write):
+            self.assertEqual(reconcile_prediction_records(finished), 1)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["event_type"], "settled")
+            self.assertEqual(reconcile_prediction_records(finished), 0)
+            self.assertEqual(len(history), 1)
+            corrected = finished.copy()
+            corrected.loc[0, "home_goals"] = 1
+            corrected.loc[0, "away_goals"] = 1
+            self.assertEqual(reconcile_prediction_records(corrected), 0)
+            self.assertEqual(len(history), 2)
+            self.assertEqual(history[1]["event_type"], "corrected")
+            self.assertEqual(history[1]["previous_actuals"]["actual_home_goals"], 2)
+            self.assertEqual(history[1]["current_actuals"]["actual_home_goals"], 1)
+        current = tables["kfi_prediction_ledger"].iloc[0]
+        self.assertEqual(current["settlement_status"], "corrected")
+        self.assertEqual(current["actual_home_goals"], 1)
+        self.assertEqual(current["actual_away_goals"], 1)
 
 if __name__ == "__main__":
     unittest.main()
