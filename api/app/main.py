@@ -2142,6 +2142,47 @@ def admin_ai_intelligence(
         "note": "Read-only diagnostics. AI jobs run only when explicitly enabled in server-side settings. No model is promoted automatically.",
     }
 
+@app.get("/v1/admin/ai-intelligence/entities")
+def admin_ai_entity_review(
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Read-only queue of AI-extracted team names that require human identity review."""
+    exists = conn.execute(
+        "SELECT to_regclass(%s) IS NOT NULL AS available", ("public.kfi_ai_events",)
+    ).fetchone()
+    if not exists or not exists["available"]:
+        return {"configured": False, "count": 0, "items": []}
+    rows = conn.execute(
+        """SELECT payload FROM kfi_ai_events
+           WHERE payload->>'entity_resolution_status' IN ('ambiguous','needs_review')
+           ORDER BY created_at DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    items = []
+    for row in rows:
+        event = row["payload"] or {}
+        source_url = event.get("source_url")
+        parsed = urlparse(str(source_url or ""))
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+                or parsed.password or parsed.port not in (None, 443)):
+            source_url = None
+        items.append({
+            "event_type": event.get("event_type"),
+            "team": event.get("team"),
+            "person": event.get("person"),
+            "entity_resolution_status": event.get("entity_resolution_status"),
+            "evidence": event.get("evidence"),
+            "source_url": source_url,
+            "evidence_key": event.get("evidence_key"),
+            "published_at_utc": event.get("published_at_utc"),
+            "retrieved_at_utc": event.get("retrieved_at_utc"),
+            "extracted_at_utc": event.get("extracted_at_utc"),
+        })
+    return {"configured": True, "count": len(items), "items": items}
+
+
 @app.get("/v1/admin/identity-review")
 def admin_identity_review(
     admin: UserContext = Depends(require_admin_roles("operations_admin")),
