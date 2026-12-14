@@ -201,7 +201,8 @@ export default function PerformancePage() {
                 <option value="market_walk_forward">Market-specific — goals and BTTS</option>
                 <option value="market_expanding">Advanced ML — expanding windows</option>
                 <option value="market_season_holdout">Advanced ML — season holdout</option>
-                <option value="market_specialist_walk_forward">Specialist markets — all core markets</option>\n                <option value="market_calibrated_holdout">Advanced ML — calibrated final test</option>
+                <option value="market_specialist_walk_forward">Specialist markets — all core markets</option>
+                <option value="market_calibrated_holdout">Advanced ML — calibrated final test</option>
               </select>
             </label>
             {backtestEvaluation === "season_holdout" && <label>Holdout season (optional)
