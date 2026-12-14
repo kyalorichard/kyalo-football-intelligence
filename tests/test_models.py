@@ -113,7 +113,7 @@ class ModelTests(unittest.TestCase):
 
     def test_prediction_exposes_version_and_evidence_metadata(self):
         result = predict_match(self.fixture, self.history)
-        self.assertEqual(result["model_version"], "kfi-poisson-elo-dc-v1")
+        self.assertEqual(result["model_version"], "kfi-poisson-elo-dc-v2-venue")
         self.assertIn("Elo", result["model_family"])
         self.assertEqual(result["calibration_status"], "uncalibrated_research_baseline")
         self.assertIsNotNone(result["training_cutoff"])
