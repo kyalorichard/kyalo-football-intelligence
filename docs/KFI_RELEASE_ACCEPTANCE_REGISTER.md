@@ -91,3 +91,16 @@ These code paths require the staging acceptance tests in section 4. In particula
 ## 7. Read-only staging audit automation
 
 The repository now includes `api/scripts/audit_staging_release.py` and a manual GitHub Actions workflow named **KFI staging release acceptance audit**. The workflow reads only from the dedicated staging database secret `KFI_STAGING_DATABASE_URL`, emits a JSON acceptance report and retains it as an artifact. It is not an automated production approval. The report must be reviewed alongside browser, auth, payment, worker, provider and restore evidence.
+
+
+## 8. Read-only staging API smoke checks
+
+A manual GitHub Actions workflow, **KFI staging API smoke checks**, now runs read-only HTTP contract checks against a dedicated staging API origin. Configure the GitHub Actions secret `KFI_STAGING_API_URL` with the HTTPS origin of the staging API (not the production Render host), then run the workflow from `development`.
+
+The script checks health, readiness, fixture search, competition facets, coverage, public predictions and performance. It validates both HTTP status and basic response contracts. It does not write to the database or create customer/payment records. A passing report is a public API smoke-test result only; authenticated browser journeys, model inference, provider refresh, worker delivery, payments and restore rehearsal remain separate acceptance gates.
+
+Run locally only with an explicitly designated staging target:
+
+```bash
+KFI_ENVIRONMENT=staging KFI_STAGING_API_URL=https://your-staging-api.example.com python api/scripts/staging_api_smoke.py
+```
