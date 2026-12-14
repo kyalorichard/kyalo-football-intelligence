@@ -690,7 +690,9 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
                     )
                     historical_intelligence["head_to_head"] = h2h_intelligence["head_to_head"]
                     historical_intelligence["head_to_head_scope"] = "all_prior_seasons_same_competition"
-                    historical_intelligence["head_to_head_source_matches"] = int(len(all_history_frame))
+                    historical_intelligence["head_to_head_source_matches"] = int(
+                        h2h_intelligence["head_to_head"]["matches_available"]
+                    )
         except (ImportError, KeyError, TypeError, ValueError):
             historical_intelligence = {
                 "source_matches": 0,
