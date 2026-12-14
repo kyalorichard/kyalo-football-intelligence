@@ -26,7 +26,7 @@ class FakeConnection:
         return self
 
     def fetchone(self):
-        if self.calls == 6:
+        if self.calls == 5:
             return {"table_name": "kfi_provider_runs"}
         return {
             "fixtures": 125,
@@ -48,14 +48,11 @@ class FakeConnection:
                 {"country": "Kenya", "competition": "Premier League", "season": "2024-25", "fixtures": 25},
                 {"country": "Kenya", "competition": "Premier League", "season": "2025-26", "fixtures": 25},
             ]
-        if self.calls == 5:
+        if self.calls == 6:
+            return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": "success", "latest_error": "Temporary upstream timeout"}]
+        if self.calls == 7:
             return [{"source": "openfootball", "fixtures": 125}]
-        return [{
-            "provider": "openfootball", "runs": 12, "successful_runs": 10,
-            "partial_runs": 1, "failed_runs": 1,
-            "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc),
-            "latest_status": "success", "latest_error": "Temporary upstream timeout",
-        }]
+        return []
 
 
 def test_coverage_reports_only_stored_catalogue_dimensions():
