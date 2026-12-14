@@ -143,6 +143,8 @@ def build_historical_team_intelligence(
     away_history = build_team_match_history(matches, away_team)
 
     def venue_sample(history, venue):
+        if history.empty or "Venue" not in history.columns:
+            return _history_metrics(pd.DataFrame())
         return _history_metrics(history[history["Venue"].eq(venue)].head(max(windows)))
 
     home_key, away_key = _team_key(home_team), _team_key(away_team)
