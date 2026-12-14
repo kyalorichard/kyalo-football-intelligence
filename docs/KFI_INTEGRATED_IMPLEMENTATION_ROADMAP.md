@@ -94,6 +94,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 
 - [x] Initial feature snapshot builder excludes same-time/future matches according to kickoff precision; full availability-time auditing remains open.
 - [x] Forecast ledger evidence now carries the deterministic `kfi_match_context` snapshot hash, version, point-in-time cutoff, source references and team-strength feature values; this is additive evidence and does not change the active prediction engine.
+- [x] Public Match Centre exposes a strict allowlist of team-strength evidence (Elo, recent form, sample counts, source count and cutoff); private feature payloads remain excluded.
 - [x] Evaluation windows and calibration splits keep simultaneous kickoff timestamps together; requested test-window sizes expand to retain the complete boundary cohort.
 - [ ] All candidate models are compared on the same holdout observations.
 - [ ] Each market has its own evaluation and minimum evidence threshold.
