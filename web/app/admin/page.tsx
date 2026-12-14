@@ -109,8 +109,15 @@ export default function AdminPage() {
       if (["super_admin", "operations_admin", "finance_admin", "support_admin"].includes(role)) add("cancellations", "/v1/admin/cancellation-requests");
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("refunds", "/v1/admin/refund-requests");
       if (["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
-      const results = await Promise.all(jobs);
-      const mapped = Object.fromEntries(keys.map((key, index) => [key, results[index]]));
+      const settledResults = await Promise.allSettled(jobs);
+      const mapped = Object.fromEntries(keys.flatMap((key, index) => {
+        const result = settledResults[index];
+        return result.status === "fulfilled" ? [[key, result.value]] : [];
+      }));
+      const failedPanels = keys.filter((key, index) => settledResults[index].status === "rejected");
+      setError(failedPanels.length
+        ? `Some administrator panels could not load: ${failedPanels.join(", ")}. Other available panels remain usable.`
+        : "");
       setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
