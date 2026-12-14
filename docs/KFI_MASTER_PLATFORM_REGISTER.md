@@ -148,7 +148,7 @@ Repository migrations currently present:
 16. `016_integrated_intelligence_contracts.sql`
 17. `017_payment_subscription_link.sql`
 
-**Release gate:** compare the deployed database against all 24 migrations (001–025). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
+**Release gate:** compare the deployed database against all 25 migrations (001–025). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
 ## 7. CI, deployment and operations register
 
