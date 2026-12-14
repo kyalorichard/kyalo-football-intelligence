@@ -177,7 +177,7 @@ def _load_existing_ai_evidence(record_keys: list[str]) -> tuple[dict[str, dict],
         return {}, "not_configured"
     try:
         import psycopg
-        with psycopg.connect(database_url, connect_timeout=8) as conn:
+        with psycopg.connect(database_url, connect_timeout=8, row_factory=psycopg.rows.dict_row) as conn:
             rows = conn.execute(
                 "SELECT record_key, payload FROM kfi_ai_news_evidence WHERE record_key = ANY(%s)",
                 (record_keys,),
@@ -186,6 +186,63 @@ def _load_existing_ai_evidence(record_keys: list[str]) -> tuple[dict[str, dict],
     except Exception as exc:
         # A missing table on first run or a transient cache-read failure must not
         # block the explicitly enabled enrichment stage. The diagnostic is type-only.
+        return {}, f"unavailable:{type(exc).__name__}"
+
+
+def _normalize_team_name(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).strip()
+
+
+def _resolve_event_team(team_name: str, known_teams: dict[str, set[tuple[str, str | None]]]) -> dict:
+    """Resolve only a unique normalized exact name; ambiguous and unknown names need review."""
+    key = _normalize_team_name(team_name)
+    matches = known_teams.get(key, set()) if key else set()
+    if len(matches) == 1:
+        canonical_name, identity_key = next(iter(matches))
+        return {
+            "entity_resolution_status": "exact_name_match",
+            "canonical_team_name": canonical_name,
+            "canonical_team_identity_key": identity_key,
+        }
+    if len(matches) > 1:
+        return {
+            "entity_resolution_status": "ambiguous",
+            "canonical_team_name": None,
+            "canonical_team_identity_key": None,
+        }
+    return {
+        "entity_resolution_status": "needs_review",
+        "canonical_team_name": None,
+        "canonical_team_identity_key": None,
+    }
+
+
+def _load_fixture_team_identities() -> tuple[dict[str, set[tuple[str, str | None]]], str]:
+    """Read canonical team names and identity keys from persisted fixtures."""
+    database_url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
+    if not database_url:
+        return {}, "not_configured"
+    try:
+        import psycopg
+        with psycopg.connect(database_url, connect_timeout=8, row_factory=psycopg.rows.dict_row) as conn:
+            rows = conn.execute(
+                """SELECT DISTINCT team_name, identity_key FROM (
+                     SELECT payload->>'home_team' AS team_name,
+                            NULLIF(payload->>'home_identity_key','') AS identity_key
+                     FROM kfi_fixtures
+                     UNION ALL
+                     SELECT payload->>'away_team' AS team_name,
+                            NULLIF(payload->>'away_identity_key','') AS identity_key
+                     FROM kfi_fixtures
+                   ) teams
+                   WHERE NULLIF(team_name,'') IS NOT NULL"""
+            ).fetchall()
+        known: dict[str, set[tuple[str, str | None]]] = {}
+        for row in rows:
+            name = str(row["team_name"]).strip()
+            known.setdefault(_normalize_team_name(name), set()).add((name, row.get("identity_key")))
+        return known, "available"
+    except Exception as exc:
         return {}, f"unavailable:{type(exc).__name__}"
 
 
