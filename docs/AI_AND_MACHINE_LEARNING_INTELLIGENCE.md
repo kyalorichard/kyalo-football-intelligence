@@ -27,3 +27,17 @@ Suggested secrets: `OPENAI_API_KEY`, `KFI_OPENAI_MODEL` (defaults to `gpt-4.1-mi
 6. Fall back to the existing baseline when data or model health gates fail.
 
 No model is promoted or calibration transform applied by this module. The research classifier is not a calibrated probability service. A minimum row count is only an engineering guard, not proof of statistical adequacy.
+
+## Opt-in automation and evidence persistence
+The daily scheduler now calls `run_ai_intelligence_cycle` only when one of these server-side flags is explicitly enabled:
+- `KFI_NEWS_ENRICHMENT_ENABLED=true`: read configured RSS/Atom feeds from `KFI_NEWS_FEED_URLS` (JSON array) only when every feed hostname is present in `KFI_NEWS_ALLOWED_HOSTS` (JSON array). HTTPS is required, redirects are disabled, DNS-resolved addresses must be public, response size is capped at 1 MB, and only a small number of feed items are processed per run. Configure only feeds whose terms permit automated retrieval and retention.
+- `KFI_ML_RESEARCH_ENABLED=true`: run chronological research evaluations for 1X2, Over 2.5 goals and BTTS Yes on the stored fixture history.
+
+The pipeline persists source evidence, extracted events and model experiment metrics in idempotent PostgreSQL tables: `kfi_ai_news_evidence`, `kfi_ai_events` and `kfi_ml_experiment_runs`. These tables are created lazily by the pipeline. No source feed is configured by default. If the database is not configured, evidence and experiment records are not persisted.
+
+The administrator endpoint and Platform Operations Centre display whether the flags and credentials are configured, the evidence/event/run counts and the latest market metrics. They are read-only controls; enabling a flag requires an operator to configure the server environment and redeploy/restart the worker.
+
+## Market coverage and limits
+The current experimental classifier evaluates 1X2, Over 2.5 and BTTS Yes on a shared chronological holdout. Double Chance can be derived from the 1X2 distribution; Correct Score remains tied to the validated score matrix. Corners and cards are not trained by this first model batch because reliable, consistently populated historical team-statistics labels have not yet been demonstrated across the fixture catalogue. They must be added only after a data-coverage audit and market-specific sample sufficiency check.
+
+The provider registry distinguishes implemented connectors from planned ones. Sportmonks is listed as a potential licensed source but its connector is not implemented in this batch. Existing fixture catalogue ingestion remains the current historical source pipeline; this AI stage does not start a new historical backfill or silently activate paid providers.
