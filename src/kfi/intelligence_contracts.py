@@ -152,3 +152,102 @@ def build_model_registry_record(*, model_name: str, model_version: str,
         "approval_at": approved_at.isoformat() if approved_at else None,
         "rollback_target": rollback_target,
     }
+
+
+
+MODEL_TRANSITIONS = {
+    "candidate": {"approved", "rejected", "retired"},
+    "approved": {"production", "retired"},
+    "production": {"retired"},
+    "rejected": set(),
+    "retired": set(),
+}
+
+
+def assess_challenger(*, market: str, champion: Mapping[str, Any],
+                      challenger: Mapping[str, Any], minimum_test_n: int = 100,
+                      minimum_brier_improvement: float = 0.0,
+                      maximum_log_loss_regression: float = 0.0) -> dict:
+    """Compare champion/challenger on the same untouched evaluation cohort.
+
+    A positive Brier improvement means challenger Brier is lower. This is an
+    evidence summary only: it never approves, promotes or changes a model.
+    """
+    if minimum_test_n < 1 or minimum_brier_improvement < 0 or maximum_log_loss_regression < 0:
+        raise ValueError("Evidence thresholds must be non-negative and minimum_test_n positive.")
+    required = ("model_version", "brier_score", "log_loss", "n_test",
+                "evaluation_id", "evaluation_end")
+    for label, record in (("champion", champion), ("challenger", challenger)):
+        missing = [key for key in required if record.get(key) is None]
+        if missing:
+            raise ValueError(f"{label} evidence is missing: {', '.join(missing)}")
+        for metric in ("brier_score", "log_loss"):
+            value = float(record[metric])
+            if not (0.0 <= value < float("inf")):
+                raise ValueError(f"{label} {metric} must be finite and non-negative.")
+        if int(record["n_test"]) < 1:
+            raise ValueError(f"{label} n_test must be positive.")
+    same_cohort = (
+        champion["evaluation_id"] == challenger["evaluation_id"] and
+        int(champion["n_test"]) == int(challenger["n_test"]) and
+        champion["evaluation_end"] == challenger["evaluation_end"]
+    )
+    if not same_cohort:
+        return {
+            "status": "incomparable_evaluation_cohort", "market": market,
+            "champion_version": champion["model_version"],
+            "challenger_version": challenger["model_version"],
+            "promotion_eligible": False,
+        }
+    brier_improvement = float(champion["brier_score"]) - float(challenger["brier_score"])
+    log_loss_regression = float(challenger["log_loss"]) - float(champion["log_loss"])
+    n_test = int(challenger["n_test"])
+    gates = {
+        "minimum_test_sample": n_test >= minimum_test_n,
+        "brier_improvement": brier_improvement >= minimum_brier_improvement,
+        "log_loss_non_inferiority": log_loss_regression <= maximum_log_loss_regression,
+    }
+    return {
+        "status": "evidence_passed" if all(gates.values()) else "evidence_not_passed",
+        "market": market,
+        "champion_version": champion["model_version"],
+        "challenger_version": challenger["model_version"],
+        "evaluation_id": champion["evaluation_id"],
+        "evaluation_end": champion["evaluation_end"],
+        "n_test": n_test,
+        "brier_improvement": brier_improvement,
+        "log_loss_regression": log_loss_regression,
+        "gates": gates,
+        "promotion_eligible": False,
+        "note": "Evidence comparison only. Separate human approval and calibration governance are required.",
+    }
+
+
+def validate_model_transition(*, current_state: str, next_state: str,
+                              actor: str, changed_at: str,
+                              calibration_status: str = "not_evaluated",
+                              evidence_status: str = "not_evaluated") -> dict:
+    """Validate a requested registry transition without performing persistence."""
+    if current_state not in MODEL_TRANSITIONS:
+        raise ValueError(f"Unsupported current model state: {current_state}")
+    if next_state not in MODEL_STATES | {"rejected"}:
+        raise ValueError(f"Unsupported target model state: {next_state}")
+    if next_state not in MODEL_TRANSITIONS[current_state]:
+        raise ValueError(f"Invalid model transition: {current_state} -> {next_state}")
+    if not isinstance(actor, str) or not actor.strip():
+        raise ValueError("A non-empty approval actor is required.")
+    timestamp = _timestamp(changed_at, "changed_at")
+    if next_state in {"approved", "production"} and evidence_status != "evidence_passed":
+        raise ValueError("Model approval requires a passed champion/challenger evidence review.")
+    if next_state == "production" and calibration_status not in {"passed", "waived_with_audit"}:
+        raise ValueError("Production transition requires an explicitly passed or audited calibration gate.")
+    return {
+        "from_state": current_state,
+        "to_state": next_state,
+        "actor": actor.strip(),
+        "changed_at": timestamp.isoformat(),
+        "evidence_status": evidence_status,
+        "calibration_status": calibration_status,
+        "promotion_eligible": False,
+        "requires_persistence_audit": True,
+    }
