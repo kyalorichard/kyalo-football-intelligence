@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 import secrets
 import sys
 import uuid
@@ -2147,6 +2148,11 @@ def admin_ai_intelligence(
         "note": "Read-only diagnostics. AI jobs run only when explicitly enabled in server-side settings. No model is promoted automatically.",
     }
 
+def _normalise_ai_team_alias(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return " ".join("".join(char if char.isalnum() else " " for char in normalized).split())
+
+
 @app.get("/v1/admin/ai-intelligence/entities")
 def admin_ai_entity_review(
     limit: int = Query(default=50, ge=1, le=200),
@@ -2219,7 +2225,7 @@ def admin_create_ai_team_alias(
     """Create an audited alias mapping and resolve existing matching evidence rows."""
     alias_name = request.alias_name.strip()
     identity_key = request.team_identity_key.strip()
-    alias_key = re.sub(r"[^a-z0-9]+", " ", alias_name.casefold()).strip()
+    alias_key = _normalise_ai_team_alias(alias_name)
     if not alias_key or len(alias_name) > 120 or not identity_key or len(identity_key) > 160:
         raise HTTPException(status_code=422, detail="Alias and canonical identity key are required and must be within their length limits.")
     registry = conn.execute(
@@ -2247,7 +2253,7 @@ def admin_create_ai_team_alias(
     if len(canonical_names) != 1:
         raise HTTPException(status_code=409, detail="Canonical identity maps to multiple team names; resolve the fixture identity conflict first.")
     canonical_name = canonical_names[0]
-    canonical_key = re.sub(r"[^a-z0-9]+", " ", canonical_name.casefold()).strip()
+    canonical_key = _normalise_ai_team_alias(canonical_name)
     if alias_key == canonical_key:
         raise HTTPException(status_code=422, detail="Alias already matches the canonical team name.")
 
@@ -2261,7 +2267,7 @@ def admin_create_ai_team_alias(
                     NULLIF(payload->>'away_identity_key','') AS identity_key
              FROM kfi_fixtures
            ) teams
-           WHERE btrim(lower(regexp_replace(COALESCE(team_name,''),'[^a-zA-Z0-9]+',' ','g')))= %s
+           WHERE btrim(lower(regexp_replace(COALESCE(team_name,''),'[^[:alnum:]]+',' ','g')))= %s
              AND identity_key IS NOT NULL AND identity_key <> %s""",
         (alias_key, identity_key),
     ).fetchall()
