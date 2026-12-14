@@ -56,3 +56,19 @@ The builder rejects missing or overlapping windows, omits markets without a
 valid research result, and performs no database writes. Experiment records are
 research lineage, not approval: `promotion_eligible` remains false and the
 production Poisson/Elo/Dixon–Coles forecast path is unchanged.
+
+
+## WP2 rolling and season-held-out evaluation
+
+- `evaluate_market_walk_forward()` evaluates expanding training windows against
+  successive later holdout windows. Window boundaries are grouped by kickoff
+  date so fixtures sharing a date cannot be split between training and test.
+- `evaluate_market_season_holdout()` trains on earlier labelled seasons and
+  evaluates each subsequent season independently. It requires explicit season
+  labels and fixture IDs; it does not infer season boundaries from calendar year.
+- Both evaluators report market-specific sample sizes, accuracy, log loss,
+  Brier score and descriptive predicted-versus-observed probability bins.
+  The bins are diagnostics only; no calibration transform is applied.
+- Insufficient samples and class diversity are reported rather than silently
+  treated as successful evaluations. Every result remains research-only and
+  ineligible for automatic production promotion.
