@@ -16,6 +16,49 @@ def get_last_catalog_report():
     return dict(_LAST_CATALOG_REPORT)
 
 
+def _validate_fixture_rows(rows):
+    """Reject malformed provider rows before they can overwrite trusted catalogue data."""
+    accepted, rejected = [], []
+    for index, row in enumerate(rows):
+        reason = None
+        fixture_id = row.get("fixture_id")
+        if fixture_id is None or str(fixture_id).strip() == "":
+            reason = "missing_fixture_id"
+        elif not row.get("date"):
+            reason = "missing_fixture_date"
+        else:
+            try:
+                date.fromisoformat(str(row["date"])[:10])
+            except (TypeError, ValueError):
+                reason = "invalid_fixture_date"
+
+        home = str(row.get("home_team") or "").strip()
+        away = str(row.get("away_team") or "").strip()
+        if reason is None and (not home or not away):
+            reason = "missing_team_name"
+        if reason is None and home.casefold() == away.casefold():
+            reason = "same_home_and_away_team"
+
+        home_goals, away_goals = row.get("home_goals"), row.get("away_goals")
+        if reason is None and ((home_goals is None) != (away_goals is None)):
+            reason = "incomplete_score_pair"
+        if reason is None and home_goals is not None:
+            for value in (home_goals, away_goals):
+                try:
+                    numeric = float(value)
+                    if not numeric.is_integer() or numeric < 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    reason = "invalid_score_value"
+                    break
+
+        if reason:
+            rejected.append({"row": index, "reason": reason})
+        else:
+            accepted.append(row)
+    return accepted, rejected
+
+
 def _precision_rank(row):
     return {
         "datetime": 3,
@@ -107,6 +150,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
             else:
                 raw = client.historical_fixtures(date_from, date_to)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
+            rows, rejected_rows = _validate_fixture_rows(rows)
             retrieved_at = datetime.now(dt_timezone.utc).isoformat()
             for row in rows:
                 row.setdefault("retrieved_at_utc", retrieved_at)
@@ -120,12 +164,15 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 or int(report.get("parse_failures") or 0) > 0
                 or int(report.get("download_failures") or 0) > 0
                 or int(report.get("empty_datasets") or 0) > 0
+                or bool(rejected_rows)
             ):
                 provider_status = "partial"
             provider_reports.append({
                 "provider": client.source_name,
                 "status": provider_status,
                 "fixtures_returned": len(rows),
+                "fixtures_rejected": len(rejected_rows),
+                "rejection_reasons": sorted({item["reason"] for item in rejected_rows}),
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
                 "datasets_missing": report.get("missing_datasets"),
@@ -172,7 +219,9 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                  "errors": getattr(client, "last_report", {}).get("errors", [])[:25],
                  "seasons_requested": getattr(client, "last_report", {}).get("seasons_requested"),
                  "fixture_rows": getattr(client, "last_report", {}).get("fixture_rows"),
-                 "dataset_outcomes": getattr(client, "last_report", {}).get("dataset_outcomes", [])}
+                 "dataset_outcomes": getattr(client, "last_report", {}).get("dataset_outcomes", []),
+                 "fixtures_rejected": len(rejected_rows) if "rejected_rows" in locals() else 0,
+                 "rejection_reasons": sorted({item["reason"] for item in rejected_rows}) if "rejected_rows" in locals() else []}
             )
     if not combined:
         detail = "; ".join(errors) if errors else "Providers returned no fixture records."
@@ -220,6 +269,9 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi", *, skip_sources=None):
         try:
             raw = client.fixtures(day, timezone)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
+            rows, rejected_rows = _validate_fixture_rows(rows)
+            if rejected_rows:
+                provider_status = "partial"
             retrieved_at = datetime.now(dt_timezone.utc).isoformat()
             for row in rows:
                 row.setdefault("retrieved_at_utc", retrieved_at)
@@ -236,7 +288,9 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi", *, skip_sources=None):
                 provider_started,
                 int((time.monotonic() - monotonic_started) * 1000),
                 provider_count, provider_error,
-                {"requested_date": day}
+                {"requested_date": day,
+                 "fixtures_rejected": len(rejected_rows) if "rejected_rows" in locals() else 0,
+                 "rejection_reasons": sorted({item["reason"] for item in rejected_rows}) if "rejected_rows" in locals() else []}
             )
     if not successful_sources:
         raise RuntimeError("All configured football providers failed: " + "; ".join(errors))
