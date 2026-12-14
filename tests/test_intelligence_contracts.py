@@ -6,7 +6,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from kfi.intelligence_contracts import (
     build_experiment_record, build_feature_snapshot, build_model_registry_record,
-    build_provenance_record, canonical_hash,\n    assess_challenger, validate_model_transition,
+    build_provenance_record, canonical_hash,
+    assess_challenger, validate_model_transition,
 )
 
 T0 = "2025-01-01T00:00:00Z"
