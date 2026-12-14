@@ -37,7 +37,7 @@ This register describes repository evidence, not an assertion that every feature
 | `/subscribe` | Membership plans and checkout entry | `/v1/plans`, `/v1/payments/checkout` | Payments remain disabled until production gate is passed |
 | `/payment/return` | Checkout return experience | Payment status endpoint | Validate pending, success, failure and delayed callback states |
 | `/login`, `/signup` | Authentication | Supabase Auth | Verify email confirmation, redirects, logout and recovery |
-| `/admin` | Administrator workspace | Admin summary, users, subscriptions, payments, adverts, operations, marketing, referrals, support and audit endpoints | Verify every panel's read/write workflow and role restrictions |
+| `/admin` | Administrator workspace | Admin summary, users, subscriptions, payments, adverts, operations, marketing, referrals, support and audit endpoints | Administrator role provisioning and status management now has a super-admin UI; verify every panel's read/write workflow and role restrictions |
 | `/unsubscribe` | Marketing email unsubscribe | `/v1/marketing/unsubscribe` | Verify token expiry, one-time use and confirmation UX |
 
 ## 3. API endpoint inventory
@@ -87,7 +87,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 
 ### Administration
 - Admin summary, football integrity, capabilities, model intelligence and operations
-- Customer, subscription, payment and service catalogue management
+- Customer directory, scoped administrator role provisioning/status, subscription, payment and service catalogue management
 - Ad campaigns, advertiser invoices and revenue
 - Marketing campaigns and analytics
 - Referral codes and redemption fulfilment
