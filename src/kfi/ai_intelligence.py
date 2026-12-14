@@ -41,6 +41,8 @@ SOURCE_CATALOG = (
      "policy": "Use only sources that permit automated access; obey robots, terms and rate limits."},
 )
 
+GPT_PROMPT_VERSION = "kfi-match-context-v1"
+
 FEATURE_COLUMNS = (
     "home_scored_avg", "home_conceded_avg", "home_games",
     "away_scored_avg", "away_conceded_avg", "away_games",
