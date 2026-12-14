@@ -61,6 +61,11 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
         self.assertIn(record["evidence_quality"]["level"], {"limited", "moderate", "strong"})
         self.assertEqual(record["evidence_quality"]["competition_matches"], 36)
         self.assertEqual(record["calibration_status"], "uncalibrated_research_baseline")
+        uncertainty = record["probability_uncertainty"]
+        self.assertIn(uncertainty["level"], {"low", "moderate", "high"})
+        self.assertGreaterEqual(uncertainty["normalized_entropy"], 0.0)
+        self.assertLessEqual(uncertainty["normalized_entropy"], 1.0)
+        self.assertIn("not a confidence interval", uncertainty["interpretation"])
         self.assertIsNotNone(record["training_cutoff"])
         self.assertTrue(record["market_availability"]["1x2"])
         self.assertIn("provisional", record["model_status"].lower())
