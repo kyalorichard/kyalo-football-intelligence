@@ -2305,7 +2305,7 @@ def admin_create_ai_team_alias(
                  '{canonical_team_identity_key}', to_jsonb(%s::text), true),
                '{entity_resolution_status}', to_jsonb('exact_name_match'::text), true),
                updated_at=NOW()
-           WHERE btrim(lower(regexp_replace(COALESCE(payload->>'team',''),'[^a-zA-Z0-9]+',' ','g'))) = %s
+           WHERE btrim(lower(regexp_replace(COALESCE(payload->>'team',''),'[^[:alnum:]]+',' ','g'))) = %s
              AND payload->>'entity_resolution_status' IN ('ambiguous','needs_review')
            RETURNING record_key""",
         (canonical_name, canonical_name, identity_key, alias_key),
