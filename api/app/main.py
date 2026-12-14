@@ -2107,6 +2107,11 @@ def admin_ai_intelligence(
         news_observability["source_link_coverage_pct"] = (
             round(100 * linked_events / total_events, 1) if total_events else None
         )
+    try:
+        max_extractions_per_run = int(os.getenv("KFI_GPT_MAX_EXTRACTIONS_PER_RUN", "10"))
+    except (TypeError, ValueError):
+        max_extractions_per_run = 10
+    max_extractions_per_run = min(20, max(1, max_extractions_per_run))
     return {
         "status": "configured" if any(item["enabled"] for item in sources) else "not_configured",
         "openai": {
@@ -2130,6 +2135,7 @@ def admin_ai_intelligence(
             "ml_research_enabled": os.getenv("KFI_ML_RESEARCH_ENABLED", "").strip().lower() in {"1", "true", "yes"},
             "feed_urls_configured": bool(os.getenv("KFI_NEWS_FEED_URLS", "").strip()),
             "allowed_hosts_configured": bool(os.getenv("KFI_NEWS_ALLOWED_HOSTS", "").strip()),
+            "max_extractions_per_run": max_extractions_per_run,
         },
         "production_fallback": "kfi-poisson-elo-dc-v2-venue",
         "note": "Read-only diagnostics. AI jobs run only when explicitly enabled in server-side settings. No model is promoted automatically.",
