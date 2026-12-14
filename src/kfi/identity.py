@@ -70,12 +70,12 @@ def canonical_team_key(value: object) -> str:
 
 
 def canonical_competition_key(country: object, competition: object) -> str:
-    country_key = normalize_identity_name(country)
+    # Competition names provide the cross-provider namespace. Country is
+    # retained as fixture metadata, but omitted from this key so a provider
+    # that omits country can still reconcile with a richer provider record.
     competition_key = normalize_identity_name(competition)
     competition_key = _COMPETITION_ALIASES.get(competition_key, competition_key)
-    country_aliases = {"uk": "england", "united kingdom": "england"}
-    country_key = country_aliases.get(country_key, country_key)
-    return f"{country_key}|{competition_key}"
+    return competition_key
 
 
 def fixture_identity_key(day: object, home: object, away: object,
