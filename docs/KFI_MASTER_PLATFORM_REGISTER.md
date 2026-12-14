@@ -27,7 +27,7 @@ This register describes repository evidence, not an assertion that every feature
 | `/` | Public homepage and live overview | `/v1/fixtures`, `/v1/predictions`, `/v1/overview` | Validate live-feed states, links, responsive layout and advert placements |
 | `/dashboard` | Member dashboard | Account, overview and prediction feeds | Confirm access rules and complete user journey |
 | `/fixtures` | Fixture catalogue and filters | `/v1/fixtures`, `/v1/competitions` | Validate pagination, filters, season and status behaviour |
-| `/matches/[fixtureId]` | Match intelligence | `/v1/matches/{fixture_id}` | Validate data completeness, market states and settled results |
+| `/matches/[fixtureId]` | Match intelligence | `/v1/matches/{fixture_id}` | Current-season form/standings and cross-season prior H2H implemented; validate against live multi-season catalogue and settled results |
 | `/predictions` | Public prediction discovery | `/v1/predictions` | Confirm public data minimisation and conversion path |
 | `/premium/predictions` | Subscriber Prediction Centre | `/v1/premium/predictions` | Validate entitlements, unavailable markets, settlement and actual results |
 | `/performance` | Model and market performance | `/v1/performance`, `/v1/backtest` | Validate samples, labels, time windows and scientific caveats |
@@ -196,6 +196,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [ ] Add provider-specific schedules/SLAs, quota visibility and actionable alert delivery.
 - [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
 - [x] Add 1X2 probability-distribution entropy, top-outcome probability and top-two gap diagnostics to each new forecast; expose the diagnostics on Match Centre with explicit non-calibration caveats. These are dispersion measures, not confidence intervals.
+- [x] Separate Match Centre current-season form/standings from cross-season head-to-head history; H2H is limited to prior results in the same competition and respects kickoff chronology.
 - [ ] Add empirical uncertainty intervals, minimum evidence gates and market-specific calibration acceptance criteria; no calibration transform is enabled.
 - [ ] Market-specific calibration and model release gates.
 - [x] Append-only settlement event history and subscriber settlement status/result display implemented; CI and storage-backend validation pending.
