@@ -139,7 +139,7 @@ class OpenFootballClient:
     def _load(self, url):
         response = self.session.get(url, timeout=(4, 10))
         if response.status_code == 404:
-            return {}
+            return {"_kfi_http_status": 404}
         response.raise_for_status()
         payload = response.json()
         # OpenFootball normally publishes {"name": ..., "matches": [...]},
@@ -193,6 +193,7 @@ class OpenFootballClient:
         urls = self.dataset_urls()
         downloaded, loaded, missing = 0, 0, 0
         download_failures, parse_failures, empty_datasets = 0, 0, 0
+        dataset_outcomes = []
         # Historical backfills involve dozens of small files. Fetch concurrently
         # so the expanded catalogue does not turn a refresh into a long serial wait.
         def load_one(url):
@@ -203,25 +204,42 @@ class OpenFootballClient:
 
         with ThreadPoolExecutor(max_workers=8) as executor:
             for url, (payload, error) in zip(urls, executor.map(load_one, urls)):
+                outcome = {"dataset_url": url, "season": url.split("/")[-2],
+                           "competition_code": url.rsplit("/", 1)[-1].removesuffix(".json"),
+                           "fixtures": 0, "status": "pending"}
                 if error is not None:
                     download_failures += 1
+                    outcome.update(status="download_failed", error_type=type(error).__name__)
                     errors.append(f"download {url}: {type(error).__name__}: {error}")
+                    dataset_outcomes.append(outcome)
+                    continue
+                if isinstance(payload, dict) and payload.get("_kfi_http_status") == 404:
+                    missing += 1
+                    outcome["status"] = "missing"
+                    dataset_outcomes.append(outcome)
                     continue
                 if not payload:
                     missing += 1
+                    outcome["status"] = "missing"
+                    dataset_outcomes.append(outcome)
                     continue
                 downloaded += 1
                 try:
                     dataset_rows = self._rows(payload, url)
                     if not dataset_rows:
                         empty_datasets += 1
+                        outcome["status"] = "empty"
+                        dataset_outcomes.append(outcome)
                         continue
                     rows.extend(dataset_rows)
                     # Count as loaded only after successful parsing produced fixtures.
                     loaded += 1
+                    outcome.update(status="loaded", fixtures=len(dataset_rows))
                 except Exception as exc:
                     parse_failures += 1
+                    outcome.update(status="parse_failed", error_type=type(exc).__name__)
                     errors.append(f"parse {url}: {type(exc).__name__}: {exc}")
+                dataset_outcomes.append(outcome)
         self.last_report = {
             "requested_datasets": len(urls),
             "downloaded_datasets": downloaded,
@@ -233,6 +251,7 @@ class OpenFootballClient:
             "fixture_rows": len(rows),
             "seasons_requested": sorted({url.split("/")[-2] for url in urls}),
             "error_count": len(errors),
+            "dataset_outcomes": dataset_outcomes,
             "errors": errors[:25],
         }
         if not rows:
