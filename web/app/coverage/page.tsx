@@ -17,11 +17,11 @@ type Country = { country: string; fixtures: number; competitions: number; season
 type Competition = { country: string; competition: string; fixtures: number; seasons: number; last_retrieval: string | null };
 type Source = { source: string; fixtures: number };
 type SeasonCoverage = { country: string; competition: string; season: string; fixtures: number };
-type CatalogueDataset = { season: string; competition_code: string; dataset_url: string; fixtures: number; status: "represented" | "no_fixture_records" };
+type CatalogueDataset = { season: string; competition_code: string; dataset_url: string; fixtures: number; status: "represented" | "no_fixture_records" | "loaded" | "missing" | "empty" | "download_failed" | "parse_failed"; latest_run_fixtures: number | null; error_type: string | null };
 type CatalogueCoverageSummary = { provider: string; expected_datasets: number; represented_datasets: number; datasets_without_fixture_records: number; representation_pct: number | null };
 type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_status: "fresh" | "stale" | "unknown" };
 type MissingData = { fixtures: number; missing_season: number; missing_country: number; missing_competition: number; missing_home_team: number; missing_away_team: number; missing_date: number; missing_source: number };
-type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_coverage_note: string; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
+type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const number = (value: number) => value.toLocaleString();
@@ -141,10 +141,11 @@ export default function CoveragePage() {
         </div>
         <p className="coverageMuted">{data.catalogue_coverage_note}</p>
         {data.catalogue_coverage.length === 0 ? <p className="coverageMuted">No expected OpenFootball datasets are configured.</p> :
-          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Season</th><th>Dataset</th><th>Stored fixtures</th><th>Representation</th></tr></thead><tbody>
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Season</th><th>Dataset</th><th>Stored fixtures</th><th>Latest import outcome</th><th>Fixtures in latest import</th></tr></thead><tbody>
             {data.catalogue_coverage.map((dataset) => <tr key={dataset.dataset_url}>
               <td>{dataset.season}</td><td>{dataset.competition_code}</td><td>{number(dataset.fixtures)}</td>
-              <td>{dataset.status === "represented" ? "Represented" : "No stored fixture records"}</td>
+              <td>{dataset.status.replaceAll("_", " ")}{dataset.error_type ? ` · ${dataset.error_type}` : ""}</td>
+              <td>{dataset.latest_run_fixtures === null ? "Not recorded" : number(dataset.latest_run_fixtures)}</td>
             </tr>)}
           </tbody></table></div>}
       </section>
