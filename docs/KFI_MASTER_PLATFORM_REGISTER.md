@@ -266,7 +266,10 @@ A module is complete only when:
 ## Integrated intelligence programme (active)
 - [x] Establish one coordinated delivery programme covering data intelligence, advanced ML, GPT football intelligence and production governance.
 - [x] Define shared architecture, sequencing, parallel work packages, indicative 5–8 week delivery window, cross-module contracts, acceptance gates and release safeguards in [KFI Integrated Intelligence Programme](KFI_INTEGRATED_INTELLIGENCE_PROGRAMME.md).
-- [ ] WP0 — Audit existing components and freeze source/provenance, feature-store, experiment and model-registry contracts.
+- [x] WP0 — Audit existing provider, storage, AI, model and prediction components; freeze `kfi-intelligence-contract-v1` in `src/kfi/intelligence_contracts.py` and document the contracts in `docs/KFI_INTELLIGENCE_CONTRACTS.md`.
+- [x] Add staging-first migration 016 for append-oriented source provenance, immutable feature snapshots, chronological experiment records, model registry and registry audit.
+- [x] Add regression tests for deterministic hashes, point-in-time feature cutoffs, chronological holdout windows and explicit model approval/calibration gates.
+- [ ] Apply migration 016 on staging and verify schema before wiring persistence or admin promotion workflows.
 - [ ] WP1 — Complete historical dataset recovery, connector expansion, provenance and data-quality acceptance.
 - [ ] WP2 — Deliver versioned feature store, market-specific model experiments and ensemble evaluation.
 - [ ] WP3 — Deliver evidence-grounded GPT news intelligence, prediction explanations and KFI research assistant.
