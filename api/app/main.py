@@ -4179,6 +4179,7 @@ class ModelRegistryTransition(BaseModel):
     reason: str
     calibration_status: str | None = None
     evidence_experiment_id: str | None = None
+    comparison_id: str | None = None
 
 
 class ModelComparisonRequest(BaseModel):
@@ -4423,18 +4424,19 @@ def transition_registered_model(
         raise HTTPException(status_code=404, detail="Registered model version not found.")
     evidence_status = "not_evaluated"
     evidence_id = request.evidence_experiment_id or row["experiment_id"]
-    if evidence_id:
-        evidence = conn.execute(
-            """SELECT experiment_id, market, status, promotion_eligible, metrics, holdout_n
-               FROM kfi_model_experiments WHERE experiment_id=%s""",
-            (evidence_id,),
+    comparison = None
+    if request.comparison_id and evidence_id:
+        comparison = conn.execute(
+            """SELECT comparison_id, challenger_experiment_id, market, status, evidence
+               FROM kfi_model_comparisons
+               WHERE comparison_id=%s AND challenger_experiment_id=%s AND market=%s""",
+            (request.comparison_id, evidence_id, market.lower()),
         ).fetchone()
-        if evidence and evidence["market"] == market.lower() and evidence["status"] == "completed":
-            metrics = evidence["metrics"] or {}
+        if comparison:
             evidence_status = "evidence_passed" if (
-                metrics.get("champion_challenger_status") == "evidence_passed"
-                and metrics.get("same_evaluation_cohort") is True
-                and int(evidence["holdout_n"] or 0) >= 100
+                comparison["status"] == "evidence_passed"
+                and (comparison["evidence"] or {}).get("cohort_match") is True
+                and int((comparison["evidence"] or {}).get("n_test") or 0) >= 100
             ) else "evidence_not_passed"
     calibration = request.calibration_status or row["calibration_status"]
     if request.next_state == "production":
