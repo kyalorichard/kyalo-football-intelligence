@@ -10,7 +10,7 @@
 ## Kenya payments
 Apply all numbered migrations `001` through `016` in numeric order before enabling the full commercial platform. Migration `016_payment_subscription_link.sql` links each subscription term to its originating payment order so a reversal cannot deactivate a newer, unrelated subscription. Test migrations on staging and back up the database before production application. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
 
-Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
+Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The webhook accepts both GET query-string and JSON POST notifications; register the matching method with Pesapal. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
 
 ## Commercial lifecycle workers
 - Run `PYTHONPATH=api python api/scripts/subscription_reminders.py` once daily in UTC to deactivate expired terms, create 7/3/1-day reminders and queue expiry emails.
