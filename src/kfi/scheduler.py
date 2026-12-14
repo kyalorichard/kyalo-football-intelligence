@@ -35,7 +35,6 @@ def _pipeline_today(timezone_name: str, now: datetime | None = None) -> date:
     return instant.astimezone(zone).date()
 
 
-@tracked_operation("prediction_cycle")
 def run_ai_intelligence_stage():
     """Run opt-in AI enrichment and market-model research without changing forecasts."""
     from .ai_pipeline import run_ai_intelligence_cycle
