@@ -38,3 +38,15 @@ def test_model_comparison_history_and_monitoring_routes_are_registered():
 def test_model_registry_rollback_route_is_registered():
     routes = {(route.path, frozenset(route.methods or [])) for route in app.routes}
     assert ("/v1/admin/models/{market}/rollback", frozenset({"POST"})) in routes
+
+
+def test_model_artifact_staging_and_listing_routes_are_registered():
+    routes = {(route.path, frozenset(route.methods or [])) for route in app.routes}
+    assert (
+        "/v1/admin/models/{model_name}/{model_version}/{market}/artifacts",
+        frozenset({"POST"}),
+    ) in routes
+    assert (
+        "/v1/admin/models/{model_name}/{model_version}/{market}/artifacts",
+        frozenset({"GET"}),
+    ) in routes
