@@ -17,8 +17,20 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 - `database/migrations/001_commercial_platform.sql`
 - `database/migrations/002_pesapal_payments.sql`
 - `database/migrations/003_admin_control_centre.sql`
+- `database/migrations/004_commercial_operations.sql`
+- `database/migrations/005_customer_notifications.sql`
+- `database/migrations/006_commercial_lifecycle.sql`
+- `database/migrations/007_marketing_growth.sql`
+- `database/migrations/008_marketing_delivery.sql`
+- `database/migrations/009_marketing_unsubscribe.sql`
+- `database/migrations/010_referral_reward_fulfilment.sql`
+- `database/migrations/011_advertising_placements_and_events.sql`
+- `database/migrations/012_customer_watchlists_and_alert_preferences.sql`
+- `database/migrations/013_match_alert_worker_state.sql`
+- `database/migrations/014_pending_alerts_quiet_hours.sql`
+- `database/migrations/015_user_saved_prediction_history.sql`
 
-Do not apply these migrations to production as part of this runbook.
+Verify all 15 migrations are applied in order and confirm `/ready` returns `status: ready`. Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
 
