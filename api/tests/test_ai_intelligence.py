@@ -45,3 +45,28 @@ def test_source_registry_does_not_expose_credentials(monkeypatch):
 def test_gpt_enrichment_is_optional_without_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert extract_match_context("Team X are missing a player")["status"] == "disabled"
+
+
+def test_source_registry_exposes_operator_configured_sla_and_quota_without_secrets(monkeypatch):
+    monkeypatch.setenv(
+        "KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON",
+        '{"openfootball": 24, "football_data_org": "12"}',
+    )
+    monkeypatch.setenv(
+        "KFI_SOURCE_QUOTAS_JSON",
+        '{"football_data_org": {"requests_per_minute": 10, "plan": "free"}}',
+    )
+    registry = {item["key"]: item for item in source_registry()}
+    assert registry["openfootball"]["freshness_sla_hours"] == 24.0
+    assert registry["football_data_org"]["freshness_sla_hours"] == 12.0
+    assert registry["football_data_org"]["quota"]["configured"] is True
+    assert registry["football_data_org"]["quota"]["limits"]["requests_per_minute"] == 10
+    assert registry["api_football"]["quota"]["configured"] is False
+
+
+def test_source_registry_ignores_invalid_quota_and_sla_configuration(monkeypatch):
+    monkeypatch.setenv("KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON", "not-json")
+    monkeypatch.setenv("KFI_SOURCE_QUOTAS_JSON", '["not", "an", "object"]')
+    registry = {item["key"]: item for item in source_registry()}
+    assert registry["openfootball"]["freshness_sla_hours"] is None
+    assert registry["openfootball"]["quota"]["configured"] is False
