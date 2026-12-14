@@ -347,3 +347,8 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 The repository migration sequence has been normalised to unique, ordered versions 001–024. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake and 024 model serving pointers. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
 
 The model serving pointer is currently a control-plane schema only. ONNX artifacts can be validated and staged, but no live inference adapter consumes the pointer; existing prediction serving remains unchanged until that integration is implemented and separately validated.
+
+
+## Release acceptance source of truth
+
+Use [`docs/KFI_RELEASE_ACCEPTANCE_REGISTER.md`](KFI_RELEASE_ACCEPTANCE_REGISTER.md) as the consolidated implementation-versus-operational-acceptance checklist for final staging and release decisions.
