@@ -5,7 +5,7 @@ import { supabaseBrowser } from "@/lib/supabase";
 import AdminCommercialPanels from "@/components/AdminCommercialPanels";
 import WorkspaceNav from "@/components/WorkspaceNav";
 
-type Tab = "overview" | "operations" | "analytics" | "customers" | "users" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
+type Tab = "overview" | "models" | "operations" | "analytics" | "customers" | "users" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
 type Summary = { role: string; currency: string; metrics: Record<string, number> };
 type Subscription = { id: string; user_id: string; plan: string; status: string; provider: string; amount_minor: number | null; currency: string | null; current_period_end: string | null; created_at: string };
 type Payment = { id: string; user_id: string; tx_ref: string; plan: string; provider: string; amount_minor: number; currency: string; status: string; payment_method: string | null; created_at: string; paid_at: string | null };
@@ -16,7 +16,7 @@ type Audit = { actor_user_id: string; action: string; entity_type: string; entit
 type AdminUser = { user_id: string; role: string; status: string; created_at: string; created_by: string | null };
 
 const tabs: { id: Tab; label: string }[] = [
-  { id: "overview", label: "Overview" }, { id: "operations", label: "Platform operations" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "users", label: "Admin users" }, { id: "subscriptions", label: "Subscriptions" },
+  { id: "overview", label: "Overview" }, { id: "models", label: "Model governance" }, { id: "operations", label: "Platform operations" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "users", label: "Admin users" }, { id: "subscriptions", label: "Subscriptions" },
   { id: "payments", label: "Payments" }, { id: "requests", label: "Requests" }, { id: "reconciliation", label: "Reconciliation" }, { id: "adverts", label: "Adverts" },
   { id: "marketing", label: "Marketing" }, { id: "services", label: "Services" }, { id: "audit", label: "Audit log" },
 ];
@@ -29,6 +29,11 @@ export default function AdminPage() {
   const [identityReview, setIdentityReview] = useState<any>(null);
   const [aiIntelligence, setAiIntelligence] = useState<any>(null);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
+  const [registeredModels, setRegisteredModels] = useState<any[]>([]);
+  const [registryName, setRegistryName] = useState("kfi-market-model");
+  const [registryVersion, setRegistryVersion] = useState("");
+  const [registryMarket, setRegistryMarket] = useState("1x2");
+  const [registryExperiment, setRegistryExperiment] = useState("");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [newAdminUserId, setNewAdminUserId] = useState("");
@@ -100,6 +105,7 @@ export default function AdminPage() {
         add("identityReview", "/v1/admin/identity-review");
         add("aiIntelligence", "/v1/admin/ai-intelligence");
         add("modelIntelligence", "/v1/admin/model-intelligence");
+        add("registeredModels", "/v1/admin/models");
       }
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
       if (role === "super_admin") add("adminUsers", "/v1/admin/users");
@@ -131,6 +137,7 @@ export default function AdminPage() {
       setIdentityReview(mapped.identityReview ?? null);
       setAiIntelligence(mapped.aiIntelligence ?? null);
       setModelIntelligence(mapped.modelIntelligence ?? null);
+      setRegisteredModels(mapped.registeredModels?.items ?? []);
       setCustomers(mapped.customers?.items ?? []); setAdminUsers(mapped.adminUsers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
@@ -308,6 +315,7 @@ export default function AdminPage() {
 
   const visibleTabs = tabs.filter(item =>
     item.id === "overview" ||
+    (item.id === "models" && ["super_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "operations" && ["super_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "analytics" && ["super_admin","finance_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "requests" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
@@ -320,6 +328,39 @@ export default function AdminPage() {
     (item.id === "marketing" && ["super_admin","content_admin","operations_admin","finance_admin"].includes(summary?.role ?? "")) ||
     (item.id === "audit" && ["super_admin","operations_admin","finance_admin"].includes(summary?.role ?? ""))
   );
+
+
+  async function registerModelCandidate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setError(""); setNotice("");
+    try {
+      await request("/v1/admin/models", { method: "POST", body: JSON.stringify({
+        model_name: registryName.trim(), model_version: registryVersion.trim(),
+        market: registryMarket, experiment_id: registryExperiment.trim() || null,
+      }) });
+      setRegistryVersion(""); setRegistryExperiment("");
+      setNotice("Candidate model registered. It is not active in prediction serving.");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Candidate registration failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function transitionModel(item: any, nextState: string) {
+    const reason = window.prompt(`Reason for ${nextState.replaceAll("_", " ")} transition:`)?.trim();
+    if (!reason) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request(`/v1/admin/models/${encodeURIComponent(item.model_name)}/${encodeURIComponent(item.model_version)}/${encodeURIComponent(item.market)}/transition`, {
+        method: "POST", body: JSON.stringify({
+          next_state: nextState, reason,
+          evidence_experiment_id: item.experiment_id || null,
+          calibration_status: item.calibration_status,
+        }),
+      });
+      setNotice(`Model ${item.model_name} ${item.model_version} moved to ${nextState}.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Model transition failed."); }
+    finally { setSaving(false); }
+  }
 
   async function publishAnnouncement() {
     const title = window.prompt("Announcement title (max 160 characters):")?.trim();
@@ -667,6 +708,38 @@ export default function AdminPage() {
       </section>}
       {tab==="services" && <section className="adminPanel"><h3>Platform services</h3><p className="sectionLead">Control service availability and membership access tiers. These settings are the service catalogue; enforcement must be connected to each service endpoint before commercial launch.</p>
         <div className="adminServiceGrid">{services.map(item=><article className="adminService" key={item.id}><div><span className="adminStatus">{item.status}</span><span className="adminAccess">{item.access_level}</span></div><h4>{item.name}</h4><p>{item.description??item.service_key}</p><small>{item.category} · {item.service_key}</small><label className="adminTierControl">Access tier<select value={item.access_level} disabled={saving} onChange={e=>void updateServiceAccess(item,e.target.value)}><option value="public">Public</option><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option><option value="admin">Admin</option></select></label><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateService(item,"active")}>Enable</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateService(item,"inactive")}>Disable</button>}{item.status!=="maintenance"&&<button disabled={saving} onClick={()=>void updateService(item,"maintenance")}>Maintenance</button>}</div></article>)}</div>
+      </section>}
+
+      {tab==="models" && <section className="adminPanel">
+        <div className="adminPanelHead"><div><h3>Model registry &amp; governance</h3><p className="sectionLead">Register research candidates, inspect linked evaluation evidence and manage lifecycle decisions. Registry state does not automatically change the live prediction engine.</p></div><button className="adminRefresh" disabled={saving || loading} onClick={()=>void load()}>Refresh registry</button></div>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Registered versions</small><strong>{registeredModels.length}</strong></article>
+          <article className="adminMetric"><small>Candidates</small><strong>{registeredModels.filter(x=>x.state==="candidate").length}</strong></article>
+          <article className="adminMetric"><small>Approved</small><strong>{registeredModels.filter(x=>x.state==="approved").length}</strong></article>
+          <article className="adminMetric"><small>Production registry entries</small><strong>{registeredModels.filter(x=>x.state==="production").length}</strong></article>
+        </div>
+        <form className="adminCampaignForm" onSubmit={registerModelCandidate}>
+          <h4>Register research candidate</h4>
+          <label>Model name<input required maxLength={120} value={registryName} onChange={e=>setRegistryName(e.target.value)} /></label>
+          <label>Version<input required maxLength={80} value={registryVersion} onChange={e=>setRegistryVersion(e.target.value)} placeholder="e.g. 1.2.0-exp" /></label>
+          <label>Market<select value={registryMarket} onChange={e=>setRegistryMarket(e.target.value)}><option value="1x2">1X2</option><option value="over_2_5">Over 2.5</option><option value="btts">BTTS</option><option value="double_chance">Double chance</option><option value="correct_score">Correct score</option><option value="corners">Corners</option><option value="cards">Cards</option></select></label>
+          <label>Completed experiment ID (optional)<input maxLength={120} value={registryExperiment} onChange={e=>setRegistryExperiment(e.target.value)} placeholder="Persisted experiment identifier" /></label>
+          <button className="checkoutButton" disabled={saving || !registryName.trim() || !registryVersion.trim()}>{saving?"Saving…":"Register candidate"}</button>
+        </form>
+        <h4>Model versions and evaluation evidence</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Model / version</th><th>Market</th><th>Lifecycle</th><th>Calibration</th><th>Experiment / holdout</th><th>Evidence metrics</th><th>Governance actions</th></tr></thead><tbody>
+          {registeredModels.map((item:any,index:number)=><tr key={`${item.model_name}:${item.model_version}:${item.market}:${index}`}>
+            <td><strong>{item.model_name}</strong><small>{item.model_version}</small></td><td>{item.market}</td><td><span className="adminStatus">{item.state}</span></td><td>{item.calibration_status}</td>
+            <td>{item.experiment_id||"—"}<small>{item.holdout_n!=null?`n=${item.holdout_n}`:"No linked sample"}</small></td>
+            <td>{item.experiment_metrics?Object.entries(item.experiment_metrics).filter(([k,v])=>typeof v==="number" && ["brier_score","log_loss","accuracy","ece"].includes(k)).map(([k,v])=><small key={k}>{k}: {Number(v).toFixed(4)} </small>):"No persisted metrics"}</td>
+            <td><div className="adminActions">
+              {summary?.role==="super_admin" && item.state==="candidate" && <><button disabled={saving} onClick={()=>void transitionModel(item,"approved")}>Approve</button><button disabled={saving} onClick={()=>void transitionModel(item,"rejected")}>Reject</button></>}
+              {summary?.role==="super_admin" && item.state==="approved" && <button disabled={saving} onClick={()=>void transitionModel(item,"production")}>Set production</button>}
+              {summary?.role==="super_admin" && ["candidate","approved","production"].includes(item.state) && <button disabled={saving} onClick={()=>void transitionModel(item,"retired")}>Retire</button>}
+            </div></td>
+          </tr>)}
+        </tbody></table>{registeredModels.length===0&&<p className="empty">No model versions are registered. Register a candidate above after persisting its experiment evidence.</p>}</div>
+        <p className="fine">Approval and production actions are super-admin-only and revalidated by the API. Production requires a completed same-cohort champion/challenger evidence record and passed calibration or an audited waiver. The registry does not load model artifacts or switch serving traffic. Rollback and automated serving integration remain separate controlled operations.</p>
       </section>}
       {tab==="audit" && <section className="adminPanel"><h3>Administrator audit trail</h3><p className="sectionLead">Records of administrator changes to subscriptions, adverts and services.</p><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Time</th><th>Administrator</th><th>Action</th><th>Entity</th><th>Reference</th></tr></thead><tbody>{audit.map((item,i)=><tr key={i}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.actor_user_id.slice(0,8)}…</td><td>{item.action}</td><td>{item.entity_type}</td><td>{item.entity_id??"—"}</td></tr>)}</tbody></table>{audit.length===0&&<p className="empty">No administrator changes recorded yet.</p>}</div></section>}
     </>}
