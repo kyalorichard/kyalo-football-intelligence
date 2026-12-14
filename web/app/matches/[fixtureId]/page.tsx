@@ -7,7 +7,8 @@ import { useParams } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase";
 
 type RecordData = Record<string, unknown>;
-type MatchResponse = { fixture: RecordData; prediction: RecordData | null; historical_intelligence?: RecordData | null; match_statistics?: RecordData[] };\ntype MatchAIResponse = { status: string; items: RecordData[]; count: number; note?: string };
+type MatchResponse = { fixture: RecordData; prediction: RecordData | null; historical_intelligence?: RecordData | null; match_statistics?: RecordData[] };
+type MatchAIResponse = { status: string; items: RecordData[]; count: number; note?: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const pct = (value: unknown) => {
@@ -33,7 +34,8 @@ export default function MatchDetailPage() {
   const params = useParams<{ fixtureId: string }>();
   const fixtureId = params.fixtureId;
   const [data, setData] = useState<MatchResponse | null>(null);
-  const [premiumPrediction, setPremiumPrediction] = useState<RecordData | null>(null);\n  const [matchAI, setMatchAI] = useState<MatchAIResponse | null>(null);
+  const [premiumPrediction, setPremiumPrediction] = useState<RecordData | null>(null);
+  const [matchAI, setMatchAI] = useState<MatchAIResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
