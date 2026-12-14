@@ -491,8 +491,12 @@ def reconcile_prediction_records(fixtures):
             history_events.append(event_payload)
     if history_events:
         history_path = DATA / "settlement_history.csv"
+        prior_history = _read_table(history_path, "kfi_settlement_history")
+        combined_history = pd.concat(
+            [prior_history, pd.DataFrame(history_events)], ignore_index=True
+        ).drop_duplicates("event_key", keep="last")
         _write_table(
-            pd.DataFrame(history_events), history_path,
+            combined_history, history_path,
             "kfi_settlement_history", ["event_key"]
         )
     _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
