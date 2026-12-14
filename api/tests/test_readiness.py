@@ -19,7 +19,7 @@ REQUIRED_TABLES = {
     "kfi_user_watchlist", "kfi_user_alert_preferences",
     "kfi_fixture_alert_state", "kfi_user_prediction_alert_state",
     "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
-    "kfi_user_saved_predictions",
+    "kfi_user_saved_predictions", "kfi_referral_redemptions",
 }
 
 
