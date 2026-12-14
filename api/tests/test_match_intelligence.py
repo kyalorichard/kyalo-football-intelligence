@@ -108,12 +108,15 @@ def test_match_intelligence_returns_only_matching_source_linked_events():
          "source_url": "http://unsafe.example.org/c"},
         {"event_type": "injury", "team": "Team A", "evidence": "Unresolved entity must not be shown.",
          "source_url": "https://news.example.org/d", "entity_resolution_status": "needs_review"},
+        {"event_type": "injury", "team": "Team B", "evidence": "Malformed port must be rejected.",
+         "source_url": "https://news.example.org:invalid/e"},
     ])
     result = public_match_intelligence("fixture-1", conn)
     assert result["status"] == "available"
-    assert result["count"] == 2
+    assert result["count"] == 3
     assert result["items"][0]["source_url"] == "https://news.example.org/a"
     assert result["items"][1]["source_url"] is None
+    assert result["items"][2]["source_url"] is None
     assert all(item["team"] in {"Team A", "Team B"} for item in result["items"])
 
 
