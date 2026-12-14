@@ -82,7 +82,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 
 ### Deliverables
 
-- Versioned feature store with feature definitions, source lineage, observation timestamps, availability timestamps and reproducible training snapshots.
+- Versioned feature store (`kfi_match_context` v1.0.0) generates deterministic, chronology-filtered fixture snapshots with form, scoring, defensive and Elo features, source references and idempotent persistence using migration 016. Full temporal feature availability auditing and training-run orchestration remain follow-on work.
 - Specialist models by market family: 1X2, totals, BTTS, double chance and correct score. Corners/cards remain unavailable unless source coverage and sample thresholds are met.
 - Candidate model families and ensembles evaluated on identical chronological folds and competition/season cohorts.
 - Market-specific metrics: Brier score, log loss, calibration error/curve, discrimination, coverage, sample size and uncertainty intervals.
@@ -92,7 +92,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 
 ### WP2 acceptance
 
-- [ ] No feature uses information after target kickoff.
+- [x] Initial feature snapshot builder excludes same-time/future matches according to kickoff precision; full availability-time auditing remains open.
 - [ ] Evaluation splits keep simultaneous kickoffs together.
 - [ ] All candidate models are compared on the same holdout observations.
 - [ ] Each market has its own evaluation and minimum evidence threshold.
