@@ -75,7 +75,7 @@ def canonical_competition_key(country: object, competition: object) -> str:
     # that omits country can still reconcile with a richer provider record.
     competition_key = normalize_identity_name(competition)
     # Provider feeds sometimes append a season label to the competition name.
-    competition_key = re.sub(r"\\s+20\\d{2}\\s*(?:/|-|to)\\s*(?:20)?\\d{2}$", "", competition_key)
+    competition_key = re.sub(r"\s+20\d{2}\s*(?:/|-|to)\s*(?:20)?\d{2}$", "", competition_key)
     competition_key = _COMPETITION_ALIASES.get(competition_key, competition_key)
     return competition_key
 
