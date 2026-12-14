@@ -52,7 +52,7 @@ export default function PreferencesPage() {
         request("/v1/account/watchlist"), request("/v1/account/alert-preferences"),
       ]);
       setItems(Array.isArray(watchlist.items) ? watchlist.items : []);
-      setPrefs({ ...defaults, ...preferences });
+      setPrefs({ ...defaults, ...preferences, quiet_hours_start: preferences.quiet_hours_start || defaults.quiet_hours_start, quiet_hours_end: preferences.quiet_hours_end || defaults.quiet_hours_end });
     } catch (e) { setError(e instanceof Error ? e.message : "Could not load preferences."); }
     finally { setLoading(false); }
   }
@@ -83,7 +83,14 @@ export default function PreferencesPage() {
     finally { setBusy(false); }
   }
   const toggle = (field: keyof Preferences) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setPrefs(current => ({ ...current, [field]: e.target.checked }));
+    setPrefs(current => ({
+      ...current,
+      [field]: e.target.checked,
+      ...(field === "quiet_hours_enabled" && e.target.checked ? {
+        quiet_hours_start: current.quiet_hours_start || defaults.quiet_hours_start,
+        quiet_hours_end: current.quiet_hours_end || defaults.quiet_hours_end,
+      } : {}),
+    }));
 
   return <main className="section pageSection">
     <WorkspaceNav />
