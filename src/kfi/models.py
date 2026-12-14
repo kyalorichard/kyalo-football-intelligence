@@ -276,6 +276,25 @@ def predict_match(fixture: dict, history: pd.DataFrame,
 
     home_win, draw, away_win = (float(np.tril(matrix, -1).sum()),
                                 float(np.trace(matrix)), float(np.triu(matrix, 1).sum()))
+    outcome_probabilities = np.clip(np.array([home_win, draw, away_win], dtype=float), 1e-12, 1.0)
+    outcome_probabilities /= outcome_probabilities.sum()
+    normalized_entropy = float(
+        -np.sum(outcome_probabilities * np.log(outcome_probabilities)) / np.log(3.0)
+    )
+    sorted_probabilities = np.sort(outcome_probabilities)
+    distribution_uncertainty = {
+        "normalized_entropy": round(normalized_entropy, 4),
+        "maximum_outcome_probability": round(float(sorted_probabilities[-1]), 4),
+        "top_two_probability_gap": round(float(sorted_probabilities[-1] - sorted_probabilities[-2]), 4),
+        "level": (
+            "high" if normalized_entropy >= 0.90 else
+            "moderate" if normalized_entropy >= 0.70 else "low"
+        ),
+        "interpretation": (
+            "Describes how dispersed the model's 1X2 probability distribution is. "
+            "It is not a confidence interval, calibrated certainty score, or probability of a forecast being correct."
+        ),
+    }
     total_goals = np.add.outer(goals, goals)
     over15, over25, over35 = (float(matrix[total_goals >= k].sum()) for k in (2, 3, 4))
     btts = float(matrix[np.outer(goals > 0, goals > 0)].sum())
