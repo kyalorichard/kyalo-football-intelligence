@@ -126,6 +126,49 @@ def _merge_fixture(existing, incoming):
     merged["source_urls"] = ";".join(sorted(urls))
     if provenance:
         merged["_kfi_source_provenance"] = list(provenance.values())
+
+    # Keep one immutable observation per provider payload so contradictory
+    # completed scores are visible instead of being silently hidden by the
+    # existing deterministic score-precedence rule above.
+    observations = {}
+    for row in (existing, incoming):
+        for item in row.get("_kfi_reconciliation_evidence", []) or []:
+            if isinstance(item, dict):
+                key = (item.get("provider"), item.get("source_id"), item.get("source_payload_hash"))
+                observations[key] = item
+        source = str(row.get("data_source") or row.get("data_sources") or "unknown")
+        source_id = str(row.get("source_id") or row.get("source_url") or row.get("fixture_id"))
+        digest = str(row.get("source_payload_hash") or "")
+        observation = {
+            "provider": source, "source_id": source_id,
+            "source_payload_hash": digest or None,
+            "status": str(row.get("status") or "").upper(),
+            "home_goals": row.get("home_goals"), "away_goals": row.get("away_goals"),
+            "kickoff_precision": row.get("kickoff_precision"),
+            "date": row.get("date"),
+        }
+        observations[(source, source_id, digest)] = observation
+    evidence = list(observations.values())
+    completed_scores = {
+        (int(item["home_goals"]), int(item["away_goals"]))
+        for item in evidence
+        if item.get("status") in completed
+        and item.get("home_goals") is not None and item.get("away_goals") is not None
+    }
+    merged["_kfi_reconciliation_evidence"] = evidence
+    merged["reconciliation_source_count"] = len({item.get("provider") for item in evidence})
+    merged["reconciliation_status"] = (
+        "score_conflict" if len(completed_scores) > 1
+        else "reconciled" if len(completed_scores) == 1 and len(evidence) > 1
+        else "single_source" if len(evidence) <= 1
+        else "pending_result"
+    )
+    merged["reconciliation_conflicts"] = (
+        [{"type": "completed_score_mismatch", "observed_scores": [
+            {"home_goals": score[0], "away_goals": score[1]}
+            for score in sorted(completed_scores)
+        ]}] if len(completed_scores) > 1 else []
+    )
     return merged
 
 
