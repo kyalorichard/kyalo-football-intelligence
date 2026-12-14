@@ -3606,7 +3606,6 @@ async def pesapal_ipn(
     order_tracking_id = str(order_tracking_id).strip()
     merchant_reference = str(merchant_reference).strip()
     notification_type = str(notification_type).strip()
-    """Pesapal IPN handler: always query Pesapal for authoritative transaction status."""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             token = await _pesapal_token(client)
