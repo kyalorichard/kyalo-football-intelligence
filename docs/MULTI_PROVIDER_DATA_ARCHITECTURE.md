@@ -83,3 +83,7 @@ Unit tests cover OpenFootball and football-data.org normalisation, null score ha
 3. Add source refresh timestamps and a provider health panel.
 4. Add persistent PostgreSQL storage and scheduled ingestion outside Streamlit Community Cloud.
 5. Add licensed live-score, lineup, injury, odds and event-statistics providers only when the product requires them.
+
+### Dataset-level catalogue import outcomes
+
+OpenFootball catalogue runs retain one outcome per requested dataset in the provider-run JSONB telemetry. Outcomes distinguish `loaded`, `missing` (upstream 404), `empty`, `download_failed`, and `parse_failed`, including the season, competition code, source URL, fixture count, and a safe error class where relevant. The Coverage API overlays the latest recorded outcome on the independent stored-provenance count; historical fixture representation and the latest run result are intentionally shown as separate measurements. The telemetry stores complete JSON rather than truncating a serialized JSON string, which could otherwise corrupt the JSON document.
