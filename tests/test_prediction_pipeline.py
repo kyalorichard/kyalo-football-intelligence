@@ -58,6 +58,8 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
         self.assertEqual(record["model_version"], prediction_pipeline.MODEL_VERSION)
         self.assertEqual(record["model_version"], "kfi-poisson-elo-dc-v2-venue")
         self.assertTrue(record["model_family"])
+        self.assertIn(record["evidence_quality"]["level"], {"limited", "moderate", "strong"})
+        self.assertEqual(record["evidence_quality"]["competition_matches"], 36)
         self.assertEqual(record["calibration_status"], "uncalibrated_research_baseline")
         self.assertIsNotNone(record["training_cutoff"])
         self.assertTrue(record["market_availability"]["1x2"])
