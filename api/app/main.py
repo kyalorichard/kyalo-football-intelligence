@@ -436,10 +436,31 @@ def coverage(conn=Depends(db_connection)):
                       MAX(finished_at) AS last_finished_at,
                       (ARRAY_AGG(status ORDER BY finished_at DESC))[1] AS latest_status,
                       (ARRAY_AGG(error_summary ORDER BY finished_at DESC)
-                         FILTER (WHERE error_summary IS NOT NULL))[1] AS latest_error
+                         FILTER (WHERE error_summary IS NOT NULL))[1] AS latest_error,
+                      (ARRAY_AGG(details ORDER BY finished_at DESC))[1] AS latest_details
                FROM kfi_provider_runs
                GROUP BY provider ORDER BY provider"""
         ).fetchall()
+    latest_openfootball_details = next(
+        (row.get("latest_details") or {} for row in provider_rows
+         if str(row.get("provider") or "").lower() == "openfootball"),
+        {},
+    )
+    latest_dataset_outcomes = {
+        item.get("dataset_url"): item
+        for item in latest_openfootball_details.get("dataset_outcomes", [])
+        if isinstance(item, dict) and item.get("dataset_url")
+    }
+    for dataset in catalogue_coverage:
+        outcome = latest_dataset_outcomes.get(dataset["dataset_url"])
+        if outcome:
+            dataset["status"] = outcome.get("status") or dataset["status"]
+            dataset["latest_run_fixtures"] = int(outcome.get("fixtures") or 0)
+            dataset["error_type"] = outcome.get("error_type")
+        else:
+            dataset["latest_run_fixtures"] = None
+            dataset["error_type"] = None
+
     missing_data = conn.execute(
         """SELECT COUNT(*) AS fixtures,
                   COUNT(*) FILTER (WHERE NULLIF(payload->>'season', '') IS NULL) AS missing_season,
@@ -527,8 +548,9 @@ def coverage(conn=Depends(db_connection)):
              + catalogue_configuration_error) if catalogue_configuration_error else
             "The expected inventory comes from the configured OpenFootball dataset URLs. "
             "A dataset is represented when at least one stored fixture retains its source URL. "
-            "Zero records do not distinguish an upstream 404, an empty file, an import failure, "
-            "or a dataset that currently contains no fixture rows."
+            "When available, statuses describe the latest provider catalogue run. "
+            "Stored fixture provenance remains the independent historical representation check. "
+            "A missing or empty status refers to the latest import, not a claim about global availability."
         ),
         "provider_health": provider_health,
         "provider_health_available": bool(provider_table and provider_table.get("table_name")),
