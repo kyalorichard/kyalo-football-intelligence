@@ -613,6 +613,19 @@ def prediction_performance(conn=Depends(db_connection)):
     ).fetchall()
     settled = [row["payload"] for row in rows]
 
+    def wilson_interval(successes: int, total: int):
+        if total <= 0:
+            return None
+        z = 1.96
+        proportion = successes / total
+        denominator = 1 + z * z / total
+        centre = (proportion + z * z / (2 * total)) / denominator
+        margin = (
+            z * ((proportion * (1 - proportion) / total)
+                 + z * z / (4 * total * total)) ** 0.5
+        ) / denominator
+        return [max(0.0, centre - margin), min(1.0, centre + margin)]
+
     def valid_1x2(item):
         try:
             p = [float(item.get(k)) for k in ("p_home", "p_draw", "p_away")]
@@ -658,6 +671,7 @@ def prediction_performance(conn=Depends(db_connection)):
         return {
             "evaluated": evaluated,
             "accuracy": correct / evaluated if evaluated else None,
+            "accuracy_ci_95": wilson_interval(correct, evaluated),
             "brier_score": sum(briers) / evaluated if evaluated else None,
             "log_loss": sum(losses) / evaluated if evaluated else None,
             "expected_calibration_error": calibration_error,
@@ -743,6 +757,7 @@ def prediction_performance(conn=Depends(db_connection)):
         return {
             "evaluated": evaluated,
             "accuracy": correct / evaluated if evaluated else None,
+            "accuracy_ci_95": wilson_interval(correct, evaluated),
             "brier_score": brier,
             "log_loss": sum(losses) / evaluated if evaluated else None,
             "expected_calibration_error": ece,
