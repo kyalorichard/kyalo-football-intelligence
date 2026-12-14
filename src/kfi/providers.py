@@ -180,8 +180,15 @@ class OpenFootballClient:
             ft = (match.get("score") or {}).get("ft")
             hg, ag = (ft[0], ft[1]) if isinstance(ft, (list, tuple)) and len(ft) >= 2 else (None, None)
             identity = f"openfootball|{code}|{season}|{day}|{_name_key(home)}|{_name_key(away)}"
+            source_payload_hash = hashlib.sha256(
+                json.dumps(match, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+            ).hexdigest()
             rows.append({
                 "fixture_id": _stable_id(identity), "source_fixture_id": None,
+                "source_id": f"{url}#fixture:{identity}",
+                "source_payload_hash": source_payload_hash,
+                "source_hash_basis": "provider_match_payload",
+                "source_licence_ref": "CC0-1.0",
                 "match_key": _match_key(day, home, away, country, competition),
                 "identity_version": "kfi-identity-v1",
                 "competition_identity_key": competition_identity,
@@ -329,9 +336,16 @@ class FootballDataClient:
             season_label = f"{season_start}-{season_end[-2:]}"
         else:
             season_label = season_start or None
+        source_payload_hash = hashlib.sha256(
+            json.dumps(match, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
         return {
             "fixture_id": _stable_id(f"football-data.org|{match.get('id')}|{code}"),
             "source_fixture_id": match.get("id"),
+            "source_id": f"football-data.org:match:{match.get('id')}",
+            "source_payload_hash": source_payload_hash,
+            "source_hash_basis": "provider_match_payload",
+            "source_licence_ref": "provider-terms:football-data.org",
             "match_key": _match_key(day, hn, an, country, competition_name),
             "identity_version": "kfi-identity-v1",
             "competition_identity_key": competition_identity,
