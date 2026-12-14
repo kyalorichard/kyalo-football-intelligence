@@ -84,6 +84,7 @@ def _merge_fixture(existing, incoming):
     for field in (
         "country", "season", "league", "round", "venue", "kickoff_time_local",
         "kickoff_timezone", "home_logo", "away_logo", "league_logo", "country_flag",
+        "identity_version", "competition_identity_key", "home_identity_key", "away_identity_key",
     ):
         if merged.get(field) in (None, "") and secondary.get(field) not in (None, ""):
             merged[field] = secondary[field]
