@@ -146,6 +146,17 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(open_row["league_id"], api_row["league_id"])
         self.assertEqual(open_row["identity_version"], "kfi-identity-v1")
 
+    def test_competition_identity_ignores_provider_season_suffix(self):
+        from kfi.identity import canonical_competition_key
+        self.assertEqual(
+            canonical_competition_key("England", "Premier League 2026/27"),
+            canonical_competition_key("England", "Premier League"),
+        )
+        self.assertEqual(
+            canonical_competition_key("Germany", "Bundesliga 2026-27"),
+            canonical_competition_key("Germany", "Bundesliga"),
+        )
+
     def test_legacy_key_lookup_includes_reviewed_team_aliases(self):
         from kfi.identity import legacy_fixture_match_keys
         old_key = legacy_fixture_match_keys(
