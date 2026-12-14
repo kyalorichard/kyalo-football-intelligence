@@ -55,6 +55,8 @@ class ConfiguredAIAdminConnection:
     def fetchone(self):
         if "to_regclass" in self.query:
             return {"available": True}
+        if "SELECT COUNT(*) AS total" in self.query:
+            return {"total": 4}
         if "FROM kfi_ai_news_evidence" in self.query:
             return {
                 "extraction_succeeded": 12, "extraction_failed": 2,
