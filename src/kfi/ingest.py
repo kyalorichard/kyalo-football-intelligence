@@ -124,7 +124,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 provider_status = "partial"
             provider_reports.append({
                 "provider": client.source_name,
-                "status": "partial" if (report.get("errors") or int(report.get("missing_datasets") or 0) > 0) else "success",
+                "status": provider_status,
                 "fixtures_returned": len(rows),
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
