@@ -727,6 +727,24 @@ def prediction_backtest(
         }
 
     paired = paired_model_comparison(forecasts)
+    # Keep model comparisons visible at competition level as well as pooled.
+    # Small groups are explicitly descriptive; they are not used for automatic promotion.
+    competition_models = []
+    if "league_id" in forecasts.columns:
+        grouped = forecasts.groupby(["league_id", "model"], dropna=False, sort=True)
+        for (league_id, model_name), group in grouped:
+            n = int(group["fixture_id"].nunique())
+            competition_models.append({
+                "league_id": str(league_id),
+                "model": str(model_name),
+                "evaluated_fixtures": n,
+                "accuracy": float(group["correct"].mean()),
+                "brier": float(group["brier"].mean()),
+                "log_loss": float(group["log_loss"].mean()),
+                "period_start": str(group["date"].min()),
+                "period_end": str(group["date"].max()),
+                "sample_status": "descriptive_only" if n < 30 else "observational",
+            })
     summary_records = summary.copy()
     for column in ("period_start", "period_end"):
         if column in summary_records:
@@ -747,6 +765,7 @@ def prediction_backtest(
         "minimum_train": minimum_train,
         "models": summary_records.to_dict(orient="records"),
         "paired_comparisons": paired.to_dict(orient="records"),
+        "competition_models": competition_models,
         "sample_forecasts": forecast_records.to_dict(orient="records"),
         "comparison_note": "Paired model metrics use only the exact intersection of fixtures evaluated by every compared model. Results are descriptive and are not a significance test.",
     }
