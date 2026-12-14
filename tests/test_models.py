@@ -58,6 +58,17 @@ class ModelTests(unittest.TestCase):
         self.assertGreater(home, 0)
         self.assertGreater(away, 0)
 
+    def test_prediction_reports_bounded_distribution_uncertainty(self):
+        forecast = predict_match(self.fixture, self.history)
+        diagnostic = forecast["probability_uncertainty"]
+        self.assertGreaterEqual(diagnostic["normalized_entropy"], 0.0)
+        self.assertLessEqual(diagnostic["normalized_entropy"], 1.0)
+        self.assertIn(diagnostic["level"], {"low", "moderate", "high"})
+        self.assertGreaterEqual(diagnostic["maximum_outcome_probability"], 0.0)
+        self.assertLessEqual(diagnostic["maximum_outcome_probability"], 1.0)
+        self.assertGreaterEqual(diagnostic["top_two_probability_gap"], 0.0)
+        self.assertIn("not a confidence interval", diagnostic["interpretation"])
+
     def test_venue_specific_strengths_affect_fixture_rates(self):
         dates = pd.date_range("2025-01-01", periods=20, freq="14D", tz="UTC")
         venue_history = pd.DataFrame([
