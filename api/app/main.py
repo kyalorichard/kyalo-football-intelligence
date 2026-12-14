@@ -1096,10 +1096,10 @@ def prediction_backtest(
         evaluation = getattr(evaluation, "default", "walk_forward")
     if not isinstance(holdout_season, (str, type(None))):
         holdout_season = getattr(holdout_season, "default", None)
-    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward"}:
+    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward", "market_expanding", "market_season_holdout"}:
         raise HTTPException(
             status_code=422,
-            detail="evaluation must be walk_forward, season_holdout or market_walk_forward."
+            detail="evaluation must be walk_forward, season_holdout, market_walk_forward, market_expanding or market_season_holdout."
         )
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
@@ -1143,10 +1143,45 @@ def prediction_backtest(
             paired_model_comparison, walk_forward_model_comparison,
             season_holdout_backtest, walk_forward_market_backtest,
         )
+        from src.kfi.ai_intelligence import (
+            evaluate_market_walk_forward, evaluate_market_season_holdout,
+        )
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
 
     frame = pd.DataFrame(usable)
+    if evaluation in {"market_expanding", "market_season_holdout"}:
+        if evaluation == "market_expanding":
+            research = evaluate_market_walk_forward(
+                frame,
+                minimum_train_rows=max(20, minimum_train),
+                test_window=max(2, max_test),
+                step_size=max(1, max_test),
+                max_folds=3,
+            )
+        else:
+            research = evaluate_market_season_holdout(
+                frame,
+                minimum_train_rows=max(20, minimum_train),
+                minimum_test_rows=max(2, min(max_test, 20)),
+            )
+        valid_folds = [
+            fold for fold in research.get("folds", [])
+            if fold.get("status") == "research_only"
+        ]
+        return {
+            "available": bool(valid_folds),
+            "evaluation": evaluation,
+            "message": research.get("note") or research.get("status", "No eligible research folds."),
+            "status": research.get("status"),
+            "promotion_eligible": False,
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+            "fold_count": len(valid_folds),
+            "folds": research.get("folds", []),
+        }
+
     if evaluation == "market_walk_forward":
         market_summary, market_forecasts, message = walk_forward_market_backtest(
             frame, max_test=max_test, minimum_train=minimum_train
