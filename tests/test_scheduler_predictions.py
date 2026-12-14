@@ -83,7 +83,7 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
         import pandas as pd
         from datetime import date
 
-        fixtures = pd.DataFrame(columns=["status", "home_id", "away_id", "date"])
+        fixtures = pd.DataFrame([{"status": "NS", "home_id": 10, "away_id": 20, "date": "2026-12-14"}])
         catalogue = {
             "fixtures_retrieved": 125,
             "fixtures_saved_or_merged": 120,
@@ -102,6 +102,7 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
              patch.object(scheduler, "sync_date", return_value=0), \
              patch.object(scheduler, "load_fixtures", return_value=fixtures), \
              patch.object(scheduler.time, "sleep"), \
+             patch.object(scheduler, "sync_team_history", return_value=(0, 0)), \
              patch.object(scheduler, "run_prediction_stage"):
             result = scheduler.daily_pipeline()
 
