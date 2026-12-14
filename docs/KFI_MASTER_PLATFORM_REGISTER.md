@@ -102,7 +102,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 |---|---|---|
 | Provider ingestion | OpenFootball, football-data.org and opt-in API-Football adapters; `/v1/coverage` now exposes persisted provider run totals, latest status, last completion and error summary when telemetry exists | Validate telemetry against deployed job runs; add alert thresholds, provider-specific freshness SLAs and quota visibility |
 | Seasons and competitions | Season-aware catalogue; `/v1/coverage` now returns distinct season labels and fixture counts per country/competition, displayed in the Coverage page | Validate against live catalogue; add missing-season detection and historical completeness |
-| Fixture identity | Match reconciliation and team identity utilities | Curated alias governance and conflict-resolution review |
+| Fixture identity | `kfi-identity-v1` canonical team/competition keys, reviewed alias mapping, competition-scoped fixture keys and legacy-key upgrade during refresh | Curated global competition registry, ambiguous-club review and live duplicate-rate acceptance |
 | Prediction generation | Versioned model and prediction pipeline | Reproducible generation, stale-data safeguards and release governance |
 | Markets | 1X2, goals, BTTS, double chance, correct score; conditional count markets | Market availability and calibration validated per competition/season |
 | Backtesting | Chronological and market-specific evaluation plus strict earlier-season-only holdout evaluator exposed through the research API and Performance workbench | Validate with the deployed multi-season catalogue; add uncertainty intervals and calibration gates |
@@ -194,6 +194,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Configurable provider freshness threshold and fixture metadata completeness diagnostics implemented in `/v1/coverage` and Coverage page; CI and live telemetry validation pending.
 - [x] Align catalogue provider status reporting with the full partial-detection logic, including empty datasets; add a regression test so incomplete season imports cannot be labelled fully successful.
 - [x] Validate provider fixture records before persistence (fixture ID/date/team identity and paired non-negative integer scores); reject malformed rows, retain valid rows, and report rejection counts/reasons in provider-run telemetry.
+- [x] Add conservative cross-provider identity reconciliation: canonical team aliases, competition aliases, competition-scoped fixture keys, source-ID retention, and legacy fixture-key upgrade on refresh; fuzzy merges remain prohibited.
 - [ ] Add provider-specific schedules/SLAs, quota visibility and actionable alert delivery.
 - [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
 - [x] Add 1X2 probability-distribution entropy, top-outcome probability and top-two gap diagnostics to each new forecast; expose the diagnostics on Match Centre with explicit non-calibration caveats. These are dispersion measures, not confidence intervals.
