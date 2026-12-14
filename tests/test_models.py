@@ -132,6 +132,9 @@ class ModelTests(unittest.TestCase):
         self.assertIsNotNone(result["training_cutoff"])
         self.assertEqual(result["market_availability"]["1x2"], True)
         self.assertEqual(result["market_availability"]["corners"], False)
+        self.assertIn(result["evidence_quality"]["level"], {"limited", "moderate", "strong"})
+        self.assertEqual(result["evidence_quality"]["competition_matches"], len(self.history))
+        self.assertIn("not a calibrated probability", result["evidence_quality"]["interpretation"])
 
     def test_prediction_records_dixon_coles_parameter(self):
         result = predict_match(self.fixture, self.history)
