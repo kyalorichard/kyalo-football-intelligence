@@ -55,10 +55,16 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
         """SELECT o.id, o.user_id, o.recipient_email, o.subject, o.payload,
                   o.attempts, o.template_key, o.marketing_campaign_id,
                   c.status AS campaign_status, c.starts_at, c.ends_at,
-                  COALESCE(p.email_marketing_opt_in,FALSE) AS email_marketing_opt_in
+                  COALESCE(p.email_marketing_opt_in,FALSE) AS email_marketing_opt_in,
+                  COALESCE(ap.email_enabled,FALSE) AS alert_email_enabled,
+                  COALESCE(ap.match_status,TRUE) AS alert_match_status,
+                  COALESCE(ap.match_kickoff,TRUE) AS alert_match_kickoff,
+                  COALESCE(ap.prediction_updates,TRUE) AS alert_prediction_updates,
+                  COALESCE(ap.settlement_updates,TRUE) AS alert_settlement_updates
            FROM kfi_email_outbox o
            LEFT JOIN kfi_marketing_campaigns c ON c.id=o.marketing_campaign_id
            LEFT JOIN kfi_marketing_preferences p ON p.user_id=o.user_id
+           LEFT JOIN kfi_user_alert_preferences ap ON ap.user_id=o.user_id
            WHERE (
                  o.status IN ('queued','failed')
                  OR (o.status='sending' AND o.updated_at < NOW()-INTERVAL '15 minutes')
@@ -89,6 +95,24 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
 
     sent = failed = skipped = 0
     for row in rows:
+        alert_preferences = {
+            "match_alert": row.get("alert_match_status", True),
+            "kickoff_alert": row.get("alert_match_kickoff", True),
+            "prediction_alert": row.get("alert_prediction_updates", True),
+            "settlement_correction": row.get("alert_settlement_updates", True),
+        }
+        if row.get("template_key") in alert_preferences and (
+            not row.get("alert_email_enabled", False)
+            or not alert_preferences[row["template_key"]]
+        ):
+            conn.execute(
+                """UPDATE kfi_email_outbox SET status='failed', attempts=%s,
+                   last_error='Customer alert email preference disabled before delivery',
+                   updated_at=NOW() WHERE id=%s""",
+                (MAX_ATTEMPTS, row["id"]),
+            )
+            skipped += 1
+            continue
         if row.get("marketing_campaign_id"):
             consent = conn.execute(
                 "SELECT email_marketing_opt_in FROM kfi_marketing_preferences WHERE user_id=%s FOR UPDATE",
