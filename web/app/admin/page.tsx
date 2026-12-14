@@ -33,6 +33,8 @@ export default function AdminPage() {
   const [modelComparisons, setModelComparisons] = useState<any[]>([]);
   const [modelMonitoring, setModelMonitoring] = useState<any>(null);
   const [modelHistory, setModelHistory] = useState<Record<string, any[]>>({});
+  const [modelArtifacts, setModelArtifacts] = useState<Record<string, any[]>>({});
+  const [artifactFiles, setArtifactFiles] = useState<Record<string, File | null>>({});
   const [championExperimentId, setChampionExperimentId] = useState("");
   const [challengerExperimentId, setChallengerExperimentId] = useState("");
   const [registryName, setRegistryName] = useState("kfi-market-model");
@@ -384,6 +386,44 @@ export default function AdminPage() {
       const result = await request(`/v1/admin/models/${encodeURIComponent(item.model_name)}/${encodeURIComponent(item.model_version)}/${encodeURIComponent(item.market)}/history`);
       setModelHistory(current=>({...current,[key]:result.items ?? []}));
     } catch (e) { setError(e instanceof Error ? e.message : "Model history could not be loaded."); }
+  }
+
+  async function loadModelArtifacts(item: any) {
+    const key = `${item.model_name}:${item.model_version}:${item.market}`;
+    try {
+      const result = await request(`/v1/admin/models/${encodeURIComponent(item.model_name)}/${encodeURIComponent(item.model_version)}/${encodeURIComponent(item.market)}/artifacts`);
+      setModelArtifacts(current=>({...current,[key]:result.items ?? []}));
+    } catch (e) { setError(e instanceof Error ? e.message : "Model artifacts could not be loaded."); }
+  }
+
+  async function uploadModelArtifact(item: any) {
+    const key = `${item.model_name}:${item.model_version}:${item.market}`;
+    const file = artifactFiles[key];
+    if (!file) { setError("Choose an ONNX file before staging the artifact."); return; }
+    if (!file.name.toLowerCase().endsWith(".onnx") || file.size < 1 || file.size > 20 * 1024 * 1024) {
+      setError("Choose a valid .onnx file no larger than 20 MiB."); return;
+    }
+    if (!item.experiment_id) { setError("This registry version has no linked experiment."); return; }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const bytes = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha256 = Array.from(new Uint8Array(digest)).map(value=>value.toString(16).padStart(2,"0")).join("");
+      const binary = new Uint8Array(bytes);
+      let binaryString = "";
+      for (let offset=0; offset<binary.length; offset+=0x8000) {
+        binaryString += String.fromCharCode(...binary.subarray(offset,offset+0x8000));
+      }
+      const artifact_base64 = btoa(binaryString);
+      const result = await request(`/v1/admin/models/${encodeURIComponent(item.model_name)}/${encodeURIComponent(item.model_version)}/${encodeURIComponent(item.market)}/artifacts`, {
+        method: "POST",
+        body: JSON.stringify({experiment_id:item.experiment_id,artifact_format:"onnx",artifact_base64,sha256}),
+      });
+      setArtifactFiles(current=>({...current,[key]:null}));
+      setNotice(`Artifact ${result.artifact_id} passed integrity and ONNX checks. It is staged, not serving.`);
+      await loadModelArtifacts(item);
+    } catch (e) { setError(e instanceof Error ? e.message : "Artifact staging failed."); }
+    finally { setSaving(false); }
   }
 
   async function registerModelCandidate(event: React.FormEvent<HTMLFormElement>) {
@@ -822,6 +862,12 @@ export default function AdminPage() {
               {summary?.role==="super_admin" && item.state==="approved" && <><button disabled={saving || !modelComparisons.some(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)} onClick={()=>void transitionModel(item,"production")}>Set production</button>{registeredModels.some(x=>x.market===item.market && x.state==="production")&&<button disabled={saving} onClick={()=>void rollbackModelVersion(item)}>Rollback to this version</button>}</>}
               {summary?.role==="super_admin" && ["candidate","approved","production"].includes(item.state) && <button disabled={saving} onClick={()=>void transitionModel(item,"retired")}>Retire</button>}
               <button disabled={saving} onClick={()=>void loadModelHistory(item)}>View history</button>
+              <button disabled={saving} onClick={()=>void loadModelArtifacts(item)}>View artifacts</button>
+              {summary?.role==="super_admin" && ["candidate","approved"].includes(item.state) && <div className="adminActions">
+                <input type="file" accept=".onnx,application/octet-stream" aria-label={`ONNX artifact for ${item.model_name} ${item.model_version}`} onChange={event=>setArtifactFiles(current=>({...current,[`${item.model_name}:${item.model_version}:${item.market}`]:event.target.files?.[0]??null}))} />
+                <button disabled={saving || !artifactFiles[`${item.model_name}:${item.model_version}:${item.market}`] || !item.experiment_id} onClick={()=>void uploadModelArtifact(item)}>Validate and stage ONNX</button>
+              </div>}
+              {(modelArtifacts[`${item.model_name}:${item.model_version}:${item.market}`] ?? []).map((artifact:any)=><small key={artifact.artifact_id}>Artifact {artifact.artifact_id} · {artifact.artifact_format} · {artifact.artifact_size_bytes} bytes · {artifact.validation_status} · SHA-256 {artifact.artifact_sha256} · not serving</small>)}
             </div>
             {(modelHistory[`${item.model_name}:${item.model_version}:${item.market}`] ?? []).length>0 && <details><summary>Audit history ({modelHistory[`${item.model_name}:${item.model_version}:${item.market}`].length})</summary>{modelHistory[`${item.model_name}:${item.model_version}:${item.market}`].map((event:any)=><small key={event.audit_id}>{new Date(event.created_at).toLocaleString()} · {event.prior_state??"new"} → {event.new_state} · {event.actor} · {event.reason}</small>)}</details>}</td>
           </tr>)}
