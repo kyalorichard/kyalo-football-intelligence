@@ -27,6 +27,14 @@ This document freezes the shared record contracts used by the four intelligence 
 - Adapters without a source-object hash are labelled `normalized_provider_record`; the system does not claim this is a hash of the original HTTP payload.
 - The normalized `kfi_data_provenance` table remains pending staging migration 016. Once migration is applied and verified, the embedded evidence can be backfilled idempotently into the normalized table.
 
+## WP2 feature-store generation foundation
+
+- `build_feature_snapshot_records()` in `src/kfi/ai_intelligence.py` now creates versioned, point-in-time team-form snapshots for eligible fixtures using the existing strict-prior-fixture mask.
+- Snapshot records include fixture identity, feature-set version, kickoff/as-of timestamps, computed feature values and a deterministic contract hash. The generator performs no database writes.
+- `build_feature_dataset_hash()` produces a stable hash over the selected fixture outcome and identity fields for experiment lineage.
+- Unit tests cover prior-only feature values, deterministic snapshot hashes, order-independent dataset hashes and incomplete inputs.
+- Normalized persistence remains intentionally blocked until migration 016 is applied and verified on staging. The current generator does not invent provenance IDs; source references remain empty until embedded provenance is normalized.
+
 ## Migration
 Apply `database/migrations/016_integrated_intelligence_contracts.sql` after migration 015, first on staging. It creates provenance, feature snapshot, experiment, registry and audit tables. It does not backfill or modify existing fixture/prediction rows.
 
