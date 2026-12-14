@@ -98,6 +98,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 - [x] Evaluation windows and calibration splits keep simultaneous kickoff timestamps together; requested test-window sizes expand to retain the complete boundary cohort.
 - [ ] All candidate models are compared on the same holdout observations.
 - [x] Each core market has its own chronological evaluation and configurable minimum evidence gate by competition; results below the threshold are explicitly marked insufficient_sample. Calibration and promotion gates remain open.
+- [x] Specialist evaluation is exposed through the research backtest API and Performance workspace for 1X2, totals, BTTS, Double Chance and Correct Score; output remains research-only.
 - [ ] Calibration is assessed on a separate chronological calibration sample.
 - [ ] Unsupported markets are explicitly unavailable, never silently imputed.
 - [ ] Model selection is reproducible from stored configuration and data snapshot.
