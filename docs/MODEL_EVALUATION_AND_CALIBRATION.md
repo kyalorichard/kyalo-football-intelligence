@@ -33,6 +33,7 @@ The API exposes `GET /v1/backtest` for an on-demand expanding-window comparison 
 
 Optional query parameters:
 
+- `evaluation`: `walk_forward` (paired 1X2 model comparison), `season_holdout` (strict earlier-season training), or `market_walk_forward` (market-specific goals and BTTS scoring).
 - `competition`: partial competition-name filter.
 - `max_test`: number of most recent completed fixtures to consider (25–150; default 100).
 - `minimum_train`: minimum prior same-competition matches required per test fixture (10–200; default 30).
@@ -47,3 +48,6 @@ This is a research endpoint, not a live prediction endpoint. It does not alter t
 ## Probability-distribution uncertainty
 
 Each new forecast records normalized Shannon entropy for the 1X2 outcome distribution, the maximum outcome probability, and the gap between the two highest outcome probabilities. Entropy is normalized to the interval [0, 1] and grouped into descriptive low, moderate, and high distribution-dispersion bands. These are diagnostics of how concentrated the model probabilities are; they are **not** confidence intervals, calibrated confidence scores, or empirical probabilities that the forecast will be correct. The underlying model remains explicitly uncalibrated until independent market-level evidence supports a reviewed release.
+
+
+The `market_walk_forward` mode evaluates Over 1.5, Over 2.5, Over 3.5 and BTTS Yes probabilities separately. It reports sample size, Brier score, log loss, threshold accuracy, mean predicted probability and observed event rate for each market. Each fixture is scored using only strictly prior completed matches from its competition. These are research diagnostics; they do not fit a calibration transform or automatically promote the live model.
