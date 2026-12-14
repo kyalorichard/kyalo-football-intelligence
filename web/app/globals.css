@@ -565,3 +565,18 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .workspaceRefresh:hover:not(:disabled){border-color:#477c68;background:#102a34}
 .workspaceRefresh:disabled{opacity:.55;cursor:wait}
 @media(max-width:650px){.workspaceStatusBar{align-items:flex-start;flex-direction:column;margin:-10px 0 16px}.workspaceRefresh{width:100%}}
+
+
+/* Fixture explorer: season facets, result paging and live-state affordances */
+.fixtureFilterActions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0 16px;color:var(--muted);font-size:10px}
+.fixtureFilterActions .textButton{border:0;padding:6px 0;background:transparent;color:var(--green);font:700 11px Manrope;cursor:pointer}
+.fixtureResultsHead{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:18px 0 14px}
+.fixtureResultsHead>strong{font:800 14px Manrope;color:var(--text)}
+.fixtureResultsHead>span{font-size:10px;color:var(--muted)}
+.fixtureResultsHead label{display:flex;align-items:center;gap:7px;margin-left:auto;color:var(--muted);font-size:10px}
+.fixtureResultsHead select{min-height:34px;padding:6px 28px 6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
+.fixturePagination{display:flex;align-items:center;justify-content:center;gap:16px;margin:22px 0}
+.fixturePagination span{min-width:110px;text-align:center;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.fixturePagination button:disabled{opacity:.45;cursor:not-allowed}
+.fixtureMeta b.fixtureLive{color:var(--green)}
+@media(max-width:650px){.fixtureFilterActions{align-items:flex-start;flex-direction:column}.fixtureResultsHead{align-items:flex-start}.fixtureResultsHead label{width:100%;margin-left:0}.fixturePagination{gap:9px}.fixturePagination button{padding-inline:12px}.fixturePagination span{min-width:85px}}
