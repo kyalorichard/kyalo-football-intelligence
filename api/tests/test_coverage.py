@@ -93,6 +93,10 @@ def test_coverage_reports_only_stored_catalogue_dimensions(monkeypatch):
         "datasets_without_fixture_records": 1,
         "representation_pct": 50.0,
     }
+    assert result["catalogue_status_counts"] == {
+        "loaded": 1, "missing": 1, "empty": 0, "download_failed": 0,
+        "parse_failed": 0, "represented": 0, "no_fixture_records": 0,
+    }
     dataset_coverage = {row["competition_code"]: row for row in result["catalogue_coverage"]}
     assert dataset_coverage["it.1"]["fixtures"] == 40
     assert dataset_coverage["it.1"]["status"] == "loaded"
