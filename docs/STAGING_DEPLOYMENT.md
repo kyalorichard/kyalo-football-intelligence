@@ -31,8 +31,9 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 - `database/migrations/015_user_saved_prediction_history.sql`
 - `database/migrations/016_integrated_intelligence_contracts.sql`
 - `database/migrations/017_payment_subscription_link.sql`
+- `database/migrations/018_historical_recovery_jobs.sql`
 
-Verify all 17 migrations are applied in order and confirm `/ready` returns `status: ready`. Do not apply these migrations to production as part of this runbook.
+Verify all 18 migrations are applied in order and confirm `/ready` returns `status: ready`. Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
 
