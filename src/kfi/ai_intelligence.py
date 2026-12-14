@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any
 
 import numpy as np
@@ -330,6 +331,7 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
                             "strict": True, "schema": GPT_SCHEMA}},
         "max_output_tokens": 1200,
     }
+    started = time.monotonic()
     try:
         response = requests.post(
             "https://api.openai.com/v1/responses",
@@ -338,6 +340,13 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
         )
         response.raise_for_status()
         body = response.json()
+        elapsed_ms = round((time.monotonic() - started) * 1000, 2)
+        usage_raw = body.get("usage") if isinstance(body, dict) else None
+        usage_raw = usage_raw if isinstance(usage_raw, dict) else {}
+        usage = {
+            key: int(usage_raw[key]) for key in ("input_tokens", "output_tokens", "total_tokens")
+            if isinstance(usage_raw.get(key), (int, float)) and usage_raw[key] >= 0
+        }
         output_text = body.get("output_text")
         if not output_text:
             for item in body.get("output", []):
@@ -346,11 +355,18 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
                         output_text = part.get("text")
                         break
         if not output_text:
-            return {"status": "invalid_response", "events": []}
+            return {"status": "invalid_response", "events": [], "model": model,
+                    "usage": usage, "latency_ms": elapsed_ms}
         result = json.loads(output_text)
-        return {"status": "ok", "model": model, **result}
+        if not isinstance(result, dict):
+            return {"status": "invalid_response", "events": [], "model": model,
+                    "usage": usage, "latency_ms": elapsed_ms}
+        return {"status": "ok", "model": model, "usage": usage,
+                "latency_ms": elapsed_ms, **result}
     except (requests.RequestException, ValueError, TypeError) as exc:
-        return {"status": "unavailable", "reason": str(exc)[:300], "events": []}
+        return {"status": "unavailable", "reason": str(exc)[:300], "events": [],
+                "model": model,
+                "latency_ms": round((time.monotonic() - started) * 1000, 2)}
 
 
 def train_experimental_market_models(fixtures: pd.DataFrame, minimum_rows: int = 120) -> dict[str, Any]:
