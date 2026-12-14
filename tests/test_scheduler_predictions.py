@@ -117,4 +117,38 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
         self.assertEqual(result["historical_catalogue"]["status"], "partial")
         self.assertEqual(result["historical_catalogue"]["fixtures_saved_or_merged"], 120)
         self.assertEqual(result["historical_catalogue"]["providers"][0]["datasets_missing"], 1)
+        self.assertEqual(
+            result["historical_catalogue"]["quality_summary"][0],
+            {
+                "provider": "openfootball",
+                "status": "partial",
+                "datasets_requested": 20,
+                "datasets_loaded": 19,
+                "datasets_missing": 1,
+                "datasets_download_failed": 0,
+                "datasets_parse_failed": 0,
+                "datasets_empty": 0,
+                "error_count": 0,
+                "fixtures_rejected": 0,
+                "dataset_representation_pct": 95.0,
+            },
+        )
         self.assertEqual(result["date_sync"]["days_attempted"], 1)
+
+    def test_catalogue_quality_summary_does_not_hide_download_or_parse_failures(self):
+        summary = scheduler.catalogue_quality_summary([{
+            "provider": "openfootball",
+            "status": "partial",
+            "datasets_requested": 10,
+            "datasets_loaded": 7,
+            "datasets_missing": 1,
+            "datasets_download_failed": 1,
+            "datasets_parse_failed": 1,
+            "datasets_empty": 0,
+            "error_count": 2,
+            "fixtures_rejected": 3,
+        }])
+        self.assertEqual(summary[0]["dataset_representation_pct"], 70.0)
+        self.assertEqual(summary[0]["datasets_download_failed"], 1)
+        self.assertEqual(summary[0]["datasets_parse_failed"], 1)
+        self.assertEqual(summary[0]["fixtures_rejected"], 3)
