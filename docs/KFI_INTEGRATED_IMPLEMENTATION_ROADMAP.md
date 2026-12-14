@@ -93,7 +93,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 ### WP2 acceptance
 
 - [x] Initial feature snapshot builder excludes same-time/future matches according to kickoff precision; full availability-time auditing remains open.
-- [ ] Evaluation splits keep simultaneous kickoffs together.
+- [x] Evaluation windows and calibration splits keep simultaneous kickoff timestamps together; requested test-window sizes expand to retain the complete boundary cohort.
 - [ ] All candidate models are compared on the same holdout observations.
 - [ ] Each market has its own evaluation and minimum evidence threshold.
 - [ ] Calibration is assessed on a separate chronological calibration sample.
