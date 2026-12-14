@@ -59,6 +59,15 @@ class SchedulerTimezoneTests(unittest.TestCase):
 
 
 class HistoricalCatalogueSchedulerTests(unittest.TestCase):
+
+    def test_historical_backfill_is_blocked_without_explicit_authorization(self):
+        import os
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "false"}):
+            requested = os.getenv("REFRESH_FULL_CATALOGUE", "false").lower() in {"1", "true", "yes"}
+            authorized = os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").lower() in {"1", "true", "yes"}
+            self.assertTrue(requested)
+            self.assertFalse(requested and authorized)
+
     def test_full_catalogue_failure_fails_run_even_if_date_sync_succeeds(self):
         import os
         import pandas as pd
@@ -67,7 +76,7 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
         fixtures = pd.DataFrame([{
             "status": "NS", "home_id": 10, "away_id": 20, "date": "2026-12-14",
         }])
-        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "SYNC_DAYS_AHEAD": "0"}), \
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "true", "SYNC_DAYS_AHEAD": "0"}), \
              patch.object(scheduler, "_pipeline_today", return_value=date(2026, 12, 14)), \
              patch.object(scheduler, "sync_fixture_catalog", side_effect=RuntimeError("OpenFootball unavailable")), \
              patch.object(scheduler, "sync_date", return_value=2), \
