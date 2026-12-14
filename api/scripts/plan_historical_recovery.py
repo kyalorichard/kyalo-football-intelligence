@@ -67,7 +67,8 @@ def _update_job(job_id,status,finished=False):
           (status,finished,job_id))
 
 def _run_job(job_id):
-    from kfi.ingest import sync_fixture_catalog
+    from kfi.ingest import sync_fixture_catalog, get_last_catalog_report
+    from kfi.recovery import classify_recovery_outcome
     _,checkpoints=_load_job(job_id)
     pending=[x for x in checkpoints if x["status"] not in {"completed","missing","empty"}]
     _update_job(job_id,"running")
@@ -82,24 +83,40 @@ def _run_job(job_id):
                   updated_at=NOW() WHERE job_id=%s AND dataset_url=%s""",(job_id,url))
             os.environ["OPENFOOTBALL_DATASETS"]=json.dumps([url]); os.environ["KFI_DATA_PROVIDERS"]="openfootball"
             try:
-                count=int(sync_fixture_catalog()); status="completed"; err_type=err_msg=None
+                count = int(sync_fixture_catalog())
+                catalog_report = get_last_catalog_report()
+                provider_reports = [item for item in catalog_report.get("providers", [])
+                                    if item.get("provider") == "openfootball"]
+                outcomes = provider_reports[-1].get("dataset_outcomes", []) if provider_reports else []
+                outcome = classify_recovery_outcome(outcomes, url)
+                status = outcome["status"]
+                err_type, err_msg = outcome.get("error_type"), outcome.get("error_message")
+                imported = int(outcome.get("fixtures_imported", count))
             except Exception as exc:
-                count=0; status="failed"; err_type=type(exc).__name__; err_msg=str(exc)[:500]
+                catalog_report = get_last_catalog_report()
+                provider_reports = [item for item in catalog_report.get("providers", [])
+                                    if item.get("provider") == "openfootball"]
+                outcomes = provider_reports[-1].get("dataset_outcomes", []) if provider_reports else []
+                outcome = classify_recovery_outcome(outcomes, url)
+                status = outcome["status"]
+                err_type = outcome.get("error_type") or type(exc).__name__
+                err_msg = outcome.get("error_message") or str(exc)[:500]
+                imported = int(outcome.get("fixtures_imported", 0))
             with _connect() as conn:
                 conn.execute("""UPDATE kfi_historical_recovery_dataset_runs SET status=%s,fixtures_imported=%s,
                   error_type=%s,error_message=%s,finished_at=NOW(),updated_at=NOW()
-                  WHERE job_id=%s AND dataset_url=%s""",(status,count,err_type,err_msg,job_id,url))
-            attempts.append({"dataset_url":url,"status":status,"fixtures_imported":count,"error_type":err_type})
-            if status=="failed": break
+                  WHERE job_id=%s AND dataset_url=%s""",(status,imported,err_type,err_msg,job_id,url))
+            attempts.append({"dataset_url":url,"status":status,"fixtures_imported":imported,"error_type":err_type})
     finally:
         for k,v in previous.items():
             if v is None: os.environ.pop(k,None)
             else: os.environ[k]=v
     _,rows=_load_job(job_id)
-    failed=sum(x["status"]=="failed" for x in rows)
+    failed=sum(x["status"] in {"failed","download_failed","parse_failed"} for x in rows)
     remaining=sum(x["status"] in {"pending","running"} for x in rows)
     completed=sum(x["status"] in {"completed","missing","empty"} for x in rows)
-    status="failed" if failed else "completed" if not remaining else "running"
+    has_gaps=any(x["status"] in {"missing","empty"} for x in rows)
+    status="failed" if failed else "running" if remaining else "completed_with_gaps" if has_gaps else "completed"
     _update_job(job_id,status,status!="running")
     return {"job_id":job_id,"status":status,"total_datasets":len(rows),"completed_datasets":completed,
       "failed_datasets":failed,"remaining_datasets":remaining,"attempts_this_run":attempts}
