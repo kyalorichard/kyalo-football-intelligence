@@ -420,6 +420,100 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
 
 
 
+
+def season_holdout_backtest(completed: pd.DataFrame, holdout_season: str | None = None,
+                            minimum_train: int = 30, max_test: int | None = None):
+    """Evaluate one fully held-out season using only earlier-season, same-competition history.
+
+    No fixtures from the held-out season enter training, including earlier dates
+    within that season. If no season is supplied, the season with the latest
+    observed fixture date is selected. Results are descriptive and uncalibrated.
+    """
+    required = {"date", "season", "league_id", "fixture_id", "home_id", "away_id",
+                "home_goals", "away_goals"}
+    empty = pd.DataFrame()
+    if completed is None or completed.empty or not required.issubset(completed.columns):
+        return {"n_test": 0, "message": "Required date, season, competition and result fields are unavailable."}, empty, empty
+    data = completed.copy()
+    data["date"] = pd.to_datetime(data["date"], format="mixed", errors="coerce", utc=True)
+    data["season"] = data["season"].astype("string").str.strip()
+    data = data.dropna(subset=list(required)).copy()
+    data = data[(data["season"] != "") & (data["season"].str.lower() != "nan")]
+    data = data.sort_values("date", kind="stable")
+    if data.empty:
+        return {"n_test": 0, "message": "No completed fixtures have valid season labels."}, empty, empty
+
+    if holdout_season is None:
+        latest_date = data["date"].max()
+        holdout_season = str(data.loc[data["date"] == latest_date, "season"].iloc[-1])
+    holdout = data[data["season"].astype(str) == str(holdout_season)].copy()
+    if holdout.empty:
+        return {"n_test": 0, "holdout_season": str(holdout_season),
+                "message": "The requested holdout season is not present in the dataset."}, empty, empty
+
+    holdout_start = holdout["date"].min()
+    historical = data[(data["date"] < holdout_start)
+                      & (data["season"].astype(str) != str(holdout_season))]
+    if historical.empty:
+        return {"n_test": 0, "holdout_season": str(holdout_season),
+                "message": "No earlier-season training history is available."}, empty, empty
+
+    records = []
+    targets = holdout.sort_values("date", kind="stable")
+    if max_test is not None:
+        targets = targets.tail(max(0, int(max_test)))
+    for row in targets.itertuples(index=False):
+        train = historical[historical["league_id"] == row.league_id]
+        if len(train) < minimum_train:
+            continue
+        forecast = predict_match(row._asdict(), train, None)
+        actual = 0 if row.home_goals > row.away_goals else (1 if row.home_goals == row.away_goals else 2)
+        probabilities = np.clip(
+            np.array([forecast["home_win"], forecast["draw"], forecast["away_win"]]),
+            1e-12, 1.0
+        )
+        probabilities /= probabilities.sum()
+        onehot = np.eye(3)[actual]
+        records.append({
+            "date": row.date, "season": str(holdout_season), "league_id": row.league_id,
+            "fixture_id": row.fixture_id,
+            "home_team": getattr(row, "home_team", ""),
+            "away_team": getattr(row, "away_team", ""),
+            "actual": ["Home", "Draw", "Away"][actual],
+            "predicted": ["Home", "Draw", "Away"][int(np.argmax(probabilities))],
+            "p_home": probabilities[0], "p_draw": probabilities[1], "p_away": probabilities[2],
+            "brier": float(np.mean((probabilities - onehot) ** 2)),
+            "log_loss": float(-np.log(probabilities[actual])),
+            "correct": int(np.argmax(probabilities) == actual),
+            "training_n": int(len(train)),
+        })
+    forecasts = pd.DataFrame(records)
+    if forecasts.empty:
+        return {"n_test": 0, "holdout_season": str(holdout_season),
+                "training_seasons": sorted(historical["season"].astype(str).unique().tolist()),
+                "message": f"No holdout fixtures had at least {minimum_train} earlier-season matches in their competition."}, forecasts, empty
+
+    by_competition = forecasts.groupby("league_id", sort=False).agg(
+        n_test=("fixture_id", "nunique"), brier=("brier", "mean"),
+        log_loss=("log_loss", "mean"), accuracy=("correct", "mean"),
+        training_n=("training_n", "max")
+    ).reset_index()
+    report = {
+        "n_test": int(forecasts["fixture_id"].nunique()),
+        "holdout_season": str(holdout_season),
+        "training_seasons": sorted(historical["season"].astype(str).unique().tolist()),
+        "period_start": str(forecasts["date"].min()),
+        "period_end": str(forecasts["date"].max()),
+        "brier": float(forecasts["brier"].mean()),
+        "log_loss": float(forecasts["log_loss"].mean()),
+        "accuracy": float(forecasts["correct"].mean()),
+        "competition_count": int(forecasts["league_id"].nunique()),
+        "method": "Season holdout; training restricted to earlier seasons and same competition; no within-holdout-season training.",
+        "calibration_status": MODEL_CALIBRATION_STATUS,
+    }
+    return report, forecasts, by_competition
+
+
 def walk_forward_market_backtest(completed: pd.DataFrame, max_test: int = 150,
                                  minimum_train: int = 30):
     """Evaluate goal-total and BTTS probabilities on strictly prior fixtures."""
