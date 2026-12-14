@@ -229,3 +229,37 @@ def test_ai_cycle_skips_successfully_cached_feed_evidence(monkeypatch):
     assert result["news"]["cache_hits"] == 1
     assert result["news"]["extraction_attempted"] == 0
     assert result["news"]["token_usage"]["total_tokens"] == 0
+
+
+def test_ai_cycle_reprocesses_cached_evidence_when_prompt_version_changes(monkeypatch):
+    monkeypatch.setenv("KFI_NEWS_ENRICHMENT_ENABLED", "true")
+    monkeypatch.delenv("KFI_ML_RESEARCH_ENABLED", raising=False)
+    item = {
+        "record_key": "old-prompt-evidence",
+        "source_url": "https://news.example.org/rss",
+        "article_url": "https://news.example.org/story/3",
+        "title": "Story with prior prompt",
+        "evidence": "Source evidence.",
+        "retrieved_at_utc": "2026-12-14T08:05:00+00:00",
+    }
+    monkeypatch.setattr(ai_pipeline, "fetch_permitted_news_feeds", lambda: {
+        "status": "success", "errors": [], "items": [item],
+    })
+    monkeypatch.setattr(ai_pipeline, "_load_existing_ai_evidence", lambda keys: (
+        {"old-prompt-evidence": {
+            "extraction_status": "ok",
+            "extraction_prompt_version": "kfi-match-context-v0",
+            "extraction_model": "gpt-4.1-mini",
+        }}, "available"
+    ))
+    calls = []
+    monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda *args, **kwargs: (
+        calls.append(True) or {"status": "disabled", "events": [], "prompt_version": "kfi-match-context-v1"}
+    ))
+    monkeypatch.setattr(ai_pipeline, "_persist_ai_records", lambda table, records: len(records))
+
+    result = ai_pipeline.run_ai_intelligence_cycle()
+
+    assert calls == [True]
+    assert result["news"]["cache_hits"] == 0
+    assert result["news"]["extraction_attempted"] == 1
