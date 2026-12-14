@@ -4290,6 +4290,19 @@ def transition_registered_model(
                 and int(evidence["holdout_n"] or 0) >= 100
             ) else "evidence_not_passed"
     calibration = request.calibration_status or row["calibration_status"]
+    if request.next_state == "production":
+        incumbent = conn.execute(
+            """SELECT model_name, model_version FROM kfi_model_registry
+               WHERE market=%s AND state='production'
+                 AND NOT (model_name=%s AND model_version=%s)
+               LIMIT 1""",
+            (market.lower(), model_name, model_version),
+        ).fetchone()
+        if incumbent:
+            raise HTTPException(
+                status_code=409,
+                detail="Another model version is registered as production for this market. Retire it through an audited transition before promoting this version.",
+            )
     try:
         decision = validate_model_transition(
             current_state=row["state"], next_state=request.next_state,
