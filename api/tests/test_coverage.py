@@ -26,9 +26,9 @@ class FakeConnection:
         return self
 
     def fetchone(self):
-        if self.calls == 5:
+        if self.calls == 6:
             return {"table_name": "kfi_provider_runs"}
-        if self.calls == 7:
+        if self.calls == 8:
             return {"fixtures": 125, "missing_season": 5, "missing_country": 2,
                     "missing_competition": 1, "missing_home_team": 0,
                     "missing_away_team": 0, "missing_date": 0, "missing_source": 10}
@@ -52,14 +52,23 @@ class FakeConnection:
                 {"country": "Kenya", "competition": "Premier League", "season": "2024-25", "fixtures": 25},
                 {"country": "Kenya", "competition": "Premier League", "season": "2025-26", "fixtures": 25},
             ]
-        if self.calls == 6:
+        if self.calls == 5:
+            return [{"source_urls": "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json", "fixtures": 40}]
+        if self.calls == 7:
             return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": "success", "latest_error": "Temporary upstream timeout"}]
-        if self.calls == 8:
+        if self.calls == 9:
             return [{"source": "openfootball", "fixtures": 125}]
         return []
 
 
-def test_coverage_reports_only_stored_catalogue_dimensions():
+def test_coverage_reports_only_stored_catalogue_dimensions(monkeypatch):
+    import json
+
+    urls = [
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json",
+        "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json",
+    ]
+    monkeypatch.setenv("OPENFOOTBALL_DATASETS", json.dumps(urls))
     result = coverage(conn=FakeConnection())
 
     assert result["summary"]["fixtures"] == 125
@@ -73,5 +82,16 @@ def test_coverage_reports_only_stored_catalogue_dimensions():
     assert result["provider_health"][0]["latest_status"] == "success"
     assert result["provider_health"][0]["freshness_status"] in {"fresh", "stale"}
     assert result["missing_data"]["missing_season"] == 5
+    assert result["catalogue_coverage_summary"] == {
+        "provider": "openfootball",
+        "expected_datasets": 2,
+        "represented_datasets": 1,
+        "datasets_without_fixture_records": 1,
+        "representation_pct": 50.0,
+    }
+    dataset_coverage = {row["competition_code"]: row for row in result["catalogue_coverage"]}
+    assert dataset_coverage["it.1"]["fixtures"] == 40
+    assert dataset_coverage["it.1"]["status"] == "represented"
+    assert dataset_coverage["en.1"]["status"] == "no_fixture_records"
     assert sum(row["fixtures"] for row in result["season_coverage"]) == 50
     assert "do not represent all competitions available worldwide" in result["coverage_note"]
