@@ -4266,6 +4266,13 @@ class ModelComparisonRequest(BaseModel):
     maximum_log_loss_regression: float = 0.0
 
 
+class ModelRollbackRequest(BaseModel):
+    target_model_name: str
+    target_model_version: str
+    comparison_id: str
+    reason: str
+
+
 
 @app.get("/v1/admin/models/{model_name}/{model_version}/{market}/history")
 def model_registry_history(
@@ -4378,6 +4385,103 @@ def compare_registered_model_experiments(
                                  "challenger_experiment_id": challenger["experiment_id"]})
     conn.commit()
     return evidence
+
+
+
+@app.post("/v1/admin/models/{market}/rollback")
+def rollback_production_model(
+    market: str,
+    request: ModelRollbackRequest,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A documented rollback reason is required.")
+    market = market.lower()
+    incumbent = conn.execute(
+        """SELECT model_name, model_version, market, state, experiment_id,
+                  calibration_status
+           FROM kfi_model_registry
+           WHERE market=%s AND state='production' FOR UPDATE""",
+        (market,),
+    ).fetchone()
+    target = conn.execute(
+        """SELECT model_name, model_version, market, state, experiment_id,
+                  calibration_status
+           FROM kfi_model_registry
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           FOR UPDATE""",
+        (request.target_model_name, request.target_model_version, market),
+    ).fetchone()
+    if not incumbent:
+        raise HTTPException(status_code=409, detail="There is no registered production model to roll back from.")
+    if not target or target["state"] != "approved":
+        raise HTTPException(status_code=409, detail="Rollback target must be an approved model version.")
+    if not target["experiment_id"] or not incumbent["experiment_id"]:
+        raise HTTPException(status_code=409, detail="Both versions must have persisted experiment records.")
+    comparison = conn.execute(
+        """SELECT status, evidence FROM kfi_model_comparisons
+           WHERE comparison_id=%s AND champion_experiment_id=%s
+             AND challenger_experiment_id=%s AND market=%s""",
+        (request.comparison_id, incumbent["experiment_id"], target["experiment_id"], market),
+    ).fetchone()
+    evidence = comparison["evidence"] if comparison else {}
+    if not comparison or comparison["status"] != "evidence_passed" or evidence.get("cohort_match") is not True or int(evidence.get("n_test") or 0) < 100:
+        raise HTTPException(status_code=409, detail="Rollback requires a passing matched-cohort comparison against the current production model.")
+    if target["calibration_status"] not in {"passed", "waived_with_audit"}:
+        raise HTTPException(status_code=409, detail="Rollback target must have passed calibration or an audited waiver.")
+    changed_at = datetime.now(timezone.utc).isoformat()
+    from src.kfi.intelligence_contracts import validate_model_transition
+    try:
+        validate_model_transition(
+            current_state=incumbent["state"], next_state="retired", actor=admin.id,
+            changed_at=changed_at, calibration_status=incumbent["calibration_status"],
+            evidence_status="evidence_passed",
+        )
+        validate_model_transition(
+            current_state=target["state"], next_state="production", actor=admin.id,
+            changed_at=changed_at, calibration_status=target["calibration_status"],
+            evidence_status="evidence_passed",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    conn.execute(
+        """UPDATE kfi_model_registry SET state='retired', updated_at=NOW(),
+                  rollback_target=%s
+           WHERE model_name=%s AND model_version=%s AND market=%s""",
+        (f"{target['model_name']}:{target['model_version']}", incumbent["model_name"],
+         incumbent["model_version"], market),
+    )
+    conn.execute(
+        """UPDATE kfi_model_registry SET state='production', approval_actor=%s,
+                  approval_at=NOW(), updated_at=NOW(), rollback_target=%s
+           WHERE model_name=%s AND model_version=%s AND market=%s""",
+        (admin.id, f"{incumbent['model_name']}:{incumbent['model_version']}",
+         target["model_name"], target["model_version"], market),
+    )
+    for item, next_state, detail in (
+        (incumbent, "retired", f"Atomic rollback: {reason}"),
+        (target, "production", f"Atomic rollback target activated in registry: {reason}"),
+    ):
+        conn.execute(
+            """INSERT INTO kfi_model_registry_audit
+               (model_name, model_version, market, prior_state, new_state, actor, reason)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+            (item["model_name"], item["model_version"], market, item["state"],
+             next_state, admin.id, detail),
+        )
+    _admin_audit(conn, admin, "model.registry_rollback", "model_registry",
+                 f"{market}:{target['model_name']}:{target['model_version']}",
+                 {"retired_model": f"{incumbent['model_name']}:{incumbent['model_version']}",
+                  "target_model": f"{target['model_name']}:{target['model_version']}",
+                  "comparison_id": request.comparison_id, "serving_traffic_changed": False,
+                  "reason": reason})
+    conn.commit()
+    return {"status": "registry_rollback_recorded",
+            "retired": f"{incumbent['model_name']}:{incumbent['model_version']}",
+            "target": f"{target['model_name']}:{target['model_version']}",
+            "serving_traffic_changed": False}
 
 
 @app.get("/v1/admin/model-comparisons")
