@@ -1404,6 +1404,18 @@ def prediction_backtest(
 
 
 
+class FixtureAdjudicationRequest(BaseModel):
+    fixture_id: str
+    result_status: str = "FT"
+    home_goals: int
+    away_goals: int
+    rationale: str
+
+
+class FixtureAdjudicationWithdrawal(BaseModel):
+    rationale: str
+
+
 class AdminSubscriptionUpdate(BaseModel):
     plan: str | None = None
     status: str | None = None
@@ -2119,6 +2131,113 @@ def admin_identity_review(
         "No records are automatically merged or changed."
     )
     return counts
+
+
+@app.get("/v1/admin/fixture-adjudications")
+def list_fixture_adjudications(
+    limit: int = Query(default=100, ge=1, le=300),
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT id, fixture_id, result_status, home_goals, away_goals,
+                  rationale, evidence_snapshot, is_current, created_by, created_at,
+                  withdrawn_at, withdrawn_reason
+           FROM kfi_fixture_adjudications
+           ORDER BY created_at DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit}
+
+
+@app.post("/v1/admin/fixture-adjudications", status_code=201)
+def create_fixture_adjudication(
+    request: FixtureAdjudicationRequest,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    fixture_id = request.fixture_id.strip()
+    rationale = request.rationale.strip()
+    if not fixture_id or len(fixture_id) > 180:
+        raise HTTPException(status_code=422, detail="A fixture identifier of 1 to 180 characters is required.")
+    if request.result_status not in {"FT", "AET", "PEN"}:
+        raise HTTPException(status_code=422, detail="Result status must be FT, AET or PEN.")
+    if not (0 <= request.home_goals <= 30 and 0 <= request.away_goals <= 30):
+        raise HTTPException(status_code=422, detail="Goals must be integers between 0 and 30.")
+    if not rationale or len(rationale) > 2000:
+        raise HTTPException(status_code=422, detail="A documented rationale of 1 to 2,000 characters is required.")
+
+    fixture = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id'=%s FOR UPDATE""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture:
+        raise HTTPException(status_code=404, detail="Fixture not found.")
+    payload = fixture["payload"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    if payload.get("reconciliation_status") != "score_conflict":
+        raise HTTPException(status_code=409, detail="Only fixtures with a retained completed-score conflict can be adjudicated.")
+    existing = conn.execute(
+        """SELECT id FROM kfi_fixture_adjudications
+           WHERE fixture_id=%s AND is_current=TRUE FOR UPDATE""",
+        (fixture_id,),
+    ).fetchone()
+    if existing:
+        raise HTTPException(status_code=409, detail="This fixture already has a current adjudication. Withdraw it with a documented reason before recording a replacement.")
+
+    evidence = payload.get("_kfi_reconciliation_evidence") or []
+    evidence_snapshot = [
+        {key: item.get(key) for key in (
+            "provider", "source_id", "source_payload_hash", "status",
+            "home_goals", "away_goals", "kickoff_precision", "date"
+        )}
+        for item in evidence if isinstance(item, dict)
+    ]
+    row = conn.execute(
+        """INSERT INTO kfi_fixture_adjudications
+           (fixture_id, result_status, home_goals, away_goals, rationale,
+            evidence_snapshot, created_by)
+           VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s)
+           RETURNING id, fixture_id, result_status, home_goals, away_goals,
+                     rationale, evidence_snapshot, is_current, created_by, created_at""",
+        (fixture_id, request.result_status, request.home_goals, request.away_goals,
+         rationale, json.dumps(evidence_snapshot, default=str), admin.id),
+    ).fetchone()
+    _admin_audit(conn, admin, "fixture.result_adjudicated", "fixture", fixture_id,
+                 {"adjudication_id": str(row["id"]), "result_status": request.result_status,
+                  "home_goals": request.home_goals, "away_goals": request.away_goals,
+                  "rationale": rationale, "evidence_items": len(evidence_snapshot),
+                  "source_fixture_modified": False})
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/admin/fixture-adjudications/{adjudication_id}/withdraw")
+def withdraw_fixture_adjudication(
+    adjudication_id: uuid.UUID,
+    request: FixtureAdjudicationWithdrawal,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    rationale = request.rationale.strip()
+    if not rationale or len(rationale) > 2000:
+        raise HTTPException(status_code=422, detail="A withdrawal rationale of 1 to 2,000 characters is required.")
+    row = conn.execute(
+        """UPDATE kfi_fixture_adjudications
+           SET is_current=FALSE, withdrawn_at=NOW(), withdrawn_reason=%s
+           WHERE id=%s AND is_current=TRUE
+           RETURNING id, fixture_id, result_status, home_goals, away_goals""",
+        (rationale, adjudication_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Current adjudication not found.")
+    _admin_audit(conn, admin, "fixture.adjudication_withdrawn", "fixture",
+                 str(row["fixture_id"]),
+                 {"adjudication_id": str(row["id"]), "rationale": rationale})
+    conn.commit()
+    return {"withdrawn": True, **dict(row)}
 
 
 @app.get("/v1/admin/capabilities")
