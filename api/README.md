@@ -8,7 +8,7 @@
 5. Health check: `http://localhost:8000/health`.
 
 ## Kenya payments
-Apply migrations `001_commercial_platform.sql` through `015_user_saved_prediction_history.sql` in numeric order before enabling all customer watchlist and alert features. Test migrations on staging and back up the database before production application. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
+Apply all numbered migrations `001` through `016` in numeric order before enabling the full commercial platform. Migration `016_payment_subscription_link.sql` links each subscription term to its originating payment order so a reversal cannot deactivate a newer, unrelated subscription. Test migrations on staging and back up the database before production application. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
 
 Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
 
