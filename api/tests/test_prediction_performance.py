@@ -218,3 +218,12 @@ def test_count_market_metrics_skip_missing_actual_statistics():
 
     assert result["markets"]["total_corners"]["evaluated"] == 0
     assert result["markets"]["total_corners"]["mae"] is None
+
+def test_holdout_reports_expected_calibration_error_from_nonempty_bins():
+    rows = [forecast(i) for i in range(1, 11)]
+    result = prediction_performance(conn=FakeConnection(rows))
+    holdout = result["chronological_evaluation"]["holdout"]
+
+    assert holdout["expected_calibration_error"] is not None
+    assert 0 <= holdout["expected_calibration_error"] <= 1
+    assert holdout["reliability"][3]["count"] == 3
