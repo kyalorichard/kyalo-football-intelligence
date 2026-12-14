@@ -191,7 +191,8 @@ class OpenFootballClient:
 
         rows, errors = [], []
         urls = self.dataset_urls()
-        loaded, missing = 0, 0
+        downloaded, loaded, missing = 0, 0, 0
+        download_failures, parse_failures, empty_datasets = 0, 0, 0
         # Historical backfills involve dozens of small files. Fetch concurrently
         # so the expanded catalogue does not turn a refresh into a long serial wait.
         def load_one(url):
@@ -203,23 +204,36 @@ class OpenFootballClient:
         with ThreadPoolExecutor(max_workers=8) as executor:
             for url, (payload, error) in zip(urls, executor.map(load_one, urls)):
                 if error is not None:
-                    errors.append(f"{url}: {type(error).__name__}: {error}")
+                    download_failures += 1
+                    errors.append(f"download {url}: {type(error).__name__}: {error}")
                     continue
+                if not payload:
+                    missing += 1
+                    continue
+                downloaded += 1
                 try:
-                    if payload:
-                        loaded += 1
-                        rows.extend(self._rows(payload, url))
-                    else:
-                        missing += 1
+                    dataset_rows = self._rows(payload, url)
+                    if not dataset_rows:
+                        empty_datasets += 1
+                        continue
+                    rows.extend(dataset_rows)
+                    # Count as loaded only after successful parsing produced fixtures.
+                    loaded += 1
                 except Exception as exc:
-                    errors.append(f"{url}: {type(exc).__name__}: {exc}")
+                    parse_failures += 1
+                    errors.append(f"parse {url}: {type(exc).__name__}: {exc}")
         self.last_report = {
             "requested_datasets": len(urls),
+            "downloaded_datasets": downloaded,
             "loaded_datasets": loaded,
             "missing_datasets": missing,
+            "download_failures": download_failures,
+            "parse_failures": parse_failures,
+            "empty_datasets": empty_datasets,
             "fixture_rows": len(rows),
             "seasons_requested": sorted({url.split("/")[-2] for url in urls}),
-            "errors": errors,
+            "error_count": len(errors),
+            "errors": errors[:25],
         }
         if not rows:
             detail = "; ".join(errors[:5]) if errors else "All requested dataset URLs returned 404 or empty matches."

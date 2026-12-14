@@ -123,6 +123,40 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(football_data_row["source_home_id"], 10)
         self.assertEqual(football_data_row["source_away_id"], 20)
 
+    def test_openfootball_counts_only_successfully_parsed_datasets(self):
+        from unittest.mock import patch
+
+        client = OpenFootballClient()
+        urls = [
+            "https://example.test/2025-26/en.1.json",
+            "https://example.test/2025-26/en.2.json",
+            "https://example.test/2025-26/en.3.json",
+        ]
+        payload = {"matches": [{"date": "2026-01-01", "team1": "A", "team2": "B"}]}
+
+        def fake_load(url):
+            if url == urls[2]:
+                return {}, None
+            return payload, None
+
+        def fake_rows(data, url):
+            if url == urls[1]:
+                raise ValueError("invalid match structure")
+            return client._rows(data, url)
+
+        with patch.object(client, "dataset_urls", return_value=urls), \\
+             patch.object(client, "_load", side_effect=fake_load), \\
+             patch.object(client, "_rows", side_effect=fake_rows):
+            rows = client.all_fixtures()
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(client.last_report["requested_datasets"], 3)
+        self.assertEqual(client.last_report["downloaded_datasets"], 2)
+        self.assertEqual(client.last_report["loaded_datasets"], 1)
+        self.assertEqual(client.last_report["missing_datasets"], 1)
+        self.assertEqual(client.last_report["parse_failures"], 1)
+        self.assertEqual(client.last_report["error_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

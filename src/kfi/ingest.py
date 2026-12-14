@@ -114,7 +114,13 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
             successful_sources.append(client.source_name)
             provider_count = len(rows)
             report = getattr(client, "last_report", {})
-            if report.get("errors") or int(report.get("missing_datasets") or 0) > 0:
+            if (
+                report.get("errors")
+                or int(report.get("missing_datasets") or 0) > 0
+                or int(report.get("parse_failures") or 0) > 0
+                or int(report.get("download_failures") or 0) > 0
+                or int(report.get("empty_datasets") or 0) > 0
+            ):
                 provider_status = "partial"
             provider_reports.append({
                 "provider": client.source_name,
@@ -123,6 +129,11 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 "datasets_requested": report.get("requested_datasets"),
                 "datasets_loaded": report.get("loaded_datasets"),
                 "datasets_missing": report.get("missing_datasets"),
+                "datasets_downloaded": report.get("downloaded_datasets"),
+                "datasets_parse_failed": report.get("parse_failures", 0),
+                "datasets_download_failed": report.get("download_failures", 0),
+                "datasets_empty": report.get("empty_datasets", 0),
+                "error_count": report.get("error_count", len(report.get("errors", []))),
                 "seasons_requested": report.get("seasons_requested", []),
                 "catalogue_fixture_rows": report.get("fixture_rows", len(rows)),
                 "errors": "; ".join(report.get("errors", [])),
@@ -153,6 +164,12 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 {"datasets_requested": getattr(client, "last_report", {}).get("requested_datasets"),
                  "datasets_loaded": getattr(client, "last_report", {}).get("loaded_datasets"),
                  "datasets_missing": getattr(client, "last_report", {}).get("missing_datasets"),
+                 "datasets_downloaded": getattr(client, "last_report", {}).get("downloaded_datasets"),
+                 "datasets_parse_failed": getattr(client, "last_report", {}).get("parse_failures", 0),
+                 "datasets_download_failed": getattr(client, "last_report", {}).get("download_failures", 0),
+                 "datasets_empty": getattr(client, "last_report", {}).get("empty_datasets", 0),
+                 "error_count": getattr(client, "last_report", {}).get("error_count", len(getattr(client, "last_report", {}).get("errors", []))),
+                 "errors": getattr(client, "last_report", {}).get("errors", [])[:25],
                  "seasons_requested": getattr(client, "last_report", {}).get("seasons_requested"),
                  "fixture_rows": getattr(client, "last_report", {}).get("fixture_rows")}
             )
