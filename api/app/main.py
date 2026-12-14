@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -3581,13 +3581,31 @@ def _payment_can_be_confirmed(valid_provider_result: bool, order_status: str) ->
     return valid_provider_result and order_status == "pending"
 
 
-@app.get("/v1/webhooks/pesapal")
+@app.api_route("/v1/webhooks/pesapal", methods=["GET", "POST"])
 async def pesapal_ipn(
-    order_tracking_id: str = Query(alias="OrderTrackingId"),
-    merchant_reference: str = Query(alias="OrderMerchantReference"),
-    notification_type: str = Query(default="IPNCHANGE", alias="OrderNotificationType"),
+    request: Request,
+    order_tracking_id: str | None = Query(default=None, alias="OrderTrackingId"),
+    merchant_reference: str | None = Query(default=None, alias="OrderMerchantReference"),
+    notification_type: str | None = Query(default=None, alias="OrderNotificationType"),
     conn=Depends(db_connection),
 ):
+    """Accept Pesapal GET or JSON POST IPNs; verify every event against Pesapal."""
+    if request.method == "POST":
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        order_tracking_id = order_tracking_id or payload.get("OrderTrackingId")
+        merchant_reference = merchant_reference or payload.get("OrderMerchantReference")
+        notification_type = notification_type or payload.get("OrderNotificationType")
+    notification_type = notification_type or "IPNCHANGE"
+    if not order_tracking_id or not merchant_reference:
+        raise HTTPException(status_code=422, detail="Pesapal IPN is missing its tracking ID or merchant reference.")
+    order_tracking_id = str(order_tracking_id).strip()
+    merchant_reference = str(merchant_reference).strip()
+    notification_type = str(notification_type).strip()
     """Pesapal IPN handler: always query Pesapal for authoritative transaction status."""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
