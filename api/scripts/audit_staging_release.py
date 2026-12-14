@@ -67,13 +67,45 @@ def main():
 
         fixtures = count("kfi_fixtures")
         predictions = count("kfi_prediction_ledger")
+        coverage = conn.execute(
+            """SELECT
+                   COUNT(DISTINCT NULLIF(payload->>'country', '')) AS countries,
+                   COUNT(DISTINCT COALESCE(NULLIF(payload->>'league', ''),
+                                           NULLIF(payload->>'competition', ''))) AS competitions,
+                   COUNT(DISTINCT NULLIF(payload->>'season', '')) AS seasons,
+                   COUNT(DISTINCT (
+                       COALESCE(NULLIF(payload->>'league', ''),
+                                NULLIF(payload->>'competition', '')) || '|' ||
+                       NULLIF(payload->>'season', '')
+                   )) FILTER (
+                       WHERE NULLIF(payload->>'season', '') IS NOT NULL
+                         AND COALESCE(NULLIF(payload->>'league', ''),
+                                      NULLIF(payload->>'competition', '')) IS NOT NULL
+                   ) AS competition_season_pairs
+               FROM kfi_fixtures"""
+        ).fetchone()
+        season_count = int(coverage["seasons"] or 0)
+        coverage_status = (
+            "attention_required" if fixtures == 0 else
+            "historical_depth_required" if season_count < 2 else "coverage_review_required"
+        )
         report["checks"]["data_volume"] = {
-            "status": "pass" if fixtures > 0 else "attention_required",
+            "status": coverage_status,
             "fixtures": fixtures,
             "prediction_records": predictions,
+            "countries": int(coverage["countries"] or 0),
+            "competitions": int(coverage["competitions"] or 0),
+            "distinct_seasons": season_count,
+            "competition_season_pairs": int(coverage["competition_season_pairs"] or 0),
+            "minimum_historical_seasons": 2,
+            "acceptance_note": "Two or more seasons are a minimum historical-depth signal, not proof of complete global league coverage. Review each competition-season against its expected fixture count.",
         }
         if fixtures == 0:
             report["warnings"].append("Fixture catalogue is empty; provider ingestion must run before functional acceptance.")
+        elif season_count < 2:
+            report["warnings"].append("Only one or zero distinct seasons are represented; historical expansion remains incomplete.")
+        else:
+            report["warnings"].append("Competition-season fixture completeness still requires reconciliation against provider inventories.")
 
         recovery = conn.execute(
             """SELECT status, COUNT(*) AS n FROM kfi_historical_recovery_jobs
