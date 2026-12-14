@@ -307,6 +307,7 @@ A module is complete only when:
 - [x] Include model registry, experiment, provenance and feature snapshot tables in API readiness checks.
 - [x] Persist matched-cohort champion/challenger evidence and expose model-version audit history.
 - [x] Add rolling competition/model monitoring for settled 1X2 accuracy, Brier score and prediction-confidence shifts; signals remain descriptive.
-- [ ] Add controlled serving rollback and artifact activation integration; registry transitions alone do not alter serving traffic.
+- [x] Add atomic audited registry rollback from a production version to an approved target using matched-cohort evidence and calibration gates.
+- [ ] Integrate model artifact activation and serving-traffic rollback; registry transitions alone do not alter serving traffic.
 - [ ] Apply migration 018 in staging/production and execute governance regression suites before operational use.
 - [ ] Run model governance and calibration regression suites in CI before operational use.
