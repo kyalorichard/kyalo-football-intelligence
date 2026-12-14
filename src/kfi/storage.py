@@ -8,7 +8,7 @@ import time
 
 import pandas as pd
 
-from .identity import fixture_identity_key
+from .identity import fixture_identity_key, legacy_fixture_match_keys
 
 
 _LAST_DATABASE_ERROR = None
@@ -232,18 +232,15 @@ def _save_fixture_rows_postgres_once(incoming):
         str(row["match_key"]) for row in incoming_records
         if row.get("match_key") not in (None, "", "nan")
     })
-    # Legacy keys used only date + unaliased team labels. Query them during
-    # the transition so an upgraded row is reconciled instead of duplicated.
-    import re
-    import hashlib
+    # Legacy keys used date + provider display labels. Query every reviewed
+    # alias spelling so renamed provider labels can still upgrade old rows.
     legacy_match_keys = sorted({
-        hashlib.sha256(
-            f"{str(row.get('date'))[:10]}|"
-            f"{re.sub(r'[^a-z0-9]+', ' ', str(row.get('home_team') or '').lower()).strip()}|"
-            f"{re.sub(r'[^a-z0-9]+', ' ', str(row.get('away_team') or '').lower()).strip()}".encode()
-        ).hexdigest()
+        key
         for row in incoming_records
         if row.get("date") and row.get("home_team") and row.get("away_team")
+        for key in legacy_fixture_match_keys(
+            row.get("date"), row.get("home_team"), row.get("away_team")
+        )
     })
 
     with psycopg.connect(_database_url(), connect_timeout=20, application_name="kfi-fixture-ingest") as conn:
