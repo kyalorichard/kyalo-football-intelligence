@@ -570,8 +570,21 @@ def prediction_performance(conn=Depends(db_connection)):
 
     overall = evaluate_1x2(settled)
     valid_rows = [item for item in settled if valid_1x2(item)]
-    split = int(len(valid_rows) * 0.7)
-    holdout = evaluate_1x2(valid_rows[split:]) if len(valid_rows) - split else evaluate_1x2([])
+    # Keep forecasts generated in the same prediction cycle together; otherwise
+    # one batch could be split across development and holdout partitions.
+    generation_groups = {}
+    for item in valid_rows:
+        generation_key = str(item.get("generated_at_utc") or "unknown_generation_time")
+        generation_groups.setdefault(generation_key, []).append(item)
+    ordered_groups = list(generation_groups.values())
+    target_split = int(len(valid_rows) * 0.7)
+    cumulative = []
+    running = 0
+    for group in ordered_groups[:-1]:
+        running += len(group)
+        cumulative.append(running)
+    split = min(cumulative, key=lambda value: abs(value - target_split)) if cumulative else 0
+    holdout = evaluate_1x2(valid_rows[split:]) if split else evaluate_1x2([])
     market_stats = {}
 
     def evaluate_binary_market(items, actual_key, probability_key):
