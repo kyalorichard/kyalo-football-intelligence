@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 import secrets
 import sys
 import uuid
@@ -4680,6 +4681,11 @@ class ModelRollbackRequest(BaseModel):
     target_model_version: str
     comparison_id: str
     reason: str
+
+
+class AITeamAliasCreate(BaseModel):
+    alias_name: str
+    team_identity_key: str
 
 
 class ModelArtifactCreate(BaseModel):
