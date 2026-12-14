@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import pandas as pd
 
 from kfi import ai_pipeline
-from kfi.ai_intelligence import train_experimental_market_models
+from kfi.ai_intelligence import train_experimental_market_models\nfrom kfi.ai_pipeline import _publication_timestamp
 
 
 class FakeResponse:
@@ -14,7 +14,7 @@ class FakeResponse:
     content = b"""<?xml version="1.0"?>
     <rss><channel><item><title>Team A injury update</title>
     <description><![CDATA[Forward unavailable for the weekend fixture.]]></description>
-    <link>https://news.example.org/story/1</link></item></channel></rss>"""
+    <link>https://news.example.org/story/1</link><pubDate>Sun, 14 Dec 2026 08:00:00 GMT</pubDate></item></channel></rss>"""
 
     def raise_for_status(self):
         return None
@@ -80,3 +80,9 @@ def test_market_models_use_shared_chronological_holdout():
         if market["status"] == "research_only":
             assert market["holdout_rows"] == result["holdout_rows"]
             assert 0 <= market["brier_score"] <= 1
+
+
+def test_publication_timestamp_normalizes_atom_offsets_and_preserves_unknown_timezone():
+    assert _publication_timestamp("2026-12-14T08:00:00+03:00") == "2026-12-14T05:00:00+00:00"
+    assert _publication_timestamp("2026-12-14T08:00:00") is None
+    assert _publication_timestamp(None) is None
