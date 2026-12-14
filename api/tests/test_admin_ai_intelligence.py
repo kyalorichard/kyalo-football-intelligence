@@ -64,7 +64,8 @@ class ConfiguredAIAdminConnection:
                 "average_latency_ms": 412.5,
             }
         if "FROM kfi_ai_events" in self.query:
-            return {"events_total": 10, "events_with_source_evidence": 9,\n                    "exact_entity_matches": 7, "ambiguous_entities": 1, "entities_needing_review": 2}
+            return {"events_total": 10, "events_with_source_evidence": 9,
+                    "exact_entity_matches": 7, "ambiguous_entities": 1, "entities_needing_review": 2}
         if "FROM kfi_ml_experiment_runs" in self.query and "SELECT payload" in self.query:
             return {"payload": {"status": "research_only"}}
         return {"total": 4}
