@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase";
 
 type RecordData = Record<string, unknown>;
-type MatchResponse = { fixture: RecordData; prediction: RecordData | null; historical_intelligence?: RecordData | null };
+type MatchResponse = { fixture: RecordData; prediction: RecordData | null; historical_intelligence?: RecordData | null; match_statistics?: RecordData[] };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const pct = (value: unknown) => {
@@ -73,6 +73,16 @@ export default function MatchDetailPage() {
   const fixture = data?.fixture ?? {};
   const prediction = data?.prediction;
   const historical = data?.historical_intelligence ?? null;
+  const matchStatistics = Array.isArray(data?.match_statistics) ? data.match_statistics : [];
+  const statisticLabels: Record<string, string> = {
+    shots: "Shots", shots_on_target: "Shots on target", shots_off_target: "Shots off target",
+    corners: "Corners", fouls: "Fouls", yellow_cards: "Yellow cards",
+    red_cards: "Red cards", offsides: "Offsides", possession: "Possession",
+    saves: "Saves", passes: "Passes", pass_accuracy: "Pass accuracy",
+  };
+  const statisticKeys = Object.keys(statisticLabels).filter(key =>
+    matchStatistics.some(row => row[key] !== null && row[key] !== undefined)
+  );
   const historicalHome = historical?.home_team as RecordData | undefined;
   const historicalAway = historical?.away_team as RecordData | undefined;
   const headToHead = historical?.head_to_head as RecordData | undefined;
@@ -172,7 +182,17 @@ export default function MatchDetailPage() {
           {Array.isArray(historical.data_limitations) && historical.data_limitations.length > 0 ?
             <p className="fine">{(historical.data_limitations as unknown[]).map(String).join(" ")}</p> : null}
         </section> : null}
-        {!prediction ? <div className="empty"><h3>No published forecast for this match</h3><p>The fixture is in the catalogue, but KFI has not stored a prediction for it yet.</p></div> :
+        {matchStatistics.length > 0 && statisticKeys.length > 0 ? <section className="matchPanel">
+          <div className="eyebrow">MATCH STATISTICS</div><h3>Recorded match performance</h3>
+          <p className="fine">Statistics are shown only when the provider supplied observed values; missing metrics are not estimated.</p>
+          <div className="marketProbabilityGrid">
+            {statisticKeys.map(key => <div className="marketProbability" key={key}>
+              <span>{statisticLabels[key]}</span>
+              <strong>{String(matchStatistics[0]?.[key] ?? "—")} <span className="versus">–</span> {String(matchStatistics[1]?.[key] ?? "—")}</strong>
+            </div>)}
+          </div>
+        </section> : null}
+                {!prediction ? <div className="empty"><h3>No published forecast for this match</h3><p>The fixture is in the catalogue, but KFI has not stored a prediction for it yet.</p></div> :
           <>
             <section className="matchPanel predictionSnapshot" aria-labelledby="prediction-snapshot-title">
               <div className="matchPanelHead predictionSnapshotHead">
