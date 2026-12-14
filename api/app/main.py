@@ -2290,7 +2290,12 @@ def admin_create_ai_team_alias(
            VALUES (%s,%s,%s,%s,%s)""",
         (alias_key, alias_name, canonical_name, identity_key, admin.id),
     )
-    resolved = conn.execute(
+    event_table = conn.execute(
+        "SELECT to_regclass(%s) IS NOT NULL AS available", ("public.kfi_ai_events",)
+    ).fetchone()
+    resolved = []
+    if event_table and event_table["available"]:
+        resolved = conn.execute(
         """UPDATE kfi_ai_events
            SET payload = jsonb_set(
                jsonb_set(
@@ -2304,7 +2309,7 @@ def admin_create_ai_team_alias(
              AND payload->>'entity_resolution_status' IN ('ambiguous','needs_review')
            RETURNING record_key""",
         (canonical_name, canonical_name, identity_key, alias_key),
-    ).fetchall()
+        ).fetchall()
     _admin_audit(
         conn, admin, "ai.team_alias_created", "ai_team_alias", alias_key,
         {"canonical_team_name": canonical_name, "team_identity_key": identity_key,
