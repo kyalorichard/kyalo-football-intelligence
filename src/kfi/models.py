@@ -336,6 +336,7 @@ def predict_match(fixture: dict, history: pd.DataFrame,
     result = {
         **fixture, "home_xg_model": round(home_rate, 3), "away_xg_model": round(away_rate, 3),
         "home_win": home_win, "draw": draw, "away_win": away_win,
+        "probability_uncertainty": distribution_uncertainty,
         **over_lines, **under_lines,
         "over_1_5": over15, "over_2_5": over25, "over_3_5": over35,
         "under_2_5": 1-over25, "under_3_5": 1-over35, "btts_yes": btts, "btts_no": 1-btts,
