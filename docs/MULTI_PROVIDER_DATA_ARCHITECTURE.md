@@ -87,3 +87,6 @@ Unit tests cover OpenFootball and football-data.org normalisation, null score ha
 ### Dataset-level catalogue import outcomes
 
 OpenFootball catalogue runs retain one outcome per requested dataset in the provider-run JSONB telemetry. Outcomes distinguish `loaded`, `missing` (upstream 404), `empty`, `download_failed`, and `parse_failed`, including the season, competition code, source URL, fixture count, and a safe error class where relevant. The Coverage API overlays the latest recorded outcome on the independent stored-provenance count; historical fixture representation and the latest run result are intentionally shown as separate measurements. The telemetry stores complete JSON rather than truncating a serialized JSON string, which could otherwise corrupt the JSON document.
+
+
+The Coverage API also returns aggregate counts for each latest-run outcome. The Coverage page exposes independent search, season, and outcome filters so operators can isolate missing or failed datasets without affecting the competition inventory filters.
