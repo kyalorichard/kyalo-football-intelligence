@@ -345,7 +345,7 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
         elapsed_ms = round((time.monotonic() - started) * 1000, 2)
         if not isinstance(body, dict):
             return {"status": "invalid_response", "events": [], "model": model,
-                    "usage": {}, "latency_ms": elapsed_ms}
+                    "prompt_version": GPT_PROMPT_VERSION, "usage": {}, "latency_ms": elapsed_ms}
         usage_raw = body.get("usage")
         usage_raw = usage_raw if isinstance(usage_raw, dict) else {}
         usage = {
@@ -361,16 +361,16 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
                         break
         if not output_text:
             return {"status": "invalid_response", "events": [], "model": model,
-                    "usage": usage, "latency_ms": elapsed_ms}
+                    "prompt_version": GPT_PROMPT_VERSION, "usage": usage, "latency_ms": elapsed_ms}
         result = json.loads(output_text)
         if not isinstance(result, dict):
             return {"status": "invalid_response", "events": [], "model": model,
                     "usage": usage, "latency_ms": elapsed_ms}
-        return {"status": "ok", "model": model, "usage": usage,
+        return {"status": "ok", "model": model, "prompt_version": GPT_PROMPT_VERSION, "usage": usage,
                 "latency_ms": elapsed_ms, **result}
     except (requests.RequestException, ValueError, TypeError) as exc:
         return {"status": "unavailable", "reason": str(exc)[:300], "events": [],
-                "model": model,
+                "model": model, "prompt_version": GPT_PROMPT_VERSION,
                 "latency_ms": round((time.monotonic() - started) * 1000, 2)}
 
 
