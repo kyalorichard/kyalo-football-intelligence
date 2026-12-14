@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pandas as pd
 
-from kfi import ai_pipeline
+from kfi import ai_pipeline, ai_intelligence
 from kfi.ai_intelligence import train_experimental_market_models\nfrom kfi.ai_pipeline import _publication_timestamp
 
 
@@ -139,3 +139,57 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
     assert event["published_at_utc"] == item["published_at_utc"]
     assert event["retrieved_at_utc"] == item["retrieved_at_utc"]
     assert event["source_url"] == item["article_url"]
+
+
+def test_gpt_extraction_returns_token_usage_latency_and_strict_schema(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("KFI_OPENAI_MODEL", "test-model")
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "output_text": '{"summary":"Source reports a player absence.","events":[],"limitations":[]}',
+                "usage": {"input_tokens": 100, "output_tokens": 25, "total_tokens": 125},
+            }
+
+    calls = []
+    monkeypatch.setattr(ai_intelligence.requests, "post", lambda *args, **kwargs: (calls.append((args, kwargs)) or Response()))
+    ticks = iter([10.0, 10.25])
+    monkeypatch.setattr(ai_intelligence.time, "monotonic", lambda: next(ticks))
+
+    result = ai_intelligence.extract_match_context(
+        "A source reports a player absence.", {"source_url": "https://news.example.org/story/1"}
+    )
+
+    assert result["status"] == "ok"
+    assert result["model"] == "test-model"
+    assert result["usage"]["total_tokens"] == 125
+    assert result["latency_ms"] == 250.0
+    request = calls[0][1]
+    assert request["timeout"] == (5, 35)
+    assert request["json"]["text"]["format"]["strict"] is True
+    assert "untrusted evidence" in request["json"]["input"][0]["content"][0]["text"]
+
+
+def test_gpt_extraction_fails_closed_on_non_object_response(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return ["not", "an", "object"]
+
+    monkeypatch.setattr(ai_intelligence.requests, "post", lambda *args, **kwargs: Response())
+    ticks = iter([1.0, 1.1])
+    monkeypatch.setattr(ai_intelligence.time, "monotonic", lambda: next(ticks))
+
+    result = ai_intelligence.extract_match_context("Evidence text")
+
+    assert result["status"] == "invalid_response"
+    assert result["events"] == []
+    assert result["latency_ms"] == 100.0
