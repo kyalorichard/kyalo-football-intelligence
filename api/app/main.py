@@ -339,6 +339,24 @@ def coverage(conn=Depends(db_connection)):
            FROM kfi_fixtures
            GROUP BY 1, 2, 3 ORDER BY country, competition, season"""
     ).fetchall()
+    provider_table = conn.execute(
+        "SELECT to_regclass('public.kfi_provider_runs') AS table_name"
+    ).fetchone()
+    provider_rows = []
+    if provider_table and provider_table.get("table_name"):
+        provider_rows = conn.execute(
+            """SELECT provider,
+                      COUNT(*) AS runs,
+                      COUNT(*) FILTER (WHERE status = 'success') AS successful_runs,
+                      COUNT(*) FILTER (WHERE status = 'partial') AS partial_runs,
+                      COUNT(*) FILTER (WHERE status = 'failed') AS failed_runs,
+                      MAX(finished_at) AS last_finished_at,
+                      (ARRAY_AGG(status ORDER BY finished_at DESC))[1] AS latest_status,
+                      (ARRAY_AGG(error_summary ORDER BY finished_at DESC)
+                         FILTER (WHERE error_summary IS NOT NULL))[1] AS latest_error
+               FROM kfi_provider_runs
+               GROUP BY provider ORDER BY provider"""
+        ).fetchall()
     source_rows = conn.execute(
         """SELECT source, COUNT(*) AS fixtures
            FROM kfi_fixtures
@@ -378,6 +396,16 @@ def coverage(conn=Depends(db_connection)):
              "season": row["season"], "fixtures": int(row["fixtures"])}
             for row in season_rows
         ],
+        "provider_health": [
+            {"provider": row["provider"], "runs": int(row["runs"]),
+             "successful_runs": int(row["successful_runs"]),
+             "partial_runs": int(row["partial_runs"]), "failed_runs": int(row["failed_runs"]),
+             "last_finished_at": row["last_finished_at"].isoformat()
+                 if row["last_finished_at"] else None,
+             "latest_status": row["latest_status"], "latest_error": row["latest_error"]}
+            for row in provider_rows
+        ],
+        "provider_health_available": bool(provider_table and provider_table.get("table_name")),
         "coverage_note": "Counts describe records currently stored in KFI. They do not represent all competitions available worldwide or prove provider uptime."
     }
 
