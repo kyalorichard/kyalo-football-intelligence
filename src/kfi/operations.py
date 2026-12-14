@@ -111,6 +111,6 @@ def record_provider_run(provider: str, operation: str, status: str, started_at,
                     VALUES (%s,%s,%s,%s,NOW(),%s,%s,%s,%s::jsonb)
                 """, (provider, operation, status, started_at, max(0, int(duration_ms)),
                       max(0, int(fixtures_returned)), safe_error,
-                      json.dumps(details or {}, default=str)[:12000]))
+                      json.dumps(details or {}, default=str)))
     except Exception:
         LOG.exception("Could not persist provider telemetry for %s", provider)
