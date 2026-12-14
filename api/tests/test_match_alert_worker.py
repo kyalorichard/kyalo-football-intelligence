@@ -1,4 +1,6 @@
-from scripts.match_alert_worker import _entity_keys, _notify
+from datetime import datetime, timezone
+
+from scripts.match_alert_worker import _entity_keys, _notify, _quiet_until
 
 
 def test_alert_matching_uses_team_and_competition_identifiers():
@@ -43,3 +45,25 @@ def test_notification_dispatch_does_not_write_when_all_channels_disabled():
     )
     assert created is False
     assert conn.calls == []
+
+
+def test_quiet_hours_defer_overnight_alert_until_local_morning():
+    user = {
+        "quiet_hours_enabled": True,
+        "quiet_hours_start": "22:00",
+        "quiet_hours_end": "07:00",
+        "timezone": "Africa/Nairobi",
+    }
+    now = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc)
+    assert _quiet_until(user, now) == datetime(2026, 12, 15, 4, 0, tzinfo=timezone.utc)
+
+
+def test_quiet_hours_do_not_defer_during_allowed_local_period():
+    user = {
+        "quiet_hours_enabled": True,
+        "quiet_hours_start": "22:00",
+        "quiet_hours_end": "07:00",
+        "timezone": "Africa/Nairobi",
+    }
+    now = datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc)
+    assert _quiet_until(user, now) is None
