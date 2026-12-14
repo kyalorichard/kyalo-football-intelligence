@@ -214,6 +214,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P2 — Frontend and administrator integration
 - [ ] Complete responsive UX and navigation review.
 - [ ] Complete fixtures, match, prediction, performance and coverage workflows.
+- [x] Add season filtering and bounded pagination to fixture discovery; expose season facets by country/competition; add a market-specific chronological goals/BTTS evaluation view; retain a strict public-versus-subscriber prediction allowlist and link public users to the advanced member centre. Live data and browser acceptance remain outstanding.
 - [x] Customer watchlist API and account preferences page implemented for saved teams/competitions.
 - [x] Subscriber saved-prediction history implemented with owner-scoped API endpoints and save/remove controls in the Premium Prediction Centre.
 - [x] Persisted alert preferences implemented, including match, prediction, settlement, channel and quiet-hour settings.
@@ -316,11 +317,11 @@ A module is complete only when:
 
 ## Model artifact and serving integration status
 
-- Migration 020 adds immutable ONNX artifact storage and serving audit records.
+- Migration 023 adds immutable ONNX artifact storage and serving audit records.
 - Super-admin API stages an artifact only when its SHA-256 matches the uploaded bytes, ONNX graph validation passes, and the artifact is linked to the completed experiment for the same candidate/approved registry model version and market.
 - Artifacts are capped at 20 MiB and are listed as metadata; the binary is never returned by the listing API.
 - Staging is not serving activation. Production forecast generation continues to use the existing `predict_match` engine. The next integration step is a market-specific ONNX inference adapter, explicit serving-pointer activation, and serving rollback with end-to-end inference tests.
-- Migration 020 must be applied to the target database before artifact endpoints are operational.
+- Migration 023 must be applied to the target database before artifact endpoints are operational.
 
 
 ## 10. Integrated milestone M6 — Production Intelligence and Platform Readiness
