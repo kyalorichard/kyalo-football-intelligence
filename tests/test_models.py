@@ -218,6 +218,25 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(summary.empty)
         self.assertTrue(forecasts.empty)
 
+    def test_walk_forward_windows_keep_simultaneous_kickoff_cohorts_intact(self):
+        frame = self.history.copy()
+        frame.loc[frame.index[-4:], "date"] = frame.loc[frame.index[-1], "date"]
+
+        summary, forecasts, error = walk_forward_model_comparison(
+            frame, max_test=2, minimum_train=30
+        )
+        self.assertIsNone(error)
+        self.assertEqual(forecasts["fixture_id"].nunique(), 4)
+        self.assertTrue((summary["n_test"] == 4).all())
+        self.assertEqual(forecasts.groupby("model")["fixture_id"].nunique().nunique(), 1)
+
+        market_summary, market_forecasts, market_error = walk_forward_market_backtest(
+            frame, max_test=2, minimum_train=30
+        )
+        self.assertIsNone(market_error)
+        self.assertTrue((market_summary["n_test"] == 4).all())
+        self.assertTrue((market_forecasts.groupby("market")["fixture_id"].nunique() == 4).all())
+
     def test_reliability_table_has_one_vs_rest_rows(self):
         _, forecasts, _ = walk_forward_model_comparison(
             self.history, max_test=20, minimum_train=20
