@@ -246,3 +246,12 @@ A module is complete only when:
 8. Documentation and operational ownership are updated.
 
 **Status convention:** Implemented = code exists; Integrated = frontend/API/database path is connected; Validated = automated and workflow tests pass; Production-ready = deployed configuration, monitoring, security and recovery have been accepted.
+
+## AI & machine-learning intelligence (research foundation)
+- Added `src/kfi/ai_intelligence.py` for permitted-source metadata, leakage-safe team-form features, chronological training-frame construction, an experimental HistGradientBoosting 1X2 research model, and optional evidence-bounded OpenAI Responses API enrichment.
+- Added the operations-admin read-only endpoint `GET /v1/admin/ai-intelligence` and the corresponding Platform Operations Centre registry/configuration panel.
+- OpenFootball CC0 remains the default historical dataset source; token/licensed providers and permitted official news sources are optional. The registry never returns secrets.
+- GPT requires server-side `OPENAI_API_KEY` and supplied source evidence; it is not a web crawler or a replacement for statistical forecasts.
+- The experimental classifier is research-only, uses a chronological holdout and cannot promote itself. The existing Poisson/Elo/Dixon–Coles baseline remains the production fallback.
+- Added tests for leakage-aware features, training-frame ordering, secret-safe source registry, optional GPT behaviour and the admin endpoint.
+- No historical backfill, scheduled scrape, live model training, calibration, production promotion, deployment or merge to `main` was performed.
