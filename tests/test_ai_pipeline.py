@@ -6,7 +6,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import pandas as pd
 
 from kfi import ai_pipeline, ai_intelligence
-from kfi.ai_intelligence import train_experimental_market_models\nfrom kfi.ai_pipeline import _publication_timestamp
+from kfi.ai_intelligence import train_experimental_market_models
+from kfi.ai_pipeline import _publication_timestamp
 
 
 class FakeResponse:
