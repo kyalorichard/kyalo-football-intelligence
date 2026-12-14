@@ -294,3 +294,13 @@ A module is complete only when:
 - [x] Fail-closed sample/class checks and explicit research-only, no-promotion status.
 - [ ] Execute Python/API/TypeScript test suites in CI and validate the endpoint against a sufficiently populated staging fixture catalogue.
 - [ ] Governance review and independent approval before any production calibration or model promotion.
+
+
+### Model governance contracts (December 2026)
+
+- [x] Same-cohort champion/challenger comparison with Brier, log-loss, and minimum-sample gates.
+- [x] Explicit model lifecycle transition policy and approval actor/timestamp validation.
+- [x] Production transition blocked unless calibration is passed or formally waived with audit.
+- [ ] Persist registry transitions and audit events atomically in the deployed database.
+- [ ] Add administrator review/approval screens and role-specific permissions.
+- [ ] Run model governance and calibration regression suites in CI before operational use.
