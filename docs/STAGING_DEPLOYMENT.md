@@ -145,3 +145,17 @@ After applying migrations 001–024 and confirming `/ready`:
 4. Persist research-only market experiments only after setting `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true`, and passing `--confirm-staging`. Verify deterministic experiment IDs and holdout windows in `kfi_model_experiments`.
 5. Configure only permitted HTTPS RSS/Atom feeds with an explicit hostname allowlist. Run the opt-in AI cycle in staging, then verify source-linked event records and the Match Centre `/intelligence` endpoint. Do not treat extracted reports as verified facts.
 6. Verify that no research experiment or staged ONNX artifact changes the active prediction engine. The serving pointer remains metadata until a separately tested inference adapter is delivered.
+
+
+### Consolidated release audit
+
+After applying migrations, importing the staging fixture catalogue and running the required staging workflows, run:
+
+```bash
+KFI_ENVIRONMENT=staging DATABASE_URL="$KFI_STAGING_DATABASE_URL" PYTHONPATH=api:. \
+  python api/scripts/audit_staging_release.py
+```
+
+This is read-only. It reports schema completeness, data volumes, recovery campaigns/checkpoints, feature missingness and temporal source-lineage status, experiment manifests, model artifact/serving-pointer state, stored AI events and payment configuration. It does not mutate staging data.
+
+Alternatively, run the manual GitHub Actions workflow **KFI staging release acceptance audit** from `development`. It requires the GitHub secret `KFI_STAGING_DATABASE_URL` and stores the JSON report as a workflow artifact. Never point this workflow at production.
