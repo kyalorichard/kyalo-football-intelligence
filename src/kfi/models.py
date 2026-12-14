@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 
-MODEL_VERSION = "kfi-poisson-elo-dc-v1"
+MODEL_VERSION = "kfi-poisson-elo-dc-v2-venue"
 MODEL_CALIBRATION_STATUS = "uncalibrated_research_baseline"
 
 
@@ -131,6 +131,12 @@ def calculate_elo_ratings(history: pd.DataFrame, k_factor: float = 20.0,
 def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
                     as_of=None, half_life_days: float = 365.0,
                     use_elo: bool = True, strength_prior: float = 5.0):
+    """Estimate fixture goal rates from recency-weighted overall and venue form.
+
+    Venue-specific attack/defence rates are shrunk toward each team's overall
+    rates. This prevents a handful of home/away observations dominating the
+    forecast while still recognising venue effects.
+    """
     required = {"home_id", "away_id", "home_goals", "away_goals"}
     if history.empty or not required.issubset(history.columns):
         return 1.35, 1.15
@@ -138,25 +144,64 @@ def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
     if h.empty:
         return 1.35, 1.15
 
+    for column in ("home_id", "away_id", "home_goals", "away_goals"):
+        h[column] = pd.to_numeric(h[column], errors="coerce")
+    h = h.dropna(subset=list(required))
+    if h.empty:
+        return 1.35, 1.15
+
     weights = _date_weights(h, as_of=as_of, half_life_days=half_life_days)
     league_home = _weighted_shrunk_mean(h["home_goals"], weights, 1.35, strength=2.0)
     league_away = _weighted_shrunk_mean(h["away_goals"], weights, 1.15, strength=2.0)
     baseline = max(0.1, (league_home + league_away) / 2.0)
+    prior = max(0.0, float(strength_prior))
 
-    def team_rates(team_id):
-        hm = h["home_id"].to_numpy() == team_id
-        aw = h["away_id"].to_numpy() == team_id
-        team_scored = np.concatenate([h.loc[hm, "home_goals"].to_numpy(dtype=float),
-                                      h.loc[aw, "away_goals"].to_numpy(dtype=float)])
-        team_conceded = np.concatenate([h.loc[hm, "away_goals"].to_numpy(dtype=float),
-                                        h.loc[aw, "home_goals"].to_numpy(dtype=float)])
-        team_weights = np.concatenate([weights[hm], weights[aw]])
-        attack = _weighted_shrunk_mean(team_scored, team_weights, baseline, strength=strength_prior) / baseline
-        defence = _weighted_shrunk_mean(team_conceded, team_weights, baseline, strength=strength_prior) / baseline
+    def team_rates(team_id, venue):
+        home_rows = h["home_id"].to_numpy() == team_id
+        away_rows = h["away_id"].to_numpy() == team_id
+        all_scored = np.concatenate([
+            h.loc[home_rows, "home_goals"].to_numpy(dtype=float),
+            h.loc[away_rows, "away_goals"].to_numpy(dtype=float),
+        ])
+        all_conceded = np.concatenate([
+            h.loc[home_rows, "away_goals"].to_numpy(dtype=float),
+            h.loc[away_rows, "home_goals"].to_numpy(dtype=float),
+        ])
+        all_weights = np.concatenate([weights[home_rows], weights[away_rows]])
+        overall_attack = _weighted_shrunk_mean(
+            all_scored, all_weights, baseline, strength=prior
+        ) / baseline
+        overall_defence = _weighted_shrunk_mean(
+            all_conceded, all_weights, baseline, strength=prior
+        ) / baseline
+
+        selected = home_rows if venue == "home" else away_rows
+        scored_column = "home_goals" if venue == "home" else "away_goals"
+        conceded_column = "away_goals" if venue == "home" else "home_goals"
+        venue_scored = h.loc[selected, scored_column].to_numpy(dtype=float)
+        venue_conceded = h.loc[selected, conceded_column].to_numpy(dtype=float)
+        venue_weights = weights[selected]
+        venue_prior = league_home if venue == "home" else league_away
+        conceded_prior = league_away if venue == "home" else league_home
+        venue_attack = _weighted_shrunk_mean(
+            venue_scored, venue_weights, venue_prior, strength=prior
+        ) / max(venue_prior, 0.1)
+        venue_defence = _weighted_shrunk_mean(
+            venue_conceded, venue_weights, conceded_prior, strength=prior
+        ) / max(conceded_prior, 0.1)
+
+        # Weighted sample size controls how quickly venue estimates replace
+        # the more stable all-venue estimate.
+        effective_n = float(venue_weights.sum())
+        blend = effective_n / (effective_n + max(prior, 1e-9))
+        if prior == 0:
+            blend = 1.0 if effective_n > 0 else 0.0
+        attack = (1.0 - blend) * overall_attack + blend * venue_attack
+        defence = (1.0 - blend) * overall_defence + blend * venue_defence
         return attack, defence
 
-    home_attack, home_defence = team_rates(home_id)
-    away_attack, away_defence = team_rates(away_id)
+    home_attack, home_defence = team_rates(home_id, "home")
+    away_attack, away_defence = team_rates(away_id, "away")
     home_rate = league_home * home_attack * away_defence
     away_rate = league_away * away_attack * home_defence
 
@@ -169,7 +214,6 @@ def team_goal_rates(history: pd.DataFrame, home_id: int, away_id: int,
 
     return (float(np.clip(home_rate, 0.15, 4.5)),
             float(np.clip(away_rate, 0.15, 4.5)))
-
 
 def apply_dixon_coles(matrix: np.ndarray, home_rate: float,
                       away_rate: float, rho: float = -0.05) -> np.ndarray:
