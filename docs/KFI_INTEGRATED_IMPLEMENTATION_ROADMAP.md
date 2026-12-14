@@ -60,7 +60,7 @@ The existing OpenFootball, football-data.org and opt-in API-Football adapters, s
 - Historical recovery planner by provider × country × competition × season × dataset, with dry-run, bounded execution, resumability and idempotent upserts.
 - Provenance lineage from raw provider response through normalized fixture/result, canonical identity, feature row and prediction.
 - Coverage monitoring for expected versus observed fixtures, missing seasons/datasets, empty datasets, failed imports, stale sources and conflicting provider records.
-- Actionable operational alerts for provider failure, quota exhaustion, stale data and coverage regression.
+- Visible actionable health states for provider failure, partial runs and stale data, with machine-readable alert reasons; external alert delivery and quota-exhaustion notifications remain follow-on work.
 - Explicit licence and source attribution metadata before data is exposed commercially.
 
 ### WP1 acceptance
@@ -68,7 +68,8 @@ The existing OpenFootball, football-data.org and opt-in API-Football adapters, s
 - [ ] Repeat imports are idempotent and resumable.
 - [ ] Raw/source provenance survives normalization and reconciliation.
 - [ ] Coverage metrics distinguish unavailable, missing, empty, failed and not-yet-expected datasets.
-- [ ] Provider freshness and quota thresholds are configurable and produce actionable alerts.
+- [x] Provider freshness thresholds are configurable per source and visible health alerts distinguish failed, partial, stale, healthy and unknown states.
+- [ ] Quota exhaustion and coverage-regression alerts are delivered to an external operations channel.
 - [ ] Historical recovery cannot accidentally target production without explicit authorization.
 - [ ] Live coverage is measured and reported; no unsupported claim of worldwide completeness.
 
