@@ -138,7 +138,7 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         def fake_load(url):
             if url == urls[2]:
                 return {}, None
-            return payload, None
+            return payload
 
         def fake_rows(data, url):
             if url == urls[1]:
