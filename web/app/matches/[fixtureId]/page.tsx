@@ -50,6 +50,15 @@ export default function MatchDetailPage() {
         if (!response.ok) throw new Error(body.detail ?? "Match details are unavailable.");
         if (active) setData(body);
         try {
+          const intelligenceResponse = await fetch(`${base}/v1/matches/${encodeURIComponent(fixtureId)}/intelligence`);
+          if (intelligenceResponse.ok) {
+            const intelligenceBody = await intelligenceResponse.json();
+            if (active) setMatchAI(intelligenceBody);
+          }
+        } catch {
+          // Optional AI evidence must not block the base Match Centre.
+        }
+        try {
           const { data: sessionData } = await supabaseBrowser().auth.getSession();
           const token = sessionData.session?.access_token;
           if (token) {
