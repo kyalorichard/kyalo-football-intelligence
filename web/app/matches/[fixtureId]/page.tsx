@@ -143,9 +143,9 @@ export default function MatchDetailPage() {
                   <div className="historicalFormRow historicalFormHeader"><span>Window</span><span>W-D-L</span><span>Pts/Match</span><span>GF–GA</span></div>
                   {formWindows.map((window) => <div className="historicalFormRow" key={window}>
                     <span>Last {window}</span>
-                    <strong>{formMetric(team, window, "wins")}-{formMetric(team, window, "draws")}-{formMetric(team, window, "losses")}</strong>
-                    <strong>{formMetric(team, window, "points_per_match")}</strong>
-                    <strong>{formMetric(team, window, "goals_for")}–{formMetric(team, window, "goals_against")}</strong>
+                    <strong>{text(formMetric(team, window, "wins"))}-{text(formMetric(team, window, "draws"))}-{text(formMetric(team, window, "losses"))}</strong>
+                    <strong>{text(formMetric(team, window, "points_per_match"))}</strong>
+                    <strong>{text(formMetric(team, window, "goals_for"))}–{text(formMetric(team, window, "goals_against"))}</strong>
                   </div>)}
                 </div>
                 <div className="historicalVenueGrid">
