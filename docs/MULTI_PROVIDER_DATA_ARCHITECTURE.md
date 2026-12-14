@@ -90,3 +90,15 @@ OpenFootball catalogue runs retain one outcome per requested dataset in the prov
 
 
 The Coverage API also returns aggregate counts for each latest-run outcome. The Coverage page exposes independent search, season, and outcome filters so operators can isolate missing or failed datasets without affecting the competition inventory filters.
+
+
+## Provider freshness SLAs and health alerts
+
+The Coverage API resolves a provider-specific freshness threshold from the optional backend-only `KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON` setting. Provider names are normalized to the source-registry keys (for example, `football-data.org` maps to `football_data_org`). When no valid provider-specific threshold is configured, `KFI_PROVIDER_STALE_AFTER_HOURS` is used (default: 36 hours).
+
+Each provider health row now includes:
+- `freshness_sla_hours` and `freshness_status` (`fresh`, `stale`, or `unknown`).
+- `alert_status`: `critical` for a latest failed run, `warning` for a latest partial run or stale data, `healthy` for a fresh latest successful run, otherwise `unknown`.
+- `alert_reasons` with machine-readable causes.
+
+The latest error field now belongs to the latest provider run. An older failure is not shown as the error for a newer successful run. These are visible operational alerts in the Coverage interface; external email/SMS delivery is not claimed by this change.
