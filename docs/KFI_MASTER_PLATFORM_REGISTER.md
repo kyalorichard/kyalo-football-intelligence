@@ -189,6 +189,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 
 ### P1 — Data and prediction reliability
 - [x] Season-by-competition coverage matrix and actual season count display implemented in API and Coverage page; CI and live-catalogue validation pending.
+- [x] Extend fixture search API with a season predicate while retaining bounded limit/offset pagination and total counts; expose represented season facets per country/competition; add season filter, page-size selection, result-range display and previous/next controls to the Fixtures Explorer. API regression tests cover filter parameterization, pagination and date validation; live catalogue/browser acceptance remains pending.
 - [x] Dataset-level expected-versus-represented audit added to `/v1/coverage` and the Coverage page, using configured OpenFootball dataset URLs and stored fixture provenance.
 - [x] Persist per-dataset latest-run outcomes (`loaded`, `missing`, `empty`, `download_failed`, `parse_failed`) in provider-run JSONB telemetry; expose aggregate outcome counts and independent season/outcome/search filters in the Coverage page.
 - [x] Add regression coverage for explicit HTTP 404 detection, malformed catalogue configuration, latest-run outcome mapping and outcome-count aggregation. Latest CI checks are running; live catalogue refresh and actual coverage measurements remain pending.
