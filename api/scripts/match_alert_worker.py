@@ -279,7 +279,7 @@ def process_prediction_updates(conn) -> int:
 
 def process_settlement_corrections(conn) -> int:
     exists = conn.execute(
-        "SELECT to_regclass('public.kfi_settlement_history') AS table_name"
+        "SELECT to_regclass('kfi_settlement_history') AS table_name"
     ).fetchone()
     if not exists or not exists.get("table_name"):
         return 0
