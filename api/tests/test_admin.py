@@ -113,3 +113,30 @@ def test_service_in_maintenance_is_blocked_before_subscription_lookup():
     with pytest.raises(HTTPException) as exc:
         dependency(user=user, conn=conn)
     assert exc.value.status_code == 503
+
+
+def test_data_freshness_classifies_missing_fresh_and_stale_timestamps():
+    from datetime import datetime, timedelta, timezone
+    from app.main import _data_freshness
+
+    now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    fresh = _data_freshness(now - timedelta(hours=3), now)
+    stale = _data_freshness(now - timedelta(hours=10), now)
+    unknown = _data_freshness(None, now)
+
+    assert fresh["status"] == "fresh"
+    assert fresh["age_hours"] == 3.0
+    assert stale["status"] == "stale"
+    assert stale["age_hours"] == 10.0
+    assert unknown["status"] == "unknown"
+    assert unknown["last_updated"] is None
+
+
+def test_data_freshness_does_not_report_future_timestamp_as_negative_age():
+    from datetime import datetime, timedelta, timezone
+    from app.main import _data_freshness
+
+    now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    result = _data_freshness(now + timedelta(minutes=5), now)
+    assert result["status"] == "fresh"
+    assert result["age_hours"] == 0.0
