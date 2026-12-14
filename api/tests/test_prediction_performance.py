@@ -117,9 +117,9 @@ def test_backtest_endpoint_returns_walk_forward_and_paired_model_results(monkeyp
             "period_end": pd.Timestamp("2025-01-02", tz="UTC"),
         }])
         forecasts = pd.DataFrame([
-            {"model": "Model A", "fixture_id": 1, "date": pd.Timestamp("2025-01-01", tz="UTC"),
+            {"model": "Model A", "fixture_id": 1, "league_id": 39, "date": pd.Timestamp("2025-01-01", tz="UTC"),
              "brier": 0.2, "log_loss": 0.6, "correct": 1},
-            {"model": "Model B", "fixture_id": 1, "date": pd.Timestamp("2025-01-01", tz="UTC"),
+            {"model": "Model B", "fixture_id": 1, "league_id": 39, "date": pd.Timestamp("2025-01-01", tz="UTC"),
              "brier": 0.3, "log_loss": 0.7, "correct": 0},
         ])
         return summary, forecasts, None
@@ -138,6 +138,9 @@ def test_backtest_endpoint_returns_walk_forward_and_paired_model_results(monkeyp
     assert result["evaluated_fixtures"] == 1
     assert result["models"][0]["model"] == "Model A"
     assert result["paired_comparisons"][0]["n_paired"] == 1
+    assert len(result["competition_models"]) == 2
+    assert {row["league_id"] for row in result["competition_models"]} == {"39"}
+    assert all(row["sample_status"] == "descriptive_only" for row in result["competition_models"])
     assert len(result["sample_forecasts"]) == 2
 
 
