@@ -1762,6 +1762,33 @@ def admin_football_integrity(
     return checks
 
 
+
+@app.get("/v1/admin/ai-intelligence")
+def admin_ai_intelligence(
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+):
+    """Read-only AI configuration, permitted-source registry and research status."""
+    from kfi.ai_intelligence import source_registry
+    sources = source_registry()
+    return {
+        "status": "configured" if any(item["enabled"] for item in sources) else "not_configured",
+        "openai": {
+            "configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
+            "model": os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini"),
+            "role": "evidence-bounded enrichment; never the statistical prediction engine",
+        },
+        "experimental_models": [{
+            "key": "hist_gradient_1x2",
+            "status": "research_only",
+            "promotion_eligible": False,
+            "features": 10,
+            "validation": "chronological holdout",
+        }],
+        "sources": sources,
+        "production_fallback": "kfi-poisson-elo-dc-v2-venue",
+        "note": "Read-only configuration view. No scraping job, model training, data write or production promotion is triggered.",
+    }
+
 @app.get("/v1/admin/identity-review")
 def admin_identity_review(
     admin: UserContext = Depends(require_admin_roles("operations_admin")),
