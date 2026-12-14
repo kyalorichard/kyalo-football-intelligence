@@ -2072,7 +2072,8 @@ def admin_ai_intelligence(
         "extraction_succeeded": 0, "extraction_failed": 0,
         "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
         "average_latency_ms": None, "events_total": 0,
-        "events_with_source_evidence": 0, "source_link_coverage_pct": None,\n        "exact_entity_matches": 0, "ambiguous_entities": 0, "entities_needing_review": 0,
+        "events_with_source_evidence": 0, "source_link_coverage_pct": None,
+        "exact_entity_matches": 0, "ambiguous_entities": 0, "entities_needing_review": 0,
     }
     if table_state["kfi_ai_news_evidence"]:
         usage_row = conn.execute(
