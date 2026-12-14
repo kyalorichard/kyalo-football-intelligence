@@ -36,6 +36,17 @@ def _pipeline_today(timezone_name: str, now: datetime | None = None) -> date:
 
 
 @tracked_operation("prediction_cycle")
+def run_ai_intelligence_stage():
+    """Run opt-in AI enrichment and market-model research without changing forecasts."""
+    from .ai_pipeline import run_ai_intelligence_cycle
+    return run_ai_intelligence_cycle()
+
+
+@tracked_operation("ai_intelligence_cycle")
+def tracked_ai_intelligence_stage():
+    return run_ai_intelligence_stage()
+
+
 def run_prediction_stage():
     """Reconcile completed forecasts and generate eligible upcoming forecasts."""
     report = run_prediction_cycle()
@@ -161,6 +172,20 @@ def daily_pipeline():
         LOG.exception("Prediction generation failed after fixture refresh")
         raise RuntimeError("Fixture refresh completed, but prediction generation failed.") from exc
 
+    ai_report = {"status": "disabled"}
+    ai_enabled = any(
+        os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
+        for name in ("KFI_NEWS_ENRICHMENT_ENABLED", "KFI_ML_RESEARCH_ENABLED")
+    )
+    if ai_enabled:
+        try:
+            ai_report = run_ai_intelligence_stage()
+            LOG.info("AI intelligence cycle completed: news=%s models=%s",
+                     ai_report.get("news", {}).get("status"),
+                     ai_report.get("models", {}).get("status"))
+        except Exception:
+            LOG.exception("Optional AI intelligence stage failed; production forecasts remain unchanged")
+            ai_report = {"status": "failed", "production_model_unchanged": True}
     LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
     return {
         "records_processed": int(total),
@@ -174,6 +199,7 @@ def daily_pipeline():
         },
         "date_sync": {"fixtures_retrieved": int(total), "days_attempted": days_ahead + 1},
         "prediction_cycle": "completed",
+        "ai_intelligence": ai_report,
     }
 
 
