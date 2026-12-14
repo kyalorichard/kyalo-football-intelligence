@@ -1180,10 +1180,11 @@ def prediction_backtest(
             minimum_test_rows=max(2, min(max_test, 40)),
         )
         return {
+            **research,
             "available": research.get("status") == "research_only",
             "evaluation": evaluation,
+            "research_evaluation": research.get("evaluation"),
             "message": research.get("note") or research.get("reason") or research.get("status", "No eligible calibration evaluation."),
-            **research,
             "completed_catalogue_rows": len(completed),
             "usable_completed_fixtures": len(usable),
             "competition_filter": competition,
