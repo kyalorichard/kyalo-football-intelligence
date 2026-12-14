@@ -80,12 +80,12 @@ def fetch_permitted_news_feeds(session=None, maximum_feeds: int = 5, maximum_ite
             for entry in entries:
                 if len(items) >= maximum_items:
                     break
-                title = _plain_text(entry.findtext("title") or "")
+                title = _plain_text(entry.findtext("title") or entry.findtext("{*}title") or "")
                 summary = _plain_text(
                     entry.findtext("description") or entry.findtext("{*}summary")
                     or entry.findtext("{*}content") or ""
                 )
-                link_node = entry.find("link")
+                link_node = entry.find("link") or entry.find("{*}link")
                 link = ""
                 if link_node is not None:
                     link = link_node.attrib.get("href") or (link_node.text or "")
