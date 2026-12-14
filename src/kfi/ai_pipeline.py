@@ -1,0 +1,183 @@
+"""Opt-in, auditable KFI AI enrichment and model research orchestration."""
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import socket
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from urllib.parse import urlparse
+
+import requests
+
+from .ai_intelligence import extract_match_context, train_experimental_market_models
+from .storage import load_fixtures
+
+
+def _json_setting(name: str, default):
+    try:
+        value = json.loads(os.getenv(name, ""))
+        return value
+    except (TypeError, ValueError):
+        return default
+
+
+def _public_https_url(value: str, allowed_hosts: set[str]) -> bool:
+    try:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+            return False
+        if parsed.port not in (None, 443) or host not in allowed_hosts:
+            return False
+        try:
+            address = ipaddress.ip_address(host)
+            return address.is_global
+        except ValueError:
+            addresses = {item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+            return bool(addresses) and all(ipaddress.ip_address(item).is_global for item in addresses)
+    except (ValueError, OSError):
+        return False
+
+
+def _plain_text(value: str, limit: int = 4000) -> str:
+    value = re.sub(r"<[^>]*>", " ", str(value or ""))
+    value = re.sub(r"\s+", " ", value).strip()
+    return value[:limit]
+
+
+def fetch_permitted_news_feeds(session=None, maximum_feeds: int = 5, maximum_items: int = 20) -> dict:
+    """Fetch explicitly allowlisted HTTPS RSS/Atom feeds; no arbitrary-site crawling."""
+    feed_urls = _json_setting("KFI_NEWS_FEED_URLS", [])
+    allowed = _json_setting("KFI_NEWS_ALLOWED_HOSTS", [])
+    if not isinstance(feed_urls, list) or not isinstance(allowed, list):
+        return {"status": "invalid_configuration", "items": [], "errors": ["Feed URLs and hosts must be JSON arrays."]}
+    allowed_hosts = {str(host).strip().lower().rstrip(".") for host in allowed if isinstance(host, str)}
+    if not feed_urls or not allowed_hosts:
+        return {"status": "not_configured", "items": [], "errors": []}
+    client = session or requests.Session()
+    items, errors = [], []
+    for feed_url in feed_urls[:maximum_feeds]:
+        if not isinstance(feed_url, str) or not _public_https_url(feed_url, allowed_hosts):
+            errors.append("A feed URL was rejected by the HTTPS hostname allowlist.")
+            continue
+        try:
+            response = client.get(
+                feed_url, timeout=(4, 8), allow_redirects=False,
+                headers={"User-Agent": "KyaloFootballIntelligence/1.0 (+configured feed reader)",
+                         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"},
+            )
+            response.raise_for_status()
+            if len(response.content) > 1_000_000:
+                errors.append("A feed exceeded the 1 MB response limit.")
+                continue
+            root = ET.fromstring(response.content)
+            entries = root.findall(".//item") or root.findall(".//{*}entry")
+            for entry in entries:
+                if len(items) >= maximum_items:
+                    break
+                title = _plain_text(entry.findtext("title") or "")
+                summary = _plain_text(
+                    entry.findtext("description") or entry.findtext("{*}summary")
+                    or entry.findtext("{*}content") or ""
+                )
+                link_node = entry.find("link")
+                link = ""
+                if link_node is not None:
+                    link = link_node.attrib.get("href") or (link_node.text or "")
+                link = link.strip() or feed_url
+                if not title and not summary:
+                    continue
+                evidence = (title + "\n" + summary).strip()
+                digest = hashlib.sha256((feed_url + "|" + link + "|" + evidence).encode()).hexdigest()
+                items.append({
+                    "record_key": digest, "source_url": feed_url, "article_url": link,
+                    "title": title, "evidence": evidence[:4000],
+                    "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
+                })
+            time.sleep(0.25)
+        except (requests.RequestException, ET.ParseError, OSError, ValueError) as exc:
+            errors.append(f"{urlparse(feed_url).hostname}: {type(exc).__name__}")
+    return {"status": "partial" if errors else "success", "items": items, "errors": errors}
+
+
+def _persist_ai_records(table: str, records: list[dict]) -> int:
+    """Idempotently persist JSON records in dedicated AI tables."""
+    if table not in {"kfi_ai_news_evidence", "kfi_ai_events", "kfi_ml_experiment_runs"}:
+        raise ValueError("Unsupported AI persistence table.")
+    if not records:
+        return 0
+    import psycopg
+    database_url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
+    if not database_url:
+        return 0
+    saved = 0
+    with psycopg.connect(database_url, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
+                record_key TEXT PRIMARY KEY,
+                payload JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )""")
+            for record in records:
+                key = str(record.get("record_key") or hashlib.sha256(
+                    json.dumps(record, sort_keys=True, default=str).encode()
+                ).hexdigest())
+                cur.execute(
+                    f"""INSERT INTO {table} (record_key, payload)
+                        VALUES (%s, %s::jsonb)
+                        ON CONFLICT (record_key) DO UPDATE
+                        SET payload=EXCLUDED.payload, updated_at=NOW()""",
+                    (key, json.dumps(record, default=str)),
+                )
+                saved += 1
+    return saved
+
+
+def run_ai_intelligence_cycle() -> dict:
+    """Run explicitly enabled AI enrichment and research; never changes production forecasts."""
+    report = {"news": {"status": "disabled", "items_seen": 0, "events_extracted": 0},
+              "models": {"status": "disabled", "markets": {}}, "production_model_unchanged": True}
+    if os.getenv("KFI_NEWS_ENRICHMENT_ENABLED", "").strip().lower() in {"1", "true", "yes"}:
+        feed_report = fetch_permitted_news_feeds()
+        report["news"] = {key: feed_report.get(key) for key in ("status", "errors")}
+        report["news"]["items_seen"] = len(feed_report.get("items", []))
+        evidence_rows, event_rows = [], []
+        for item in feed_report.get("items", []):
+            evidence_rows.append({**item, "record_key": item["record_key"]})
+            extracted = extract_match_context(
+                item["evidence"], {"source_url": item["article_url"], "title": item["title"]}
+            )
+            if extracted.get("status") == "ok":
+                for index, event in enumerate(extracted.get("events", [])):
+                    event_rows.append({
+                        "record_key": hashlib.sha256(
+                            f"{item['record_key']}|{index}|{event.get('event_type')}".encode()
+                        ).hexdigest(),
+                        **event, "source_url": item["article_url"],
+                        "source_feed_url": item["source_url"],
+                        "evidence_key": item["record_key"],
+                        "retrieved_at_utc": item["retrieved_at_utc"],
+                        "extracted_at_utc": datetime.now(timezone.utc).isoformat(),
+                    })
+        report["news"]["evidence_persisted"] = _persist_ai_records("kfi_ai_news_evidence", evidence_rows)
+        report["news"]["events_persisted"] = _persist_ai_records("kfi_ai_events", event_rows)
+        report["news"]["events_extracted"] = len(event_rows)
+    if os.getenv("KFI_ML_RESEARCH_ENABLED", "").strip().lower() in {"1", "true", "yes"}:
+        fixtures = load_fixtures()
+        if fixtures.empty:
+            model_report = {"status": "insufficient_data", "markets": {}, "rows": 0}
+        else:
+            model_report = train_experimental_market_models(fixtures)
+        safe_report = {key: value for key, value in model_report.items() if key != "model"}
+        safe_report["record_key"] = hashlib.sha256(
+            json.dumps(safe_report, sort_keys=True, default=str).encode()
+        ).hexdigest()
+        _persist_ai_records("kfi_ml_experiment_runs", [safe_report])
+        report["models"] = safe_report
+    return report
