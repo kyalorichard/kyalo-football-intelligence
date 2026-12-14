@@ -66,6 +66,32 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertEqual(report["providers"][0]["status"], "partial")
         self.assertIn("one competition file unavailable", report["providers"][0]["errors"])
 
+
+    def test_catalogue_report_marks_missing_dataset_as_partial(self):
+        class MissingDatasetOpenFootball(OpenFootballClient):
+            def __init__(self):
+                self.last_report = {
+                    "requested_datasets": 10, "loaded_datasets": 9,
+                    "missing_datasets": 1, "seasons_requested": ["2022-23", "2023-24"],
+                    "fixture_rows": 120, "errors": [],
+                }
+            def all_fixtures(self):
+                return [{
+                    "fixture_id": 789, "match_key": "missing-dataset-match",
+                    "data_source": "openfootball", "date": "2026-12-13",
+                    "home_team": "Home", "away_team": "Away",
+                }]
+
+        with patch("kfi.ingest.get_configured_providers", return_value=[MissingDatasetOpenFootball()]), patch("kfi.ingest.save_fixtures", return_value=1), patch("kfi.ingest.record_provider_run") as record:
+            self.assertEqual(sync_fixture_catalog(), 1)
+        from kfi.ingest import get_last_catalog_report
+        report = get_last_catalog_report()
+        self.assertEqual(report["providers"][0]["status"], "partial")
+        self.assertEqual(report["providers"][0]["datasets_missing"], 1)
+        self.assertEqual(report["providers"][0]["seasons_requested"], ["2022-23", "2023-24"])
+        self.assertEqual(record.call_args.args[2], "partial")
+        self.assertEqual(record.call_args.args[7]["fixture_rows"], 120)
+
     def test_sync_date_can_skip_catalogue_provider_after_full_refresh(self):
         class OpenFootballOnly:
             source_name = "openfootball"
