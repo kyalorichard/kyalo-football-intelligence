@@ -106,7 +106,7 @@ PUBLIC_MATCH_PREDICTION_FIELDS = (
     "model_status", "model_family", "dixon_coles_rho", "calibration_status",
     "training_cutoff", "history_n", "home_team", "away_team", "competition",
     "fixture_date", "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
-    "probability_uncertainty", "prediction_1x2",
+    "probability_uncertainty", "prediction_1x2", "team_strength_evidence",
 )
 
 
@@ -150,7 +150,27 @@ def public_prediction_summary(payload: dict) -> dict:
 
 def public_match_prediction(payload: dict) -> dict:
     """Project a ledger record onto the public match-detail allowlist."""
-    return {key: payload[key] for key in PUBLIC_MATCH_PREDICTION_FIELDS if key in payload}
+    result = {key: payload[key] for key in PUBLIC_MATCH_PREDICTION_FIELDS
+              if key in payload and key != "team_strength_evidence"}
+    quality = payload.get("evidence_quality")
+    snapshot = quality.get("feature_snapshot") if isinstance(quality, dict) else None
+    if isinstance(snapshot, dict):
+        values = snapshot.get("values")
+        if snapshot.get("status") == "available" and isinstance(values, dict):
+            allowed = ("home_elo", "away_elo", "elo_difference",
+                       "home_form_points_per_match_last5", "away_form_points_per_match_last5",
+                       "home_team_matches", "away_team_matches", "home_goals_for_avg",
+                       "home_goals_against_avg", "away_goals_for_avg", "away_goals_against_avg")
+            refs = snapshot.get("source_refs")
+            result["team_strength_evidence"] = {
+                "status": "available", "feature_set_version": snapshot.get("feature_set_version"),
+                "snapshot_hash": snapshot.get("snapshot_hash"), "as_of": snapshot.get("as_of"),
+                "source_count": len(refs) if isinstance(refs, list) else 0,
+                "values": {key: values[key] for key in allowed if key in values},
+            }
+        else:
+            result["team_strength_evidence"] = {"status": "unavailable"}
+    return result
 
 
 def db_connection():
