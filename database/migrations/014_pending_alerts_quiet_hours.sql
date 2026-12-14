@@ -16,3 +16,11 @@ CREATE TABLE IF NOT EXISTS kfi_pending_alerts (
 );
 CREATE INDEX IF NOT EXISTS idx_kfi_pending_alerts_due
     ON kfi_pending_alerts(deliver_after, created_at);
+
+CREATE TABLE IF NOT EXISTS kfi_user_kickoff_alert_state (
+    user_id UUID NOT NULL,
+    fixture_id TEXT NOT NULL,
+    kickoff_at TIMESTAMPTZ NOT NULL,
+    notified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, fixture_id, kickoff_at)
+);
