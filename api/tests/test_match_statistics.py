@@ -24,8 +24,8 @@ def test_match_statistics_are_returned_when_table_exists():
         {"fixture_id": "123", "team_id": "2", "shots": 7, "corners": 2},
     ]
     conn = FakeStatsConnection("kfi_team_match_stats", rows)
-    result = fixture_statistics(conn, "123")
-    assert result == rows
+    result = fixture_statistics(conn, "123", {"home_id": "2", "away_id": "1"})
+    assert result == list(reversed(rows))
     assert "payload->>'fixture_id' = %s" in conn.calls[1][0]
     assert conn.calls[1][1] == ("123",)
 
