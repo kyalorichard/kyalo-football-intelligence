@@ -1342,6 +1342,56 @@ def _data_freshness(last_updated, checked_at, threshold_hours: float = 8.0):
     }
 
 
+@app.get("/v1/admin/model-intelligence")
+def admin_model_intelligence(
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Competition-level historical depth and walk-forward diagnostics for administrators."""
+    season_rows = conn.execute(
+        """SELECT
+               COALESCE(NULLIF(payload->>'country', ''), 'Unspecified') AS country,
+               COALESCE(NULLIF(payload->>'league', ''),
+                        NULLIF(payload->>'competition', ''), 'Unspecified') AS competition,
+               COUNT(*) AS fixture_count,
+               COUNT(DISTINCT NULLIF(payload->>'season', '')) AS season_count,
+               ARRAY_REMOVE(ARRAY_AGG(DISTINCT NULLIF(payload->>'season', '') ORDER BY NULLIF(payload->>'season', '')), NULL) AS season_labels,
+               COUNT(*) FILTER (WHERE COALESCE(payload->>'season', '') = '') AS missing_season
+           FROM kfi_fixtures
+           GROUP BY 1, 2
+           ORDER BY fixture_count DESC, country, competition"""
+    ).fetchall()
+    competitions = []
+    for row in season_rows:
+        season_count = int(row["season_count"] or 0)
+        competitions.append({
+            "country": row["country"],
+            "competition": row["competition"],
+            "fixture_count": int(row["fixture_count"] or 0),
+            "season_count": season_count,
+            "seasons": list(row["season_labels"] or []),
+            "missing_season": int(row["missing_season"] or 0),
+            "coverage_status": "no_season_metadata" if season_count == 0 else (
+                "single_season" if season_count == 1 else "multi_season"
+            ),
+        })
+    summary = {
+        "competitions": len(competitions),
+        "seasons": len({season for item in competitions for season in item["seasons"]}),
+        "single_season_competitions": sum(x["coverage_status"] == "single_season" for x in competitions),
+        "multi_season_competitions": sum(x["coverage_status"] == "multi_season" for x in competitions),
+        "missing_season_competitions": sum(x["coverage_status"] == "no_season_metadata" for x in competitions),
+        "fixtures": sum(x["fixture_count"] for x in competitions),
+    }
+    return {
+        "summary": summary,
+        "competition_coverage": competitions,
+        "model_diagnostics": [],
+        "model_diagnostics_status": "pending",
+        "note": "Season counts describe stored fixture metadata, not necessarily complete season coverage. Model diagnostics require sufficient completed historical fixtures with team identifiers.",
+    }
+
+
 @app.get("/v1/admin/operations")
 def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(db_connection)):
     """Read-only operational snapshot for platform administrators."""
