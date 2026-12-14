@@ -295,3 +295,15 @@ The model serving pointer is currently a control-plane schema only. ONNX artifac
 ## Release acceptance source of truth
 
 Use [`docs/KFI_RELEASE_ACCEPTANCE_REGISTER.md`](KFI_RELEASE_ACCEPTANCE_REGISTER.md) as the consolidated implementation-versus-operational-acceptance checklist for final staging and release decisions.
+
+
+## M6 delivery update — 2026-12-14: season-aware fixture discovery
+
+The fixture discovery path now supports the following code-side capabilities on the shared API contract:
+
+- The fixtures API accepts a parameterized season filter in addition to date range, country, competition, status and team search. Pagination remains bounded by limit and offset, and the response reports the total matching count.
+- The competitions API returns the distinct seasons actually represented for each country/competition pair; it does not invent expected seasons or claim worldwide coverage.
+- The commercial Fixtures Explorer exposes country, competition, season, status, team and date filters, selectable page sizes, next/previous navigation, result ranges, validation for reversed date ranges and clear loading/error/empty states.
+- API regression tests cover the season predicate, parameter ordering, pagination metadata, sorted season facets and invalid date ranges.
+
+This closes the repository implementation portion of the fixture discovery/filtering milestone. Live data coverage, deployed API compatibility and browser acceptance still require verification against the target environment; the feature is not evidence that additional seasons have been imported.
