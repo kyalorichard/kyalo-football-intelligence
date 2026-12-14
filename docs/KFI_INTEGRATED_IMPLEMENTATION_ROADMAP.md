@@ -319,3 +319,18 @@ This closes the repository implementation portion of the fixture discovery/filte
 - Regression coverage was added for the public prediction allowlist and privacy boundary. The season-aware fixture API and UI changes are separately covered by fixture-search and competition-facet tests.
 
 Repository code and CI acceptance are distinct from live catalogue volume, entitlement verification and browser journeys. No additional historical data is claimed to have been imported and no new market is represented as production-calibrated.
+
+
+## M6 consolidated workstream status — 2026-12-14
+
+| Workstream | Repository implementation status | What still prevents operational sign-off |
+|---|---|---|
+| A. Data intelligence | Provider registry, coverage/completeness, reconciliation, bounded historical recovery planning, checkpoints and fixture season facets are implemented. | Approved provider credentials/quotas, real provider refreshes, historical recovery execution and measured competition-season coverage on staging. |
+| B. Prediction and advanced ML | Deterministic feature snapshots, temporal-lineage audits, chronological market evaluation, specialist market diagnostics, experiment manifests and calibration gates are implemented. | Generate and review staging snapshots/experiments; obtain a validated artifact and common holdout evidence before any promotion. Corners/cards remain dependent on validated event data. |
+| C. GPT and Match Centre intelligence | Opt-in feed ingestion, evidence-bounded extraction, source timestamps, prompt/model versioning, caching, per-run request cap, token/latency/source-link telemetry, exact identity matching and audited alias review are implemented. | Apply migration 025, configure approved feeds and credentials, complete the extraction evaluation set, review conflict cases and verify scheduled runs. |
+| D. Model governance and serving | Registry lifecycle, comparison evidence, ONNX intake/validation and per-market serving-pointer schema are implemented. | Live inference adapter is not connected to the serving pointer; no accepted artifact/feature-output contract exists. Do not switch serving. |
+| E. Automation and operations | Refresh, alert, backup and research workflow definitions plus bounded execution guards are present. | Configure secrets, provider access, object storage/OIDC, scheduled-run evidence and a successful restore rehearsal. |
+| F. Commercial frontend and admin | Workspace refresh, season-aware fixture explorer, market-specific performance view, public/premium prediction separation, advanced member markets, AI review/alias controls and admin observability are implemented. | Verify authentication, entitlements, admin role boundaries, mobile/desktop journeys and deployed API compatibility in staging. |
+| G. Integrated release acceptance | Python quality and commercial API/web CI have passed on the latest code candidate. | Run the full staging migration, database/API audits, browser journeys, security checks, payment sandbox matrix and backup/restore acceptance before production sign-off. |
+
+**Interpretation:** code-side implementation is substantially complete across the seven workstreams, but the programme is not operationally complete or production-accepted until the external gates above have evidence for one exact staging release candidate. No staging migration, historical import, provider refresh, GPT feed execution, model promotion, payment activation or production deployment is claimed by this status table.
