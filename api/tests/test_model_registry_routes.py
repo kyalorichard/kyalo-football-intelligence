@@ -50,3 +50,28 @@ def test_model_artifact_staging_and_listing_routes_are_registered():
         "/v1/admin/models/{model_name}/{model_version}/{market}/artifacts",
         frozenset({"GET"}),
     ) in routes
+
+
+def test_model_artifact_upload_rejects_hash_mismatch_before_database_access():
+    import base64
+    import pytest
+    from fastapi import HTTPException
+    from app.main import ModelArtifactCreate, UserContext, stage_model_artifact
+
+    class NoDatabaseAccess:
+        def execute(self, *args, **kwargs):
+            raise AssertionError("Hash mismatch must fail before any database access.")
+
+    request = ModelArtifactCreate(
+        experiment_id="experiment-1",
+        artifact_format="onnx",
+        artifact_base64=base64.b64encode(b"not-a-real-model").decode("ascii"),
+        sha256="0" * 64,
+    )
+    with pytest.raises(HTTPException) as exc:
+        stage_model_artifact(
+            "candidate-model", "v1", "1x2", request,
+            admin=UserContext(id="admin-1"), conn=NoDatabaseAccess(),
+        )
+    assert exc.value.status_code == 422
+    assert "SHA-256" in exc.value.detail
