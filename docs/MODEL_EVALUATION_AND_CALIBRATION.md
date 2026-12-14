@@ -81,3 +81,17 @@ The evaluator fails closed when a window is too small, chronological boundaries 
 ## Champion/challenger and model-state governance contracts
 
 The shared `kfi.intelligence_contracts` module provides storage-agnostic governance checks. `assess_challenger` requires both versions to use the same evaluation identifier, final evaluation date and test sample size. It reports Brier improvement, log-loss regression and explicit sample/metric gates. `validate_model_transition` constrains lifecycle transitions: candidate to approved/rejected/retired, approved to production/retired, and production to retired. Approval requires a named actor, timestamp and passed champion/challenger evidence. Production additionally requires an explicitly passed calibration gate or an audited waiver. These functions validate proposed decisions only; they do not write registry records, modify production routing, or grant promotion eligibility. A persistence layer must store the transition and its audit event atomically before any operational state change.
+
+## Persistent model registry and administrator governance
+
+Migration `018_model_registry_governance.sql` hardens the registry created by migration 016. It adds the `rejected` terminal state and market/state indexes while preserving the database invariant of at most one production model per market.
+
+The administrator API now exposes:
+- `GET /v1/admin/models` — filter registry entries by market and lifecycle state, including linked experiment metrics.
+- `POST /v1/admin/models` — register a new candidate, optionally linked to a completed experiment for the same market.
+- `POST /v1/admin/models/{model_name}/{model_version}/{market}/transition` — super-admin-only lifecycle transitions with a required reason, persisted evidence checks, calibration gates, and append-only registry plus administrator audit entries.
+
+Candidate registration is available to super-admin and operations-admin roles. Lifecycle transitions are restricted to super-admin. Approval and production transitions require a completed persisted experiment whose metrics explicitly record a passed champion/challenger comparison on the same evaluation cohort and a minimum holdout size of 100. Production additionally requires calibration status `passed` or `waived_with_audit`.
+
+The database update and both audit writes are committed together. A failed transition does not update the registry. The API does not load a registered artifact, change the prediction-serving model, or automatically promote a candidate. The unique partial index prevents two production registry entries for the same market; operational rollout and rollback still require a separate controlled serving integration.
+
