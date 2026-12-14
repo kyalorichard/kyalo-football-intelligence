@@ -99,7 +99,7 @@ def test_match_intelligence_returns_only_matching_source_linked_events():
     conn = FakeMatchIntelligenceConnection(events=[
         {"event_type": "injury", "team": "Team A", "person": "Player A",
          "evidence": "Source reports player unavailable.", "source_url": "https://news.example.org/a",
-         "confidence": 0.8, "evidence_key": "abc"},
+         "confidence": 0.8, "evidence_key": "abc",\n         "published_at_source": "Sun, 14 Dec 2026 08:00:00 GMT",\n         "published_at_utc": "2026-12-14T08:00:00+00:00"},
         {"event_type": "injury", "team": "Other FC", "evidence": "Unrelated report.",
          "source_url": "https://news.example.org/b"},
         {"event_type": "suspension", "team": "Team B", "evidence": "Second source report.",
