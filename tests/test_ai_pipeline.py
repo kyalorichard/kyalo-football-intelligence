@@ -340,3 +340,39 @@ def test_team_entity_resolution_supports_operator_approved_unicode_aliases():
     assert result["entity_resolution_status"] == "exact_name_match"
     assert result["canonical_team_name"] == "Bayern München"
     assert result["canonical_team_identity_key"] == "team-bayern"
+
+
+def test_fixture_team_identity_loader_merges_operator_alias_registry(monkeypatch):
+    import psycopg
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test.invalid/kfi")
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, params=None):
+            self.query = query
+            return self
+
+        def fetchall(self):
+            if "FROM kfi_fixtures" in self.query:
+                return [{"team_name": "Manchester United", "identity_key": "team-1"}]
+            if "FROM kfi_ai_team_aliases" in self.query:
+                return [{"alias_key": "man utd", "canonical_team_name": "Manchester United",
+                         "team_identity_key": "team-1"}]
+            return []
+
+        def fetchone(self):
+            return {"available": True}
+
+    monkeypatch.setattr(psycopg, "connect", lambda *args, **kwargs: FakeConnection())
+
+    known, status = ai_pipeline._load_fixture_team_identities()
+
+    assert status == "available"
+    assert ai_pipeline._resolve_event_team("Man Utd", known)["canonical_team_identity_key"] == "team-1"
+    assert ai_pipeline._resolve_event_team("Manchester United", known)["canonical_team_name"] == "Manchester United"
