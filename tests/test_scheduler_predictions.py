@@ -63,10 +63,9 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
     def test_historical_backfill_is_blocked_without_explicit_authorization(self):
         import os
         with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "false"}):
-            requested = os.getenv("REFRESH_FULL_CATALOGUE", "false").lower() in {"1", "true", "yes"}
-            authorized = os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").lower() in {"1", "true", "yes"}
-            self.assertTrue(requested)
-            self.assertFalse(requested and authorized)
+            self.assertFalse(scheduler.historical_backfill_enabled())
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "true"}):
+            self.assertTrue(scheduler.historical_backfill_enabled())
 
     def test_full_catalogue_failure_fails_run_even_if_date_sync_succeeds(self):
         import os
