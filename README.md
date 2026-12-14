@@ -18,7 +18,7 @@ The commercial platform includes public and premium prediction feeds, match and 
 - `development` is the sole active development branch and the branch used by the staging instructions.
 - `main` is the release branch.
 - Existing feature branches and pull requests must be reconciled before they are closed or deleted. Do not merge into `main` without a release decision.
-- Apply and verify all database migrations `001–015` in order. The API `/ready` probe checks the required schema, including customer watchlists, alert delivery state and saved-prediction history.
+- Apply and verify all database migrations `001–017` in order. The API `/ready` probe checks the required schema, including customer watchlists, alert delivery state and saved-prediction history.
 
 ---
 
