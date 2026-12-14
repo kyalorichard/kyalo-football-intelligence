@@ -48,8 +48,35 @@ FEATURE_COLUMNS = (
 )
 
 
+def _registry_json_setting(name: str) -> dict[str, Any]:
+    """Read an operator-owned JSON object; invalid values fail closed to empty."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _positive_hours(value: Any) -> float | None:
+    try:
+        hours = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if hours <= 0 or hours == float("inf") or hours != hours:
+        return None
+    return hours
+
+
 def source_registry() -> list[dict[str, Any]]:
-    """Return source metadata and configuration state without exposing secrets."""
+    """Return source metadata, freshness and operator-configured quota visibility.
+
+    KFI does not guess third-party quotas. Operators may supply per-source
+    limits in KFI_SOURCE_QUOTAS_JSON and freshness SLAs in
+    KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON. Credentials are never returned.
+    """
     env_for = {
         "openfootball": None,
         "football_data_org": "FOOTBALL_DATA_TOKEN",
@@ -57,7 +84,6 @@ def source_registry() -> list[dict[str, Any]]:
         "sportmonks": "SPORTMONKS_API_TOKEN",
         "official_club_league": "KFI_NEWS_ENRICHMENT_ENABLED",
     }
-    result = []
     connector_status = {
         "openfootball": "implemented",
         "football_data_org": "implemented",
@@ -65,18 +91,32 @@ def source_registry() -> list[dict[str, Any]]:
         "sportmonks": "not_implemented",
         "official_club_league": "allowlisted_rss",
     }
+    freshness = _registry_json_setting("KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON")
+    quotas = _registry_json_setting("KFI_SOURCE_QUOTAS_JSON")
+    result = []
     for source in SOURCE_CATALOG:
         item = dict(source)
-        item["connector_status"] = connector_status[item["key"]]
-        env_name = env_for[item["key"]]
+        key = item["key"]
+        item["connector_status"] = connector_status[key]
+        env_name = env_for[key]
         item["configured"] = bool(os.getenv(env_name)) if env_name else True
         item["enabled"] = (
             item["enabled_by_default"] if env_name is None
-            else bool(os.getenv(env_name)) if item["key"] != "official_club_league"
+            else bool(os.getenv(env_name)) if key != "official_club_league"
             else os.getenv(env_name, "").strip().lower() in {"1", "true", "yes"}
         )
-        if item["key"] == "openfootball":
+        if key == "openfootball":
             item["enabled"] = True
+
+        sla = _positive_hours(freshness.get(key))
+        item["freshness_sla_hours"] = sla
+        item["freshness_sla_configured"] = sla is not None
+        quota = quotas.get(key)
+        item["quota"] = {
+            "configured": isinstance(quota, dict) and bool(quota),
+            "limits": quota if isinstance(quota, dict) else {},
+            "basis": "operator_configured",
+        }
         result.append(item)
     return result
 
