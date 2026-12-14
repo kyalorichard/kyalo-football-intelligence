@@ -100,7 +100,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 | Fixture identity | Match reconciliation and team identity utilities | Curated alias governance and conflict-resolution review |
 | Prediction generation | Versioned model and prediction pipeline | Reproducible generation, stale-data safeguards and release governance |
 | Markets | 1X2, goals, BTTS, double chance, correct score; conditional count markets | Market availability and calibration validated per competition/season |
-| Backtesting | Chronological and market-specific evaluation utilities | Season holdouts, matched samples, uncertainty and calibration gates |
+| Backtesting | Chronological and market-specific evaluation plus strict earlier-season-only holdout evaluator exposed through the research API and Performance workbench | Validate with the deployed multi-season catalogue; add uncertainty intervals and calibration gates |
 | Settlement | Reconciliation of completed fixtures and supported markets | Correction audit trail, duplicate result handling and visible settlement status |
 | Performance reporting | API and UI market-level metrics | Sample sizes, date windows, baselines and missing-statistics disclosures |
 
@@ -177,8 +177,10 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P1 — Data and prediction reliability
 - [x] Season-by-competition coverage matrix and actual season count display implemented in API and Coverage page; CI and live-catalogue validation pending.
 - [x] Provider freshness and ingestion run/failure reporting implemented in `/v1/coverage` and the Coverage page; CI and live telemetry validation pending.
-- [ ] Provider-specific alert thresholds, freshness SLAs, quota visibility and missing-data diagnostics.
-- [ ] Season holdout and competition-stratified model evaluation.
+- [x] Configurable provider freshness threshold and fixture metadata completeness diagnostics implemented in `/v1/coverage` and Coverage page; CI and live telemetry validation pending.
+- [ ] Add provider-specific schedules/SLAs, quota visibility and actionable alert delivery.
+- [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
+- [ ] Add uncertainty intervals, minimum evidence gates and calibration acceptance criteria.
 - [ ] Market-specific calibration and model release gates.
 - [ ] Settlement correction history and subscriber settlement display.
 - [ ] Validate count markets only where underlying match statistics exist.
