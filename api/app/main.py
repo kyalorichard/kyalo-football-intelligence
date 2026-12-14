@@ -1375,6 +1375,57 @@ def admin_model_intelligence(
                 "single_season" if season_count == 1 else "multi_season"
             ),
         })
+    # Evaluate each competition independently using strictly chronological walk-forward splits.
+    diagnostics = []
+    try:
+        import pandas as pd
+        from src.kfi.models import walk_forward_model_comparison
+        historical_rows = conn.execute(
+            """SELECT payload FROM kfi_fixtures
+               WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT', 'AET', 'PEN', 'FINISHED')
+                 AND COALESCE(payload->>'home_goals', payload->>'home_score') IS NOT NULL
+                 AND COALESCE(payload->>'away_goals', payload->>'away_score') IS NOT NULL
+               ORDER BY COALESCE(payload->>'date', payload->>'fixture_date', '') ASC"""
+        ).fetchall()
+        grouped_history = {}
+        for record in historical_rows:
+            item = dict(record["payload"])
+            item.setdefault("date", item.get("fixture_date"))
+            item.setdefault("league_id", item.get("competition_id", item.get("league")))
+            item.setdefault("home_goals", item.get("home_score"))
+            item.setdefault("away_goals", item.get("away_score"))
+            required = ("date", "league_id", "fixture_id", "home_id", "away_id", "home_goals", "away_goals")
+            if not all(item.get(key) is not None for key in required):
+                continue
+            label = str(item.get("competition") or item.get("league") or item["league_id"])
+            grouped_history.setdefault(label, []).append(item)
+        for label, records in sorted(grouped_history.items(), key=lambda pair: len(pair[1]), reverse=True)[:30]:
+            if len(records) < 40:
+                continue
+            frame = pd.DataFrame(records)
+            model_summary, _, message = walk_forward_model_comparison(
+                frame, max_test=50, minimum_train=30
+            )
+            if model_summary.empty:
+                continue
+            season_labels = sorted({str(x.get("season")) for x in records if x.get("season") not in (None, "")})
+            for result in model_summary.to_dict(orient="records"):
+                diagnostics.append({
+                    "competition": label,
+                    "seasons_in_dataset": len(season_labels),
+                    "season_labels": season_labels,
+                    "completed_history_fixtures": len(records),
+                    "sample_status": "descriptive_only" if int(result.get("n_test", 0)) < 30 else "observational",
+                    **{key: (str(value) if key in {"period_start", "period_end"} else value)
+                       for key, value in result.items()},
+                })
+    except ImportError:
+        diagnostics_status = "dependencies_unavailable"
+    except Exception:
+        diagnostics_status = "diagnostics_unavailable"
+    else:
+        diagnostics_status = "available" if diagnostics else "insufficient_history"
+
     summary = {
         "competitions": len(competitions),
         "seasons": len({season for item in competitions for season in item["seasons"]}),
@@ -1386,8 +1437,8 @@ def admin_model_intelligence(
     return {
         "summary": summary,
         "competition_coverage": competitions,
-        "model_diagnostics": [],
-        "model_diagnostics_status": "pending",
+        "model_diagnostics": diagnostics,
+        "model_diagnostics_status": diagnostics_status,
         "note": "Season counts describe stored fixture metadata, not necessarily complete season coverage. Model diagnostics require sufficient completed historical fixtures with team identifiers.",
     }
 
