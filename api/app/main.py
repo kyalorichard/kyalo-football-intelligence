@@ -4427,7 +4427,7 @@ def readiness(conn=Depends(db_connection)):
         # Persistent model registry, experiment evidence and governance audit.
         "kfi_data_provenance", "kfi_feature_snapshots", "kfi_model_experiments",
         "kfi_model_registry", "kfi_model_registry_audit", "kfi_model_comparisons",
-        "kfi_model_artifacts", "kfi_model_serving_audit",
+        "kfi_model_artifacts", "kfi_model_serving_audit", "kfi_model_serving_pointers",
     ]
     rows = conn.execute(
         """SELECT table_name FROM information_schema.tables
