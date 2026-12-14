@@ -195,6 +195,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Align catalogue provider status reporting with the full partial-detection logic, including empty datasets; add a regression test so incomplete season imports cannot be labelled fully successful.
 - [x] Validate provider fixture records before persistence (fixture ID/date/team identity and paired non-negative integer scores); reject malformed rows, retain valid rows, and report rejection counts/reasons in provider-run telemetry.
 - [x] Add conservative cross-provider identity reconciliation: canonical team aliases, competition aliases, competition-scoped fixture keys, source-ID retention, and legacy fixture-key upgrade on refresh; fuzzy merges remain prohibited.
+- [x] Add an operations-admin read-only identity review endpoint and Admin Centre panel for exact normalized duplicate candidates, unresolved team/competition identity fields and provider score/status conflicts; no automatic merges or record mutations.
 - [ ] Add provider-specific schedules/SLAs, quota visibility and actionable alert delivery.
 - [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
 - [x] Add 1X2 probability-distribution entropy, top-outcome probability and top-two gap diagnostics to each new forecast; expose the diagnostics on Match Centre with explicit non-calibration caveats. These are dispersion measures, not confidence intervals.
