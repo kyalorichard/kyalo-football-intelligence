@@ -2815,6 +2815,8 @@ def update_alert_preferences(
         not merged["quiet_hours_start"] or not merged["quiet_hours_end"]
     ):
         raise HTTPException(status_code=422, detail="Quiet hours require both start and end times.")
+    if merged["quiet_hours_enabled"] and merged["quiet_hours_start"] == merged["quiet_hours_end"]:
+        raise HTTPException(status_code=422, detail="Quiet hours start and end must be different.")
     values = [merged[key] for key in columns]
     row = conn.execute(
         """INSERT INTO kfi_user_alert_preferences
