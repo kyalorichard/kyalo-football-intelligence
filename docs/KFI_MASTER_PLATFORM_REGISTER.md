@@ -105,7 +105,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 | Fixture identity | `kfi-identity-v1` canonical team/competition keys, reviewed alias mapping, competition-scoped fixture keys and legacy-key upgrade during refresh | Curated global competition registry, ambiguous-club review and live duplicate-rate acceptance |
 | Prediction generation | Versioned model and prediction pipeline | Reproducible generation, stale-data safeguards and release governance |
 | Markets | 1X2, goals, BTTS, double chance, correct score; conditional count markets | Market availability and calibration validated per competition/season |
-| Backtesting | Chronological and market-specific evaluation plus strict earlier-season-only holdout evaluator exposed through the research API and Performance workbench | Validate with the deployed multi-season catalogue; add uncertainty intervals and calibration gates |
+| Backtesting | Deterministic 1X2/goal/BTTS walk-forward and season holdout, plus experimental HistGradientBoosting expanding-window and per-season holdout modes exposed through `/v1/backtest` and the Performance workbench | Validate against the deployed multi-season catalogue; add calibration gates and confidence intervals; candidate models remain research-only |
 | Settlement | Reconciliation of completed fixtures and supported markets | Correction audit trail, duplicate result handling and visible settlement status |
 | Performance reporting | API and UI market-level metrics | Sample sizes, date windows, baselines and missing-statistics disclosures |
 
@@ -205,6 +205,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Separate Match Centre current-season form/standings from cross-season head-to-head history; H2H is limited to prior results in the same competition and respects kickoff chronology.
 - [ ] Add empirical uncertainty intervals, minimum evidence gates and market-specific calibration acceptance criteria; no calibration transform is enabled.
 - [x] Add a membership-gated `market_walk_forward` research mode for Over 1.5/2.5/3.5 and BTTS Yes, reporting market-specific Brier, log loss, accuracy, sample size and predicted-versus-observed rates.
+- [x] Expose experimental HistGradientBoosting expanding-window and per-season holdout evaluation through the membership-gated backtest API and Performance workbench; return fold-level market metrics and explicitly prohibit automatic model promotion.
 - [ ] Market-specific calibration and model release gates.
 - [x] Append-only settlement event history and subscriber settlement status/result display implemented; CI and storage-backend validation pending.
 - [ ] Validate count markets only where underlying match statistics exist.
