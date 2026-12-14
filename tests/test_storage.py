@@ -36,6 +36,39 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
             self.assertIn("football-data.org", saved.iloc[0]["data_sources"])
 
 
+    def test_storage_upgrades_legacy_fixture_key_and_reconciles_provider_refresh(self):
+        from kfi.identity import fixture_identity_key
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            canonical_key = fixture_identity_key(
+                "2026-12-13", "Arsenal", "Chelsea", "England", "Premier League"
+            )
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 101, "match_key": "legacy-date-team-key",
+                    "data_source": "openfootball", "date": "2026-12-13",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Arsenal", "away_team": "Chelsea",
+                    "status": "FT", "home_goals": 2, "away_goals": 1,
+                }])
+                save_fixtures([{
+                    "fixture_id": 202, "match_key": canonical_key,
+                    "identity_version": "kfi-identity-v1",
+                    "data_source": "football-data.org", "date": "2026-12-13T15:00:00Z",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Arsenal", "away_team": "Chelsea",
+                    "status": "NS", "home_goals": None, "away_goals": None,
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(int(saved.iloc[0]["fixture_id"]), 202)
+            self.assertEqual(saved.iloc[0]["match_key"], canonical_key)
+            self.assertEqual(saved.iloc[0]["status"], "FT")
+            self.assertEqual(int(saved.iloc[0]["home_goals"]), 2)
+            self.assertEqual(int(saved.iloc[0]["away_goals"]), 1)
+            self.assertIn("openfootball", saved.iloc[0]["data_sources"])
+            self.assertIn("football-data.org", saved.iloc[0]["data_sources"])
+
     def test_empty_fixture_import_does_not_write(self):
         with patch("kfi.storage._write_table") as writer:
             self.assertEqual(save_fixtures([]), 0)
