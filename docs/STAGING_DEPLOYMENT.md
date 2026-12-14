@@ -12,7 +12,7 @@ Keep the existing Streamlit app independent. This staging deployment is the Next
 
 ## 1. Supabase staging project
 
-Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply all 24 migrations in this exact order:
+Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply all 25 migrations in this exact order:
 
 - `database/migrations/001_commercial_platform.sql`
 - `database/migrations/002_pesapal_payments.sql`
@@ -38,8 +38,9 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 - `database/migrations/022_model_comparison_evidence.sql`
 - `database/migrations/023_model_artifact_intake.sql`
 - `database/migrations/024_model_serving_pointers.sql`
+- `database/migrations/025_ai_team_alias_registry.sql`
 
-Verify all 24 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts. Do not apply these migrations to production as part of this runbook.
+Verify all 25 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts; 025 is the operator-approved AI team alias registry. Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
 
