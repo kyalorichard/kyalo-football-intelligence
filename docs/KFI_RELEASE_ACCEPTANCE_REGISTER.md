@@ -1,0 +1,76 @@
+# KFI consolidated release acceptance register
+
+**Branch:** `development`  
+**Assessment date:** 2026-12-14  
+**Purpose:** one release-control view separating repository implementation from staging/production evidence.
+
+This register is intentionally conservative. A route, migration, workflow or UI in GitHub is evidence of implementation only; it is not proof that a database migration has been applied, a worker has run, a provider has returned data, or a deployment is healthy.
+
+## 1. Repository implementation status
+
+| Workstream | Repository status | Acceptance boundary |
+|---|---|---|
+| Commercial frontend and API | Implemented foundation | Exact deployed origin, auth callbacks, API health and browser journeys still require environment verification. |
+| Subscriptions and Pesapal integration | Implemented with guarded webhook verification and payment-order linkage | Keep `PAYMENTS_ENABLED=false` until merchant configuration and sandbox success, pending, failure, duplicate notification and reversal tests pass. |
+| Admin operations | Implemented foundation for customers, users, subscriptions, payments, adverts, marketing, services, audit and operations | Verify role boundaries and every admin journey against staging. |
+| Customer watchlists and alerts | API, preferences, durable state and scheduled worker code present | Confirm GitHub secrets, successful scheduled runs, email provider delivery and user-facing alert journeys. |
+| Provider registry and coverage | Provider metadata, freshness/health status, historical completeness and reconciliation reporting implemented | Current completeness is bounded by configured source inventories; it is not a claim of worldwide coverage. |
+| Historical recovery | Bounded preview, explicit staging-only execution, persistent campaigns, dataset checkpoints and structured outcomes implemented | Apply migrations 018–019 to staging, preview the plan, then execute only against a verified staging database. No historical recovery is claimed complete. |
+| Fixture identity and result governance | Conflict evidence and append-only, auditable result adjudications implemented | Apply migration 020 before using the adjudication controls. Adjudications do not rewrite provider payloads or historical predictions. |
+| Feature snapshots | Deterministic, kickoff-aware feature snapshot generation and idempotent persistence implemented | Full source-availability-time audit, feature missingness diagnostics and a reproducible training-data build remain open. No staging snapshots are claimed written. |
+| Market evaluation | Research-only chronological specialist evaluation for 1X2, totals, BTTS, Double Chance and Correct Score implemented | Calibration, common holdout comparison across all candidate families and production promotion evidence remain separate gates. Corners/cards require validated event data. |
+| Model governance | Registry lifecycle, comparison evidence, audit trail, ONNX validation/intake and serving-pointer schema implemented | ONNX artifacts are staged only. The serving-pointer table is not consumed by the live inference path; existing forecast serving remains unchanged. |
+| GPT match intelligence | Not accepted as complete | Approved-source ingestion, publication/retrieval lineage, evidence-linked extraction, entity resolution, grounded Match Centre explanations and injection/cost controls remain to be implemented and tested. |
+| Monitoring and backup | Workflow definitions exist for refresh, commercial workers and PostgreSQL backup | Secrets, AWS OIDC role, bucket, provider credentials and successful run/restore evidence must be verified in the target account. |
+
+## 2. Canonical database migration order
+
+The repository now has one unique migration sequence, 001–024:
+
+- 001–017: commercial platform, payment, admin, marketing, support, customer alert and intelligence contracts.
+- 018: historical recovery campaigns and dataset checkpoints.
+- 019: structured historical recovery outcomes.
+- 020: fixture-result adjudication ledger.
+- 021: model-registry governance.
+- 022: champion/challenger comparison evidence.
+- 023: immutable ONNX artifact intake.
+- 024: per-market model serving-pointer control plane.
+
+The former duplicate-numbered model migrations have been replaced by 021–024. Apply the complete sequence from a clean staging baseline in the order documented in `docs/STAGING_DEPLOYMENT.md`. Do not assume an existing database has been migrated merely because the files exist.
+
+## 3. Automated checks
+
+For a release candidate, record the GitHub Actions result for the exact commit:
+
+- `KFI commercial platform checks`: API compile/tests, web dependency audit, type check and Next.js build.
+- `KFI quality checks`: shared Python compilation and unit tests.
+
+A green run on a prior commit does not validate a later commit. The commit SHA and run URLs must be recorded with the release evidence.
+
+## 4. Mandatory staging acceptance
+
+All items below must be verified against the same staging release candidate:
+
+- [ ] Apply migrations 001–024 in order to a dedicated staging database.
+- [ ] Confirm `GET /health` and `GET /ready` return success; retain the readiness response.
+- [ ] Configure staging Supabase auth, Render API environment and Vercel preview environment; verify registration, login, logout and password recovery.
+- [ ] Run provider refresh and inspect per-provider health, coverage and reconciliation; document actual season/competition counts and gaps.
+- [ ] Preview bounded historical recovery, then execute a staging-only import and verify job checkpoints, retries and imported fixture counts.
+- [ ] Generate bounded feature snapshots on staging and verify idempotency, feature coverage and point-in-time restrictions.
+- [ ] Exercise public fixtures, Match Centre, predictions, performance, coverage, premium entitlements, saved teams and alerts on desktop and mobile.
+- [ ] Verify admin roles, audit events, fixture adjudication and model governance actions with separate test accounts.
+- [ ] Verify ONNX intake rejects bad hashes and invalid models. Do not claim live model serving until an inference adapter consumes the serving pointer and fallback tests pass.
+- [ ] Verify transactional email and match alert delivery using non-production recipients.
+- [ ] Verify subscription lifecycle, cancellation/refund records, advert operations and revenue reconciliation.
+- [ ] Keep payments disabled until the complete Pesapal sandbox matrix passes.
+- [ ] Verify scheduled workflow runs, logs, backup object retention and a restore rehearsal.
+- [ ] Complete security checks for auth boundaries, entitlement enforcement, admin authorization, webhook verification, CORS, rate limits and secret exposure.
+- [ ] Record unresolved defects and obtain an explicit release decision.
+
+## 5. Release decision
+
+**Current decision: NOT YET ACCEPTED FOR PRODUCTION.**
+
+The repository contains substantial implemented functionality, but the following external and integration gates are not established by source code alone: staging migrations, staging/production deployments, real provider credentials and coverage, scheduled worker execution, backup/restore evidence, full GPT integration, live model inference integration, browser end-to-end tests and Pesapal sandbox verification.
+
+Keep work on `development`. Do not merge to `main`, enable live payments, switch model serving, or describe the platform as production-ready until the staging acceptance checklist is evidenced for one exact candidate commit.
