@@ -1766,10 +1766,31 @@ def admin_football_integrity(
 @app.get("/v1/admin/ai-intelligence")
 def admin_ai_intelligence(
     admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
 ):
-    """Read-only AI configuration, permitted-source registry and research status."""
+    """Read-only AI configuration, source registry and persisted research diagnostics."""
     from kfi.ai_intelligence import source_registry
     sources = source_registry()
+    table_names = ("kfi_ai_news_evidence", "kfi_ai_events", "kfi_ml_experiment_runs")
+    table_state = {}
+    for table in table_names:
+        exists = conn.execute("SELECT to_regclass(%s) IS NOT NULL AS available", (f"public.{table}",)).fetchone()
+        table_state[table] = bool(exists["available"])
+    counts = {}
+    for table, key in (
+        ("kfi_ai_news_evidence", "news_evidence_records"),
+        ("kfi_ai_events", "news_event_records"),
+        ("kfi_ml_experiment_runs", "model_experiment_runs"),
+    ):
+        counts[key] = int(conn.execute(
+            f"SELECT COUNT(*) AS total FROM {table}"
+        ).fetchone()["total"]) if table_state[table] else 0
+    latest_model_run = None
+    if table_state["kfi_ml_experiment_runs"]:
+        row = conn.execute(
+            "SELECT payload FROM kfi_ml_experiment_runs ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        latest_model_run = row["payload"] if row else None
     return {
         "status": "configured" if any(item["enabled"] for item in sources) else "not_configured",
         "openai": {
@@ -1777,16 +1798,24 @@ def admin_ai_intelligence(
             "model": os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini"),
             "role": "evidence-bounded enrichment; never the statistical prediction engine",
         },
-        "experimental_models": [{
-            "key": "hist_gradient_1x2",
-            "status": "research_only",
-            "promotion_eligible": False,
-            "features": 10,
-            "validation": "chronological holdout",
-        }],
+        "experimental_models": [
+            {"key": "hist_gradient_1x2", "status": "research_only",
+             "promotion_eligible": False, "features": 10, "validation": "chronological holdout"},
+            {"key": "hist_gradient_markets", "markets": ["1X2", "Over 2.5", "BTTS Yes"],
+             "status": "research_only", "promotion_eligible": False,
+             "validation": "shared chronological 80/20 holdout"},
+        ],
         "sources": sources,
+        "persistence": {"tables": table_state, **counts},
+        "latest_model_run": latest_model_run,
+        "automation": {
+            "news_enrichment_enabled": os.getenv("KFI_NEWS_ENRICHMENT_ENABLED", "").strip().lower() in {"1", "true", "yes"},
+            "ml_research_enabled": os.getenv("KFI_ML_RESEARCH_ENABLED", "").strip().lower() in {"1", "true", "yes"},
+            "feed_urls_configured": bool(os.getenv("KFI_NEWS_FEED_URLS", "").strip()),
+            "allowed_hosts_configured": bool(os.getenv("KFI_NEWS_ALLOWED_HOSTS", "").strip()),
+        },
         "production_fallback": "kfi-poisson-elo-dc-v2-venue",
-        "note": "Read-only configuration view. No scraping job, model training, data write or production promotion is triggered.",
+        "note": "Read-only diagnostics. AI jobs run only when explicitly enabled in server-side settings. No model is promoted automatically.",
     }
 
 @app.get("/v1/admin/identity-review")
