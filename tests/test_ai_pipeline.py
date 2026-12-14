@@ -61,7 +61,7 @@ def test_market_models_use_shared_chronological_holdout():
         away = ((index + 3) % 8) + 1
         hg, ag = scores[index % len(scores)]
         rows.append({
-            "fixture_id": str(index), "date": f"2025-01-{index + 1:03d}",
+            "fixture_id": str(index), "date": (pd.Timestamp("2025-01-01") + pd.Timedelta(days=index)).isoformat(),
             "home_id": home, "away_id": away,
             "home_goals": hg, "away_goals": ag,
         })
