@@ -96,7 +96,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 | Capability | Current implementation evidence | Remaining acceptance criteria |
 |---|---|---|
 | Provider ingestion | OpenFootball, football-data.org and opt-in API-Football adapters | Provider freshness, retries, quotas, source provenance and coverage reports |
-| Seasons and competitions | Season-aware catalogue configuration and coverage endpoint | Actual season counts by competition, missing-season detection and historical completeness |
+| Seasons and competitions | Season-aware catalogue; `/v1/coverage` now returns distinct season labels and fixture counts per country/competition, displayed in the Coverage page | Validate against live catalogue; add missing-season detection and historical completeness |
 | Fixture identity | Match reconciliation and team identity utilities | Curated alias governance and conflict-resolution review |
 | Prediction generation | Versioned model and prediction pipeline | Reproducible generation, stale-data safeguards and release governance |
 | Markets | 1X2, goals, BTTS, double chance, correct score; conditional count markets | Market availability and calibration validated per competition/season |
@@ -175,7 +175,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [ ] Confirm latest CI and deployment status for exact commits.
 
 ### P1 — Data and prediction reliability
-- [ ] Season-by-competition coverage matrix and season count display.
+- [x] Season-by-competition coverage matrix and actual season count display implemented in API and Coverage page; CI and live-catalogue validation pending.
 - [ ] Provider freshness, failure and missing-data reporting.
 - [ ] Season holdout and competition-stratified model evaluation.
 - [ ] Market-specific calibration and model release gates.
