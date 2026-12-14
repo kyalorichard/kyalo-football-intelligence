@@ -1,6 +1,8 @@
 from pathlib import Path
 import json
+import hashlib
 import os
+from datetime import datetime, timezone
 import threading
 import time
 
@@ -387,13 +389,18 @@ def reconcile_prediction_records(fixtures):
         return 0
 
     ledger["fixture_id"] = pd.to_numeric(ledger["fixture_id"], errors="coerce")
-    before = ledger.get(
-        "actual_home_goals", pd.Series(index=ledger.index, dtype=float)
-    ).notna()
     actual_columns = [
         column for column in ledger.columns
         if column.startswith("actual_")
     ]
+    previous_by_prediction = {}
+    for _, old_row in ledger.iterrows():
+        prediction_id = old_row.get("prediction_id")
+        if prediction_id is not None:
+            previous_by_prediction[str(prediction_id)] = {
+                key: old_row.get(key) for key in actual_columns
+                if pd.notna(old_row.get(key))
+            }
     merged = ledger.drop(columns=actual_columns, errors="ignore").merge(
         results.drop(columns=["status"]), on="fixture_id", how="left"
     )
@@ -439,9 +446,55 @@ def reconcile_prediction_records(fixtures):
     merged = merged.drop(
         columns=["home_goals", "away_goals", *optional_stats], errors="ignore"
     )
-    newly_settled = int(
-        (settled & ~before.reindex(merged.index, fill_value=False)).sum()
-    )
+    now = datetime.now(timezone.utc).isoformat()
+    history_events = []
+    newly_settled = 0
+    for index, row in merged.loc[settled].iterrows():
+        prediction_id = str(row.get("prediction_id"))
+        snapshot = {
+            key: (None if pd.isna(row.get(key)) else row.get(key))
+            for key in merged.columns if key.startswith("actual_")
+        }
+        previous = previous_by_prediction.get(prediction_id, {})
+        previous_clean = {
+            key: (None if pd.isna(value) else value)
+            for key, value in previous.items()
+        }
+        if not previous_clean:
+            event_type = "settled"
+            newly_settled += 1
+            merged.at[index, "settlement_status"] = "settled"
+            merged.at[index, "settled_at_utc"] = now
+        elif previous_clean != {k: v for k, v in snapshot.items() if v is not None}:
+            event_type = "corrected"
+            merged.at[index, "settlement_status"] = "corrected"
+            if not merged.at[index, "settled_at_utc"] if "settled_at_utc" in merged.columns else True:
+                merged.at[index, "settled_at_utc"] = now
+        else:
+            event_type = None
+            if not merged.at[index, "settlement_status"] if "settlement_status" in merged.columns else True:
+                merged.at[index, "settlement_status"] = "settled"
+        if event_type:
+            event_payload = {
+                "prediction_id": prediction_id,
+                "fixture_id": str(row.get("fixture_id")),
+                "event_type": event_type,
+                "previous_actuals": previous_clean or None,
+                "current_actuals": snapshot,
+                "source": "fixture_reconciliation",
+                "detected_at_utc": now,
+            }
+            fingerprint = hashlib.sha256(
+                json.dumps(event_payload, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+            event_payload["event_key"] = f"{prediction_id}:{fingerprint}"
+            history_events.append(event_payload)
+    if history_events:
+        history_path = DATA / "settlement_history.csv"
+        _write_table(
+            pd.DataFrame(history_events), history_path,
+            "kfi_settlement_history", ["event_key"]
+        )
     _write_table(merged, PREDICTIONS, "kfi_prediction_ledger", ["prediction_id"])
     return newly_settled
 
