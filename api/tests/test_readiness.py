@@ -104,3 +104,12 @@ def test_readiness_fails_when_ai_team_alias_migration_is_missing():
         readiness(ReadyConnection(incomplete))
     assert exc.value.status_code == 503
     assert exc.value.detail["missing_tables"] == ["kfi_ai_team_aliases"]
+
+
+def test_readiness_fails_when_supabase_authentication_is_not_configured(monkeypatch):
+    monkeypatch.setattr(settings, "supabase_url", "")
+    monkeypatch.setattr(settings, "supabase_anon_key", "")
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection())
+    assert exc.value.status_code == 503
+    assert "Authentication is not configured" in exc.value.detail
