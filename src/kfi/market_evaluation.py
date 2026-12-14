@@ -41,7 +41,7 @@ def _multiclass_record(base, market, probabilities, actual, labels):
         "probability": float(probs[y]), "actual": y,
         "predicted": int(np.argmax(probs)),
         "actual_label": labels[y], "predicted_label": labels[int(np.argmax(probs))],
-        "brier": float(np.mean((probs - one_hot) ** 2)),
+        "brier": float(np.sum((probs - one_hot) ** 2)),
         "log_loss": float(-math.log(probs[y])),
         "correct": int(np.argmax(probs) == y),
     }
