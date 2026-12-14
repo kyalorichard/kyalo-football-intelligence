@@ -42,6 +42,28 @@ def historical_backfill_enabled() -> bool:
     return requested and authorized
 
 
+def catalogue_quality_summary(provider_reports: list[dict]) -> list[dict]:
+    """Summarize historical dataset completeness without hiding partial imports."""
+    summaries = []
+    for item in provider_reports:
+        requested = int(item.get("datasets_requested") or 0)
+        loaded = int(item.get("datasets_loaded") or 0)
+        summaries.append({
+            "provider": item.get("provider", "unknown"),
+            "status": item.get("status", "unknown"),
+            "datasets_requested": requested,
+            "datasets_loaded": loaded,
+            "datasets_missing": int(item.get("datasets_missing") or 0),
+            "datasets_download_failed": int(item.get("datasets_download_failed") or 0),
+            "datasets_parse_failed": int(item.get("datasets_parse_failed") or 0),
+            "datasets_empty": int(item.get("datasets_empty") or 0),
+            "error_count": int(item.get("error_count") or 0),
+            "fixtures_rejected": int(item.get("fixtures_rejected") or 0),
+            "dataset_representation_pct": round(100 * loaded / requested, 1) if requested else None,
+        })
+    return summaries
+
+
 def run_ai_intelligence_stage():
     """Run opt-in AI enrichment and market-model research without changing forecasts."""
     from .ai_pipeline import run_ai_intelligence_cycle
@@ -106,11 +128,18 @@ def daily_pipeline():
             )
             for item in provider_reports:
                 LOG.info(
-                    "Catalogue provider=%s status=%s seasons=%s datasets=%s/%s missing=%s rows=%s",
+                    "Catalogue provider=%s status=%s seasons=%s datasets_loaded=%s/%s "
+                    "missing=%s download_failed=%s parse_failed=%s empty=%s errors=%s "
+                    "fixtures_rejected=%s rows=%s",
                     item.get("provider"), item.get("status"),
                     ",".join(item.get("seasons_requested", [])) or "not reported",
                     item.get("datasets_loaded", "—"), item.get("datasets_requested", "—"),
                     item.get("datasets_missing", "—"),
+                    item.get("datasets_download_failed", "—"),
+                    item.get("datasets_parse_failed", "—"),
+                    item.get("datasets_empty", "—"),
+                    item.get("error_count", "—"),
+                    item.get("fixtures_rejected", "—"),
                     item.get("catalogue_fixture_rows", item.get("fixtures_returned", "—")),
                 )
             if failed_providers:
@@ -207,6 +236,7 @@ def daily_pipeline():
             "fixtures_retrieved": catalogue_report.get("fixtures_retrieved", 0),
             "fixtures_saved_or_merged": catalogue_report.get("fixtures_saved_or_merged", 0),
             "providers": catalogue_report.get("providers", []),
+            "quality_summary": catalogue_quality_summary(catalogue_report.get("providers", [])),
             "error": catalogue_error,
         },
         "date_sync": {"fixtures_retrieved": int(total), "days_attempted": days_ahead + 1},
