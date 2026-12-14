@@ -329,3 +329,14 @@ def test_ai_cycle_enforces_per_run_extraction_budget(monkeypatch):
     assert result["news"]["budget_deferred"] == 2
     assert result["news"]["extraction_status_counts"]["budget_deferred"] == 2
     assert len(persisted["kfi_ai_news_evidence"]) == 3
+
+
+def test_team_entity_resolution_supports_operator_approved_unicode_aliases():
+    alias_key = ai_pipeline._normalize_team_name("Bayern Munchen")
+    known = {alias_key: {("Bayern München", "team-bayern")}}
+
+    result = ai_pipeline._resolve_event_team("Bayern Munchen", known)
+
+    assert result["entity_resolution_status"] == "exact_name_match"
+    assert result["canonical_team_name"] == "Bayern München"
+    assert result["canonical_team_identity_key"] == "team-bayern"
