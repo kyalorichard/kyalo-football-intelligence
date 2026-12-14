@@ -125,3 +125,24 @@ def test_alert_preferences_reject_zero_length_quiet_hours():
             user=user, conn=conn,
         )
     assert exc.value.status_code == 422
+
+
+def test_alert_preferences_accept_postgres_time_format_on_round_trip():
+    user = UserContext(id="00000000-0000-0000-0000-000000000109")
+    returned = {
+        "match_kickoff": True, "match_status": True, "prediction_updates": True,
+        "settlement_updates": True, "in_app_enabled": True, "email_enabled": False,
+        "quiet_hours_enabled": True, "quiet_hours_start": "22:00:00",
+        "quiet_hours_end": "07:00:00", "timezone": "Africa/Nairobi",
+    }
+    conn = FakeConnection(one=[None, returned])
+    update_alert_preferences(
+        AlertPreferencesRequest(
+            quiet_hours_enabled=True,
+            quiet_hours_start="22:00:00",
+            quiet_hours_end="07:00:00",
+        ),
+        user=user, conn=conn,
+    )
+    assert conn.calls[1][1][8] == "22:00"
+    assert conn.calls[1][1][9] == "07:00"
