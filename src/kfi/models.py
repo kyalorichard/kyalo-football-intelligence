@@ -55,6 +55,25 @@ def prior_fixture_mask(history: pd.DataFrame, target) -> pd.Series:
     return (earlier_day | before_same_day).fillna(False)
 
 
+
+def _tail_complete_kickoff_cohorts(frame: pd.DataFrame, max_test: int | None):
+    """Select the latest test window without splitting simultaneous kickoff cohorts.
+
+    The requested limit is a minimum row count: if its boundary falls inside a
+    kickoff timestamp cohort, every fixture at that timestamp is retained.
+    """
+    ordered = frame.sort_values("date", kind="stable")
+    if max_test is None:
+        return ordered
+    limit = max(0, int(max_test))
+    if limit == 0 or ordered.empty:
+        return ordered.iloc[0:0]
+    if len(ordered) <= limit:
+        return ordered
+    boundary = ordered.iloc[-limit]["date"]
+    return ordered[ordered["date"] >= boundary]
+
+
 def _poisson_pmf(k: int, mean: float) -> float:
     if k < 0:
         return 0.0
@@ -406,7 +425,7 @@ def walk_forward_backtest(completed: pd.DataFrame, max_test: int = 100, minimum_
     if len(data) <= minimum_train:
         return {"n_test": 0, "message": f"Need more than {minimum_train} completed matches."}, pd.DataFrame()
     records = []
-    for row in data.tail(max_test).itertuples(index=False):
+    for row in _tail_complete_kickoff_cohorts(data, max_test).itertuples(index=False):
         row_data = row._asdict()
         train = data[(data.league_id == row.league_id)
                      & prior_fixture_mask(data, row_data)
@@ -479,9 +498,7 @@ def season_holdout_backtest(completed: pd.DataFrame, holdout_season: str | None 
                 "message": "No earlier-season training history is available."}, empty, empty
 
     records = []
-    targets = holdout.sort_values("date", kind="stable")
-    if max_test is not None:
-        targets = targets.tail(max(0, int(max_test)))
+    targets = _tail_complete_kickoff_cohorts(holdout, max_test)
     for row in targets.itertuples(index=False):
         train = historical[historical["league_id"] == row.league_id]
         if len(train) < minimum_train:
@@ -554,7 +571,7 @@ def walk_forward_market_backtest(completed: pd.DataFrame, max_test: int = 150,
         ("BTTS Yes", "btts_yes", lambda h, a: int(h > 0 and a > 0)),
     ]
     records = []
-    for row in data.tail(max_test).itertuples(index=False):
+    for row in _tail_complete_kickoff_cohorts(data, max_test).itertuples(index=False):
         row_data = row._asdict()
         train = data[
             (data.league_id == row.league_id)
@@ -612,7 +629,7 @@ def walk_forward_model_comparison(completed: pd.DataFrame, max_test: int = 150,
         ("Elo + stronger team-strength shrinkage", True, -0.05, 10.0),
     ]
     records = []
-    for row in data.tail(max_test).itertuples(index=False):
+    for row in _tail_complete_kickoff_cohorts(data, max_test).itertuples(index=False):
         row_data = row._asdict()
         train = data[(data.league_id == row.league_id)
                      & prior_fixture_mask(data, row_data)
