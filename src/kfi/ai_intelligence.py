@@ -241,54 +241,50 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
 
 
 def train_experimental_market_models(fixtures: pd.DataFrame, minimum_rows: int = 120) -> dict[str, Any]:
-    """Chronologically evaluate 1X2, Over 2.5 and BTTS models on shared rows."""
-    frame = build_training_frame(fixtures)
-    if len(frame) < minimum_rows:
-        return {"status": "insufficient_data", "rows": len(frame),
+    """Chronologically evaluate 1X2, Over 2.5 and BTTS models on identical rows."""
+    required = {"date", "home_id", "away_id", "home_goals", "away_goals"}
+    if fixtures is None or fixtures.empty or not required.issubset(fixtures.columns):
+        return {"status": "insufficient_data", "rows": 0, "minimum_rows": minimum_rows, "markets": {}}
+    source = fixtures.copy()
+    source["date"] = pd.to_datetime(source["date"], errors="coerce", utc=True)
+    source = source.dropna(subset=["date", "home_id", "away_id", "home_goals", "away_goals"])
+    source = source.sort_values(["date"], kind="stable").reset_index(drop=True)
+    feature_rows, label_rows = [], []
+    for index, fixture in source.iterrows():
+        history = source.iloc[:index]
+        if len(history) < 8:
+            continue
+        features = build_match_features(history, fixture.to_dict())
+        if features["home_games"] < 1 or features["away_games"] < 1:
+            continue
+        hg, ag = int(fixture.home_goals), int(fixture.away_goals)
+        feature_rows.append(features)
+        label_rows.append({
+            "target_1x2": 0 if hg > ag else 1 if hg == ag else 2,
+            "target_over_2_5": int(hg + ag >= 3),
+            "target_btts_yes": int(hg > 0 and ag > 0),
+        })
+    if len(feature_rows) < minimum_rows:
+        return {"status": "insufficient_data", "rows": len(feature_rows),
                 "minimum_rows": minimum_rows, "markets": {}}
     try:
         from sklearn.ensemble import HistGradientBoostingClassifier
         from sklearn.metrics import accuracy_score, log_loss
     except ImportError:
-        return {"status": "dependency_missing", "rows": len(frame), "markets": {}}
-
-    source = fixtures.copy()
-    source["date"] = pd.to_datetime(source["date"], errors="coerce", utc=True)
-    source = source.dropna(subset=["date", "home_goals", "away_goals"]).sort_values(
-        "date", kind="stable"
-    ).reset_index(drop=True)
-    labels = []
-    for _, fixture in source.iterrows():
-        features = build_match_features(source.loc[source.index < fixture.name], fixture.to_dict())
-        if features["home_games"] < 1 or features["away_games"] < 1:
-            continue
-        hg, ag = int(fixture.home_goals), int(fixture.away_goals)
-        labels.append({
-            "date": fixture.date,
-            "target_1x2": 0 if hg > ag else 1 if hg == ag else 2,
-            "target_over_2_5": int(hg + ag >= 3),
-            "target_btts_yes": int(hg > 0 and ag > 0),
-        })
-    # Use the exact same feature builder and chronological rows as the labels.
-    if len(labels) != len(frame):
-        # Conservative alignment fallback: construct targets from the feature-frame
-        # timestamps, preserving duplicate kickoff dates in original stable order.
-        target_frame = pd.DataFrame(labels)
-        if len(target_frame) != len(frame):
-            return {"status": "feature_label_alignment_failed", "rows": len(frame), "markets": {}}
-    else:
-        target_frame = pd.DataFrame(labels)
-    split = max(1, int(len(frame) * 0.8))
-    if split >= len(frame):
-        return {"status": "insufficient_holdout", "rows": len(frame), "markets": {}}
-    x_train, x_test = frame.iloc[:split][list(FEATURE_COLUMNS)], frame.iloc[split:][list(FEATURE_COLUMNS)]
+        return {"status": "dependency_missing", "rows": len(feature_rows), "markets": {}}
+    x = pd.DataFrame(feature_rows, columns=list(FEATURE_COLUMNS))
+    y_frame = pd.DataFrame(label_rows)
+    split = max(1, int(len(x) * 0.8))
+    if split >= len(x):
+        return {"status": "insufficient_holdout", "rows": len(x), "markets": {}}
+    x_train, x_test = x.iloc[:split], x.iloc[split:]
     markets = {}
     for key, title in (
         ("target_1x2", "1X2"),
         ("target_over_2_5", "Over 2.5 goals"),
         ("target_btts_yes", "BTTS Yes"),
     ):
-        y = target_frame[key].astype(int)
+        y = y_frame[key].astype(int)
         train_y, test_y = y.iloc[:split], y.iloc[split:]
         if train_y.nunique() < 2 or test_y.nunique() < 2:
             markets[key] = {"status": "insufficient_class_diversity",
@@ -320,7 +316,7 @@ def train_experimental_market_models(fixtures: pd.DataFrame, minimum_rows: int =
         }
     return {
         "status": "research_only" if any(v.get("status") == "research_only" for v in markets.values()) else "insufficient_data",
-        "rows": len(frame), "train_rows": split, "holdout_rows": len(frame) - split,
+        "rows": len(x), "train_rows": split, "holdout_rows": len(x) - split,
         "model_version": "kfi-hist-gradient-markets-exp-v1",
         "markets": markets, "promotion_eligible": False,
         "note": "Chronological holdout research only; no market model is calibrated or production-approved.",
