@@ -4125,7 +4125,7 @@ def readiness(conn=Depends(db_connection)):
         "kfi_user_saved_predictions",
         # Persistent model registry, experiment evidence and governance audit.
         "kfi_data_provenance", "kfi_feature_snapshots", "kfi_model_experiments",
-        "kfi_model_registry", "kfi_model_registry_audit",
+        "kfi_model_registry", "kfi_model_registry_audit", "kfi_model_comparisons",
     ]
     rows = conn.execute(
         """SELECT table_name FROM information_schema.tables
@@ -4179,6 +4179,153 @@ class ModelRegistryTransition(BaseModel):
     reason: str
     calibration_status: str | None = None
     evidence_experiment_id: str | None = None
+
+
+class ModelComparisonRequest(BaseModel):
+    champion_experiment_id: str
+    challenger_experiment_id: str
+    minimum_test_n: int = 100
+    minimum_brier_improvement: float = 0.0
+    maximum_log_loss_regression: float = 0.0
+
+
+
+@app.get("/v1/admin/models/{model_name}/{model_version}/{market}/history")
+def model_registry_history(
+    model_name: str, model_version: str, market: str,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT audit_id, prior_state, new_state, actor, reason, created_at
+           FROM kfi_model_registry_audit
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           ORDER BY created_at DESC, audit_id DESC LIMIT 200""",
+        (model_name, model_version, market.lower()),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/v1/admin/models/compare", status_code=201)
+def compare_registered_model_experiments(
+    request: ModelComparisonRequest,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    if request.minimum_test_n < 1 or request.minimum_test_n > 100000:
+        raise HTTPException(status_code=422, detail="minimum_test_n must be between 1 and 100000.")
+    if not (0 <= request.minimum_brier_improvement <= 2):
+        raise HTTPException(status_code=422, detail="minimum_brier_improvement must be between 0 and 2.")
+    if not (0 <= request.maximum_log_loss_regression <= 20):
+        raise HTTPException(status_code=422, detail="maximum_log_loss_regression must be between 0 and 20.")
+    if request.champion_experiment_id == request.challenger_experiment_id:
+        raise HTTPException(status_code=422, detail="Champion and challenger must be different experiments.")
+    records = conn.execute(
+        """SELECT experiment_id, market, model_name, model_version, holdout_start,
+                  holdout_end, holdout_n, metrics, data_snapshot_hash,
+                  feature_snapshot_hash, status
+           FROM kfi_model_experiments WHERE experiment_id = ANY(%s)""",
+        ([request.champion_experiment_id, request.challenger_experiment_id],),
+    ).fetchall()
+    by_id = {row["experiment_id"]: row for row in records}
+    champion = by_id.get(request.champion_experiment_id)
+    challenger = by_id.get(request.challenger_experiment_id)
+    if not champion or not challenger:
+        raise HTTPException(status_code=404, detail="Both persisted experiments must exist.")
+    if champion["status"] != "completed" or challenger["status"] != "completed":
+        raise HTTPException(status_code=409, detail="Both experiments must be completed.")
+    if champion["market"] != challenger["market"]:
+        raise HTTPException(status_code=409, detail="Experiments from different markets cannot be compared.")
+    def cohort_hash(record):
+        payload = {
+            "market": record["market"],
+            "holdout_start": record["holdout_start"].isoformat(),
+            "holdout_end": record["holdout_end"].isoformat(),
+            "holdout_n": int(record["holdout_n"]),
+            "data_snapshot_hash": record["data_snapshot_hash"],
+            "feature_snapshot_hash": record["feature_snapshot_hash"],
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    champion_metrics, challenger_metrics = champion["metrics"] or {}, challenger["metrics"] or {}
+    from src.kfi.intelligence_contracts import assess_challenger
+    try:
+        evidence = assess_challenger(
+            market=champion["market"],
+            champion={
+                "model_version": champion["model_version"],
+                "brier_score": champion_metrics.get("brier_score"),
+                "log_loss": champion_metrics.get("log_loss"),
+                "n_test": champion["holdout_n"],
+                "evaluation_id": cohort_hash(champion),
+                "evaluation_end": champion["holdout_end"].isoformat(),
+            },
+            challenger={
+                "model_version": challenger["model_version"],
+                "brier_score": challenger_metrics.get("brier_score"),
+                "log_loss": challenger_metrics.get("log_loss"),
+                "n_test": challenger["holdout_n"],
+                "evaluation_id": cohort_hash(challenger),
+                "evaluation_end": challenger["holdout_end"].isoformat(),
+            },
+            minimum_test_n=request.minimum_test_n,
+            minimum_brier_improvement=request.minimum_brier_improvement,
+            maximum_log_loss_regression=request.maximum_log_loss_regression,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Experiment metrics are incomplete or invalid: {exc}") from exc
+    comparison_id = str(uuid.uuid4())
+    cohort_match = cohort_hash(champion) == cohort_hash(challenger)
+    evidence.update({
+        "comparison_id": comparison_id,
+        "champion_experiment_id": champion["experiment_id"],
+        "challenger_experiment_id": challenger["experiment_id"],
+        "cohort_match": cohort_match,
+        "champion_data_snapshot_hash": champion["data_snapshot_hash"],
+        "challenger_data_snapshot_hash": challenger["data_snapshot_hash"],
+        "champion_feature_snapshot_hash": champion["feature_snapshot_hash"],
+        "challenger_feature_snapshot_hash": challenger["feature_snapshot_hash"],
+        "promotion_eligible": False,
+    })
+    conn.execute(
+        """INSERT INTO kfi_model_comparisons
+           (comparison_id, market, champion_experiment_id, challenger_experiment_id,
+            evaluation_cohort_hash, status, evidence, created_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s)""",
+        (comparison_id, champion["market"], champion["experiment_id"],
+         challenger["experiment_id"], cohort_hash(champion), evidence["status"],
+         json.dumps(evidence, default=str), admin.id),
+    )
+    _admin_audit(conn, admin, "model.champion_challenger_compared", "model_comparison",
+                 comparison_id, {"market": champion["market"], "status": evidence["status"],
+                                 "champion_experiment_id": champion["experiment_id"],
+                                 "challenger_experiment_id": challenger["experiment_id"]})
+    conn.commit()
+    return evidence
+
+
+@app.get("/v1/admin/model-comparisons")
+def list_model_comparisons(
+    market: str | None = Query(default=None, max_length=40),
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    if market:
+        rows = conn.execute(
+            """SELECT comparison_id, market, champion_experiment_id, challenger_experiment_id,
+                      status, evidence, created_by, created_at
+               FROM kfi_model_comparisons WHERE market=%s
+               ORDER BY created_at DESC LIMIT %s""",
+            (market.lower(), limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT comparison_id, market, champion_experiment_id, challenger_experiment_id,
+                      status, evidence, created_by, created_at
+               FROM kfi_model_comparisons ORDER BY created_at DESC LIMIT %s""",
+            (limit,),
+        ).fetchall()
+    return {"items": [dict(row) for row in rows], "promotion_automatic": False}
 
 
 @app.get("/v1/admin/models")
