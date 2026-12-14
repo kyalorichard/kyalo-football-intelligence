@@ -15,7 +15,7 @@ This register describes repository evidence, not an assertion that every feature
 | API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
 | Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
-| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–012 present in repository; deployed migration state must be verified |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–013 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
 | Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
@@ -33,7 +33,7 @@ This register describes repository evidence, not an assertion that every feature
 | `/performance` | Model and market performance | `/v1/performance`, `/v1/backtest` | Validate samples, labels, time windows and scientific caveats |
 | `/coverage` | Data coverage explorer | `/v1/coverage` | Validate season-by-competition completeness and freshness display |
 | `/account` | Member account workspace | `/v1/account`, requests, notifications and preferences | Validate account lifecycle and request tracking |
-| `/account/preferences` | Saved teams/competitions and alert preferences | `/v1/account/watchlist`, `/v1/account/alert-preferences` | API and page implemented; scheduled alert delivery and DB migration remain unverified |
+| `/account/preferences` | Saved teams/competitions and alert preferences | `/v1/account/watchlist`, `/v1/account/alert-preferences`, scheduled alert worker | API, page and worker implemented; migration and scheduled delivery remain unverified |
 | `/subscribe` | Membership plans and checkout entry | `/v1/plans`, `/v1/payments/checkout` | Payments remain disabled until production gate is passed |
 | `/payment/return` | Checkout return experience | Payment status endpoint | Validate pending, success, failure and delayed callback states |
 | `/login`, `/signup` | Authentication | Supabase Auth | Verify email confirmation, redirects, logout and recovery |
@@ -61,6 +61,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 - `GET /v1/account`
 - `GET /v1/account/watchlist`, `POST /v1/account/watchlist`, `DELETE /v1/account/watchlist/{entity_type}/{entity_key}`
 - `GET/PATCH /v1/account/alert-preferences`
+- Scheduled `api/scripts/match_alert_worker.py` dispatches watchlist-scoped match-status, prediction-refresh and settlement-correction alerts.
 - `GET /v1/account/requests`
 - `GET/PATCH /v1/account/marketing-preferences`
 - `POST /v1/account/cancellation-requests`
@@ -140,6 +141,7 @@ Repository migrations currently present:
 10. `010_referral_reward_fulfilment.sql`
 11. `011_advertising_placements_and_events.sql`
 12. `012_customer_watchlists_and_alert_preferences.sql`
+13. `013_match_alert_worker_state.sql`
 
 **Release gate:** compare the deployed database against all 11 migrations. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
@@ -173,7 +175,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P0 — Integration and release safety
 - [ ] Establish a single source of truth for branch and PR history.
 - [ ] Map frontend pages to API contracts and access rules.
-- [ ] Verify migrations 001–012 against the connected database.
+- [ ] Verify migrations 001–013 against the connected database.
 - [ ] Confirm public/premium/admin data boundaries with regression tests.
 - [ ] Reconcile README and deployment documentation with the current architecture.
 - [ ] Confirm latest CI and deployment status for exact commits.
@@ -193,11 +195,12 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [ ] Complete responsive UX and navigation review.
 - [ ] Complete fixtures, match, prediction, performance and coverage workflows.
 - [x] Customer watchlist API and account preferences page implemented for saved teams/competitions.
-- [x] Persisted alert preferences implemented, including match, prediction, settlement, channel and quiet-hour settings; scheduled event delivery remains pending.
+- [x] Persisted alert preferences implemented, including match, prediction, settlement, channel and quiet-hour settings.
+- [x] Scheduled worker implemented for watchlist-scoped match status, prediction refresh and settlement-correction notifications; migration and scheduled-run validation pending.
 - [ ] Complete account and subscription workflows.
 - [ ] Integrate all administrator panels and server-side permissions.
 - [ ] Complete advertiser campaign, placement, impression, invoice and analytics workflows.
-- [ ] Complete automated match/prediction/settlement alert delivery and end-to-end notification acceptance.
+- [ ] Validate scheduled match/prediction/settlement alert delivery, quiet-hour enforcement, email delivery and deduplication against staging.
 - [ ] Complete support, marketing and referral workflows.
 
 ### P3 — Commercial production readiness
