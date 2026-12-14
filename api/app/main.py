@@ -1651,6 +1651,8 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                     "datasets_requested": (row["details"] or {}).get("datasets_requested"),
                     "datasets_loaded": (row["details"] or {}).get("datasets_loaded"),
                     "datasets_missing": (row["details"] or {}).get("datasets_missing"),
+                    "seasons_requested": (row["details"] or {}).get("seasons_requested", []),
+                    "catalogue_fixture_rows": (row["details"] or {}).get("fixture_rows"),
                     "error_summary": row["error_summary"],
                 } for row in latest_provider_runs
             ],
