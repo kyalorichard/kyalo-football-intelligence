@@ -57,6 +57,19 @@ class ModelTests(unittest.TestCase):
         self.assertGreater(home, 0)
         self.assertGreater(away, 0)
 
+    def test_venue_specific_strengths_affect_fixture_rates(self):
+        dates = pd.date_range("2025-01-01", periods=20, freq="14D", tz="UTC")
+        venue_history = pd.DataFrame([
+            {"fixture_id": i + 1, "date": day, "home_id": 10, "away_id": 20,
+             "home_goals": 3, "away_goals": 0}
+            for i, day in enumerate(dates)
+        ])
+        home_rate, away_rate = team_goal_rates(
+            venue_history, 10, 20, as_of="2026-01-01T00:00:00Z", use_elo=False
+        )
+        self.assertGreater(home_rate, away_rate)
+        self.assertTrue(np.isfinite([home_rate, away_rate]).all())
+
     def test_outcome_probabilities_sum_to_one(self):
         result = predict_match(self.fixture, self.history)
         self.assertAlmostEqual(result["home_win"] + result["draw"] + result["away_win"], 1.0, places=7)
