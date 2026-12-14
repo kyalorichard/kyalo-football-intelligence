@@ -16,7 +16,8 @@ type Summary = {
 type Country = { country: string; fixtures: number; competitions: number; seasons: number };
 type Competition = { country: string; competition: string; fixtures: number; seasons: number; last_retrieval: string | null };
 type Source = { source: string; fixtures: number };
-type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; coverage_note: string };
+type SeasonCoverage = { country: string; competition: string; season: string; fixtures: number };
+type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; coverage_note: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const number = (value: number) => value.toLocaleString();
@@ -50,6 +51,8 @@ export default function CoveragePage() {
     (!query.trim() || `${item.competition} ${item.country}`.toLowerCase().includes(query.trim().toLowerCase()))
   );
   const countries = data?.countries ?? [];
+  const seasonsFor = (country: string, competition: string) =>
+    (data?.season_coverage ?? []).filter((item) => item.country === country && item.competition === competition);
 
   return <main className="section pageSection coveragePage">
     <WorkspaceNav />
@@ -100,8 +103,18 @@ export default function CoveragePage() {
           </select>
         </div>
         {competitions.length === 0 ? <p className="coverageMuted">No competitions match these filters.</p> :
-          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Country</th><th>Competition</th><th>Fixtures</th><th>Seasons</th><th>Last retrieval</th></tr></thead><tbody>
-            {competitions.map((item) => <tr key={`${item.country}-${item.competition}`}><td>{item.country}</td><td>{item.competition}</td><td>{number(item.fixtures)}</td><td>{number(item.seasons)}</td><td>{dateTime(item.last_retrieval)}</td></tr>)}
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Country</th><th>Competition</th><th>Fixtures</th><th>Season detail</th><th>Last retrieval</th></tr></thead><tbody>
+            {competitions.map((item) => {
+              const seasonRows = seasonsFor(item.country, item.competition);
+              return <tr key={`${item.country}-${item.competition}`}>
+                <td>{item.country}</td><td>{item.competition}</td><td>{number(item.fixtures)}</td>
+                <td>{seasonRows.length === 0 ? "Season not recorded" : <div className="coverageSeasonList">
+                  <strong>{number(item.seasons)} distinct seasons</strong>
+                  {seasonRows.map((season) => <span key={season.season}>{season.season} · {number(season.fixtures)} fixtures</span>)}
+                </div>}</td>
+                <td>{dateTime(item.last_retrieval)}</td>
+              </tr>;
+            })}
           </tbody></table></div>}
       </section>
       <p className="fine">{data.coverage_note} Coverage is measured from stored records and is not a claim of complete worldwide coverage. Refresh timestamps may be unavailable for older provider records.</p>
