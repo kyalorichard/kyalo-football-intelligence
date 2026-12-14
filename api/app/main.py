@@ -4160,3 +4160,169 @@ def readiness(conn=Depends(db_connection)):
         "required_tables": len(required_tables),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# Persistent model registry governance. These routes never change the forecast engine.
+class ModelRegistryCreate(BaseModel):
+    model_name: str
+    model_version: str
+    market: str
+    experiment_id: str | None = None
+    calibration_status: str = "not_evaluated"
+
+
+class ModelRegistryTransition(BaseModel):
+    next_state: str
+    reason: str
+    calibration_status: str | None = None
+    evidence_experiment_id: str | None = None
+
+
+@app.get("/v1/admin/models")
+def list_registered_models(
+    market: str | None = Query(default=None, max_length=40),
+    state: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    filters, params = [], []
+    if market:
+        filters.append("r.market = %s"); params.append(market)
+    if state:
+        if state not in {"candidate", "approved", "production", "retired", "rejected"}:
+            raise HTTPException(status_code=422, detail="Unsupported model state.")
+        filters.append("r.state = %s"); params.append(state)
+    where = (" WHERE " + " AND ".join(filters)) if filters else ""
+    rows = conn.execute(
+        """SELECT r.model_name, r.model_version, r.market, r.state,
+                  r.experiment_id, r.calibration_status, r.approval_actor,
+                  r.approval_at, r.rollback_target, r.created_at, r.updated_at,
+                  e.metrics AS experiment_metrics, e.holdout_n, e.holdout_end
+           FROM kfi_model_registry r
+           LEFT JOIN kfi_model_experiments e ON e.experiment_id = r.experiment_id"""
+        + where + " ORDER BY r.market, r.model_name, r.created_at DESC",
+        tuple(params),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "promotion_automatic": False}
+
+
+@app.post("/v1/admin/models", status_code=201)
+def register_candidate_model(
+    request: ModelRegistryCreate,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    name, version, market = (request.model_name.strip(), request.model_version.strip(), request.market.strip().lower())
+    if not name or not version or not market or len(name) > 120 or len(version) > 80 or len(market) > 40:
+        raise HTTPException(status_code=422, detail="Model name, version and market are required and must be within limits.")
+    if request.calibration_status not in {"not_evaluated", "pending", "passed", "failed", "waived_with_audit"}:
+        raise HTTPException(status_code=422, detail="Unsupported calibration status.")
+    if request.experiment_id:
+        experiment = conn.execute(
+            "SELECT experiment_id, market, status FROM kfi_model_experiments WHERE experiment_id = %s",
+            (request.experiment_id,),
+        ).fetchone()
+        if not experiment:
+            raise HTTPException(status_code=422, detail="The referenced experiment does not exist.")
+        if experiment["market"] != market or experiment["status"] != "completed":
+            raise HTTPException(status_code=422, detail="Candidate experiment must be completed and match the market.")
+    row = conn.execute(
+        """INSERT INTO kfi_model_registry
+           (model_name, model_version, market, state, experiment_id, calibration_status)
+           VALUES (%s, %s, %s, 'candidate', %s, %s)
+           ON CONFLICT (model_name, model_version, market) DO NOTHING
+           RETURNING model_name, model_version, market, state, experiment_id, calibration_status, created_at""",
+        (name, version, market, request.experiment_id, request.calibration_status),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=409, detail="This model version is already registered for the market.")
+    conn.execute(
+        """INSERT INTO kfi_model_registry_audit
+           (model_name, model_version, market, prior_state, new_state, actor, reason)
+           VALUES (%s, %s, %s, NULL, 'candidate', %s, 'Candidate registered')""",
+        (name, version, market, admin.id),
+    )
+    _admin_audit(conn, admin, "model.candidate_registered", "model_registry",
+                 f"{name}:{version}:{market}", {"experiment_id": request.experiment_id})
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/admin/models/{model_name}/{model_version}/{market}/transition")
+def transition_registered_model(
+    model_name: str,
+    model_version: str,
+    market: str,
+    request: ModelRegistryTransition,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    from src.kfi.intelligence_contracts import validate_model_transition
+    reason = request.reason.strip()
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A concise governance reason is required.")
+    row = conn.execute(
+        """SELECT model_name, model_version, market, state, experiment_id,
+                  calibration_status, approval_actor, approval_at
+           FROM kfi_model_registry
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           FOR UPDATE""",
+        (model_name, model_version, market.lower()),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Registered model version not found.")
+    evidence_status = "not_evaluated"
+    evidence_id = request.evidence_experiment_id or row["experiment_id"]
+    if evidence_id:
+        evidence = conn.execute(
+            """SELECT experiment_id, market, status, promotion_eligible, metrics, holdout_n
+               FROM kfi_model_experiments WHERE experiment_id=%s""",
+            (evidence_id,),
+        ).fetchone()
+        if evidence and evidence["market"] == market.lower() and evidence["status"] == "completed":
+            metrics = evidence["metrics"] or {}
+            evidence_status = "evidence_passed" if (
+                metrics.get("champion_challenger_status") == "evidence_passed"
+                and metrics.get("same_evaluation_cohort") is True
+                and int(evidence["holdout_n"] or 0) >= 100
+            ) else "evidence_not_passed"
+    calibration = request.calibration_status or row["calibration_status"]
+    try:
+        decision = validate_model_transition(
+            current_state=row["state"], next_state=request.next_state,
+            actor=admin.id, changed_at=datetime.now(timezone.utc).isoformat(),
+            calibration_status=calibration, evidence_status=evidence_status,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if request.next_state in {"approved", "production"} and evidence_status != "evidence_passed":
+        raise HTTPException(status_code=409, detail="Persisted champion/challenger evidence has not passed the governance gates.")
+    if request.next_state == "production" and calibration not in {"passed", "waived_with_audit"}:
+        raise HTTPException(status_code=409, detail="Production requires passed calibration or an audited waiver.")
+    approval_fields = ""
+    if request.next_state in {"approved", "production"}:
+        approval_fields = ", approval_actor=%s, approval_at=NOW()"
+    params = [request.next_state, calibration, model_name, model_version, market.lower()]
+    if approval_fields:
+        params = [request.next_state, calibration, admin.id, model_name, model_version, market.lower()]
+    updated = conn.execute(
+        f"""UPDATE kfi_model_registry
+            SET state=%s, calibration_status=%s, updated_at=NOW(){approval_fields}
+            WHERE model_name=%s AND model_version=%s AND market=%s
+            RETURNING model_name, model_version, market, state, calibration_status, approval_actor, approval_at, updated_at""",
+        tuple(params),
+    ).fetchone()
+    conn.execute(
+        """INSERT INTO kfi_model_registry_audit
+           (model_name, model_version, market, prior_state, new_state, actor, reason)
+           VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+        (model_name, model_version, market.lower(), row["state"], request.next_state, admin.id, reason),
+    )
+    _admin_audit(conn, admin, "model.state_transition", "model_registry",
+                 f"{model_name}:{model_version}:{market.lower()}",
+                 {"from": row["state"], "to": request.next_state, "reason": reason,
+                  "evidence_experiment_id": evidence_id, "evidence_status": evidence_status,
+                  "calibration_status": calibration})
+    conn.commit()
+    return {"model": dict(updated), "decision": decision, "promotion_automatic": False}
+
