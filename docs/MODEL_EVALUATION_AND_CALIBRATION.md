@@ -15,7 +15,7 @@ Settled 1X2 records are ordered by forecast generation timestamp. The first 70% 
 
 ## Model release governance
 
-The production forecast version is `kfi-poisson-elo-dc-v1`, using recency-weighted team goal rates, Elo adjustment and a Dixon–Coles low-score correction. It is a provisional research baseline, not a trained gradient-boosting model and not a calibrated probability service. A model change must receive a new version identifier; existing fixture/version ledger records are not overwritten by routine scheduler runs.
+The production forecast version is `kfi-poisson-elo-dc-v2-venue`, using recency-weighted team goal rates, Elo adjustment and a Dixon–Coles low-score correction. It is a provisional research baseline, not a trained gradient-boosting model and not a calibrated probability service. A model change must receive a new version identifier; existing fixture/version ledger records are not overwritten by routine scheduler runs.
 
 ## Calibration policy
 No Platt, isotonic or other probability transform is currently applied. The API explicitly reports `diagnostic_only`. A calibrator is not enabled merely because a sample threshold is reached: it must be trained only on earlier settled forecasts, versioned, and evaluated on later unseen forecasts. The current readiness threshold is 200 settled observations; this is a minimum engineering gate, not proof of statistical adequacy. Market-specific and competition-specific calibration should be independently validated before release.
@@ -42,3 +42,8 @@ The endpoint requires a valid signed-in Supabase session and reads completed fix
 The response includes model-level accuracy, Brier score, log loss, test period, paired deltas, catalogue counts and up to 20 example forecast rows. An unavailable response is returned when the catalogue lacks the required team/competition identifiers or sufficient prior history. It does not manufacture metrics for missing data.
 
 This is a research endpoint, not a live prediction endpoint. It does not alter the prediction ledger, fit or apply a calibrator, or change production model selection. Paired deltas are descriptive; they are not statistical significance tests. Restrict access or add rate limiting before exposing repeated computational backtests to a broad public audience.
+
+
+## Probability-distribution uncertainty
+
+Each new forecast records normalized Shannon entropy for the 1X2 outcome distribution, the maximum outcome probability, and the gap between the two highest outcome probabilities. Entropy is normalized to the interval [0, 1] and grouped into descriptive low, moderate, and high distribution-dispersion bands. These are diagnostics of how concentrated the model probabilities are; they are **not** confidence intervals, calibrated confidence scores, or empirical probabilities that the forecast will be correct. The underlying model remains explicitly uncalibrated until independent market-level evidence supports a reviewed release.
