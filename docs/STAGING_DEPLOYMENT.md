@@ -133,3 +133,15 @@ Apply `database/migrations/020_fixture_result_adjudications.sql` before using th
 ### Model governance migrations 021–024
 
 Apply migrations 021–024 after migration 020, in order. They add model-registry lifecycle constraints, immutable champion/challenger comparison evidence, integrity-checked ONNX artifact intake and a per-market serving-pointer control-plane table. Artifact staging validates and stores model files; the serving pointer is not yet consumed by the live prediction inference path. Do not describe a staged artifact or registry transition as a production model deployment.
+
+
+### Staging intelligence validation
+
+After applying migrations 001–024 and confirming `/ready`:
+
+1. Preview historical recovery and verify the configured catalogue scope before any backfill.
+2. Generate feature snapshots only after setting `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_FEATURE_SNAPSHOT_WRITES=true`, and explicitly confirming the staging database target. Use the full loaded fixture catalogue as history; keep the target limit bounded.
+3. Run the read-only feature audit with `PYTHONPATH=api:. python api/scripts/build_feature_snapshots.py --report-only --limit 500`. Review missing features, temporal order and source availability unknowns.
+4. Persist research-only market experiments only after setting `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true`, and passing `--confirm-staging`. Verify deterministic experiment IDs and holdout windows in `kfi_model_experiments`.
+5. Configure only permitted HTTPS RSS/Atom feeds with an explicit hostname allowlist. Run the opt-in AI cycle in staging, then verify source-linked event records and the Match Centre `/intelligence` endpoint. Do not treat extracted reports as verified facts.
+6. Verify that no research experiment or staged ONNX artifact changes the active prediction engine. The serving pointer remains metadata until a separately tested inference adapter is delivered.
