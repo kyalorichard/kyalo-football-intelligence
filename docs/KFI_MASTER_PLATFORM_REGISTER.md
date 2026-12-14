@@ -193,6 +193,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Provider freshness and ingestion run/failure reporting implemented in `/v1/coverage` and the Coverage page; CI and live telemetry validation pending.
 - [x] Configurable provider freshness threshold and fixture metadata completeness diagnostics implemented in `/v1/coverage` and Coverage page; CI and live telemetry validation pending.
 - [x] Align catalogue provider status reporting with the full partial-detection logic, including empty datasets; add a regression test so incomplete season imports cannot be labelled fully successful.
+- [x] Validate provider fixture records before persistence (fixture ID/date/team identity and paired non-negative integer scores); reject malformed rows, retain valid rows, and report rejection counts/reasons in provider-run telemetry.
 - [ ] Add provider-specific schedules/SLAs, quota visibility and actionable alert delivery.
 - [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
 - [x] Add 1X2 probability-distribution entropy, top-outcome probability and top-two gap diagnostics to each new forecast; expose the diagnostics on Match Centre with explicit non-calibration caveats. These are dispersion measures, not confidence intervals.
