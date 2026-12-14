@@ -88,6 +88,8 @@ class FakeAdjudicationConnection:
 
     def fetchone(self):
         self.fetch_index += 1
+        if self.withdrawn is not None and self.fetch_index == 1:
+            return self.withdrawn
         if self.fetch_index == 1:
             return self.fixture
         if self.fetch_index == 2:
