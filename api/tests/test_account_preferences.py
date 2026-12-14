@@ -110,3 +110,18 @@ def test_alert_preferences_upsert_merges_existing_values():
     assert result["timezone"] == "Africa/Nairobi"
     assert conn.committed
     assert "ON CONFLICT (user_id)" in conn.calls[1][0]
+
+
+def test_alert_preferences_reject_zero_length_quiet_hours():
+    user = UserContext(id="00000000-0000-0000-0000-000000000108")
+    conn = FakeConnection(one=[None])
+    with pytest.raises(HTTPException) as exc:
+        update_alert_preferences(
+            AlertPreferencesRequest(
+                quiet_hours_enabled=True,
+                quiet_hours_start="22:00",
+                quiet_hours_end="22:00",
+            ),
+            user=user, conn=conn,
+        )
+    assert exc.value.status_code == 422
