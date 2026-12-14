@@ -285,10 +285,6 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertEqual(merged["home_goals"], 3)
         self.assertEqual(merged["away_goals"], 0)
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_cross_provider_score_disagreement_is_flagged_without_erasing_evidence(self):
         first = {
             "fixture_id": 101, "match_key": "same-score-conflict",
@@ -334,3 +330,9 @@ if __name__ == "__main__":
         self.assertEqual(merged["reconciliation_status"], "reconciled")
         self.assertEqual(merged["reconciliation_source_count"], 2)
         self.assertEqual(merged["reconciliation_conflicts"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
