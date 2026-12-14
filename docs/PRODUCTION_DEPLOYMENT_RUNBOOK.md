@@ -31,6 +31,8 @@ Configure these server-side environment variables:
 | `PESAPAL_IPN_ID` | Registered Pesapal IPN identifier |
 | `KFI_PLAN_PRICES_KES_JSON` | Server-controlled plan prices, for example JSON with starter, professional and vip integer amounts |
 | `KFI_PROVIDER_STALE_AFTER_HOURS` | Provider telemetry freshness threshold in hours; defaults to 36 and controls the Coverage page stale/fresh label |
+| `KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON` | Optional JSON object mapping source keys to freshness SLA hours, e.g. `{"openfootball":24,"football_data_org":12}` |
+| `KFI_SOURCE_QUOTAS_JSON` | Optional JSON object mapping source keys to operator-confirmed quota metadata; do not enter guessed provider limits |
 
 Never commit real credentials or place server secrets in `NEXT_PUBLIC_*` variables.
 
