@@ -68,3 +68,10 @@ Returns catalogue-wide counts for stored fixtures, upcoming fixtures, live fixtu
 ## Authentication and payment boundary
 
 The customer dashboard and premium prediction routes require a valid Supabase session. Premium forecast endpoints additionally require an active subscription. Public fixture and overview endpoints remain read-only catalogue endpoints. Payment initiation is controlled independently by the server-side `PAYMENTS_ENABLED` flag, which defaults to false. No browser redirect can activate a membership; provider confirmation remains a server-side requirement.
+
+
+## Match Centre historical context and probability diagnostics
+
+The Match Centre reports current-season (when a season label exists) form, venue splits and standings from completed fixtures available before kickoff. Head-to-head results are separately expanded across all prior seasons in the same competition, also excluding fixtures that are not strictly prior to the target kickoff. The interface displays the scope and number of prior meetings so users can distinguish current-season form from longer-run matchup history.
+
+The public forecast snapshot may include normalized 1X2 probability entropy, maximum outcome probability and the gap between the top two outcomes. These describe probability-distribution dispersion only. They are not calibrated confidence scores, confidence intervals or guarantees of correctness.
