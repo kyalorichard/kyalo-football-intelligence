@@ -1,0 +1,168 @@
+"""Read-only staging acceptance audit for the KFI integrated platform."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+
+REQUIRED_TABLES = (
+    "kfi_fixtures", "kfi_prediction_ledger", "kfi_fixture_adjudications",
+    "kfi_feature_snapshots", "kfi_model_experiments", "kfi_model_registry",
+    "kfi_model_registry_audit", "kfi_model_comparisons", "kfi_model_artifacts",
+    "kfi_model_serving_audit", "kfi_model_serving_pointers",
+    "kfi_historical_recovery_jobs", "kfi_historical_recovery_dataset_runs",
+    "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
+    "kfi_payment_reconciliations", "kfi_admin_users", "kfi_admin_audit_log",
+    "kfi_ad_campaigns", "kfi_ad_events", "kfi_advertiser_invoices",
+    "kfi_user_watchlist", "kfi_user_alert_preferences",
+    "kfi_user_saved_predictions", "kfi_notifications", "kfi_email_outbox",
+)
+
+
+def main():
+    if os.getenv("KFI_ENVIRONMENT", "").strip().lower() != "staging":
+        raise SystemExit("Refusing audit: set KFI_ENVIRONMENT=staging.")
+    database_url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
+    if not database_url:
+        raise SystemExit("DATABASE_URL or SUPABASE_DB_URL is required.")
+    import psycopg
+    from psycopg.rows import dict_row
+    from kfi.feature_store import audit_feature_snapshot, summarize_feature_snapshot_audits
+
+    report = {
+        "environment": "staging",
+        "audited_at_utc": datetime.now(timezone.utc).isoformat(),
+        "read_only": True,
+        "checks": {},
+        "warnings": [],
+    }
+    with psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10) as conn:
+        existing = {
+            row["table_name"] for row in conn.execute(
+                """SELECT table_name FROM information_schema.tables
+                   WHERE table_schema='public' AND table_name = ANY(%s)""",
+                (list(REQUIRED_TABLES),),
+            ).fetchall()
+        }
+        missing = sorted(set(REQUIRED_TABLES) - existing)
+        report["checks"]["required_schema"] = {
+            "status": "pass" if not missing else "fail",
+            "required_tables": len(REQUIRED_TABLES),
+            "present_tables": len(existing),
+            "missing_tables": missing,
+        }
+        if missing:
+            report["warnings"].append("Apply the missing numbered migrations before continuing.")
+            print(json.dumps(report, indent=2, default=str))
+            return 2
+
+        def count(table):
+            return int(conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"])
+
+        fixtures = count("kfi_fixtures")
+        predictions = count("kfi_prediction_ledger")
+        report["checks"]["data_volume"] = {
+            "status": "pass" if fixtures > 0 else "attention_required",
+            "fixtures": fixtures,
+            "prediction_records": predictions,
+        }
+        if fixtures == 0:
+            report["warnings"].append("Fixture catalogue is empty; provider ingestion must run before functional acceptance.")
+
+        recovery = conn.execute(
+            """SELECT status, COUNT(*) AS n FROM kfi_historical_recovery_jobs
+               GROUP BY status ORDER BY status"""
+        ).fetchall()
+        recovery_runs = conn.execute(
+            """SELECT status, COUNT(*) AS n FROM kfi_historical_recovery_dataset_runs
+               GROUP BY status ORDER BY status"""
+        ).fetchall()
+        report["checks"]["historical_recovery"] = {
+            "campaigns": [dict(row) for row in recovery],
+            "dataset_runs": [dict(row) for row in recovery_runs],
+            "status": "evidence_required" if not recovery else "records_present",
+        }
+
+        rows = conn.execute(
+            """SELECT snapshot_hash, feature_set, feature_set_version, entity_id,
+                      as_of, kickoff_at, feature_values, source_refs
+               FROM kfi_feature_snapshots ORDER BY computed_at DESC LIMIT 500"""
+        ).fetchall()
+        audits = [audit_feature_snapshot({
+            "snapshot_hash": row["snapshot_hash"], "feature_set": row["feature_set"],
+            "feature_set_version": row["feature_set_version"], "entity_id": row["entity_id"],
+            "as_of": row["as_of"].isoformat(), "kickoff_at": row["kickoff_at"].isoformat(),
+            "feature_values": row["feature_values"], "source_refs": row["source_refs"],
+        }) for row in rows]
+        feature_summary = summarize_feature_snapshot_audits(audits)
+        report["checks"]["feature_store"] = {
+            "status": "pass" if audits and feature_summary["temporal_order_violations"] == 0 else "attention_required",
+            **feature_summary,
+        }
+        if feature_summary["source_availability_unknown_snapshots"]:
+            report["warnings"].append("Some feature snapshots lack source publication/retrieval timestamps; availability-time lineage remains unknown.")
+
+        experiments = conn.execute(
+            """SELECT market, status, COUNT(*) AS n,
+                      MIN(train_start) AS earliest_train_start,
+                      MAX(holdout_end) AS latest_holdout_end,
+                      BOOL_AND(promotion_eligible=FALSE) AS all_research_only
+               FROM kfi_model_experiments GROUP BY market,status ORDER BY market,status"""
+        ).fetchall()
+        report["checks"]["model_experiments"] = {
+            "items": [dict(row) for row in experiments],
+            "status": "records_present" if experiments else "no_experiments",
+        }
+        artifacts = count("kfi_model_artifacts")
+        pointers = conn.execute(
+            """SELECT market, model_name, model_version, artifact_sha256,
+                      activated_by, activated_at
+               FROM kfi_model_serving_pointers ORDER BY market"""
+        ).fetchall()
+        report["checks"]["model_serving"] = {
+            "validated_artifact_count": artifacts,
+            "serving_pointers": [dict(row) for row in pointers],
+            "live_inference_adapter": "not_enabled_by_this_audit",
+            "status": "review_required" if pointers or artifacts else "no_artifacts_staged",
+        }
+
+        ai_table = conn.execute(
+            "SELECT to_regclass('public.kfi_ai_events') IS NOT NULL AS available"
+        ).fetchone()["available"]
+        ai_events = count("kfi_ai_events") if ai_table else 0
+        report["checks"]["gpt_match_intelligence"] = {
+            "event_store_available": bool(ai_table),
+            "persisted_events": ai_events,
+            "status": "records_present" if ai_events else "not_configured_or_no_events",
+        }
+
+        payment_orders = conn.execute(
+            "SELECT COUNT(*) AS n FROM kfi_payment_orders"
+        ).fetchone()["n"]
+        report["checks"]["payments"] = {
+            "payments_enabled": os.getenv("PAYMENTS_ENABLED", "false").strip().lower() in {"1", "true", "yes"},
+            "payment_orders": int(payment_orders),
+            "release_gate": "sandbox_verification_required",
+        }
+
+    statuses = [item.get("status") for item in report["checks"].values()]
+    report["overall_status"] = (
+        "schema_ready_needs_acceptance" if "fail" not in statuses and "attention_required" not in statuses
+        else "attention_required"
+    )
+    report["note"] = (
+        "This read-only database audit is not a substitute for browser journeys, "
+        "authorization/security testing, provider freshness verification, payment sandbox tests, "
+        "scheduled worker evidence or a backup restore rehearsal."
+    )
+    print(json.dumps(report, indent=2, default=str))
+    return 0 if report["overall_status"] == "schema_ready_needs_acceptance" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
