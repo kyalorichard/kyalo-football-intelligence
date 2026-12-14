@@ -65,3 +65,57 @@ class TeamPerformanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HistoricalTeamIntelligenceTests(unittest.TestCase):
+    def setUp(self):
+        from kfi.competition import build_historical_team_intelligence
+        self.build = build_historical_team_intelligence
+        rows = []
+        for i in range(18):
+            home, away = (("Alpha", "Beta") if i % 2 == 0 else ("Beta", "Alpha"))
+            hg, ag = ((2, 0) if i % 3 else (1, 1))
+            rows.append({
+                "fixture_id": i + 1,
+                "date": (pd.Timestamp("2026-01-01", tz="UTC") + pd.Timedelta(days=7*i)).isoformat(),
+                "status": "FT", "home_team": home, "away_team": away,
+                "home_goals": hg, "away_goals": ag,
+            })
+        rows.append({
+            "fixture_id": 99, "date": "2026-06-01T15:00:00Z", "status": "NS",
+            "home_team": "Alpha", "away_team": "Beta",
+            "home_goals": None, "away_goals": None,
+        })
+        self.fixtures = pd.DataFrame(rows)
+
+    def test_returns_requested_form_windows_and_venue_splits(self):
+        result = self.build(self.fixtures, "Alpha", "Beta")
+        self.assertEqual(set(result["home_team"]["form"]), {5, 10, 15})
+        self.assertEqual(result["home_team"]["form"][5]["matches"], 5)
+        self.assertGreaterEqual(result["home_team"]["home_form"]["matches"], 1)
+        self.assertGreaterEqual(result["away_team"]["away_form"]["matches"], 1)
+
+    def test_head_to_head_is_team_relative_and_excludes_unplayed_matches(self):
+        result = self.build(self.fixtures, "Alpha", "Beta")
+        h2h = result["head_to_head"]
+        self.assertEqual(h2h["matches_available"], 18)
+        self.assertEqual(len(h2h["recent_matches"]), 10)
+        self.assertEqual(
+            h2h["home_team_wins"] + h2h["draws"] + h2h["away_team_wins"], 10
+        )
+
+    def test_standings_include_points_and_rank_context(self):
+        result = self.build(self.fixtures, "Alpha", "Beta")
+        self.assertEqual(result["home_team"]["league_position"], 1)
+        self.assertEqual(result["away_team"]["league_position"], 2)
+        self.assertIn("Pts", result["standings"][0])
+
+    def test_invalid_windows_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "positive match counts"):
+            self.build(self.fixtures, "Alpha", "Beta", windows=(5, 0))
+
+    def test_empty_history_returns_explicit_insufficient_context(self):
+        result = self.build(pd.DataFrame(), "Alpha", "Beta")
+        self.assertEqual(result["source_matches"], 0)
+        self.assertEqual(result["home_team"]["form"][5]["matches"], 0)
+        self.assertIsNone(result["home_team"]["league_position"])
