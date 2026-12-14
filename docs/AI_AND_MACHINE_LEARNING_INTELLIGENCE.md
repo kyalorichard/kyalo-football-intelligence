@@ -51,3 +51,24 @@ The administrator source registry exposes connector implementation/configuration
 - `KFI_SOURCE_QUOTAS_JSON`: map source keys to account-confirmed quota metadata, for example `{"football_data_org":{"requests_per_minute":10,"plan":"free"}}`.
 
 These values are operator configuration, not automatically discovered provider limits. Invalid JSON is ignored and displayed as unconfigured. Never include credentials, tokens or private account identifiers in either setting.
+
+
+## Specialist market evaluation (research-only)
+
+Run `walk_forward_specialist_market_backtest` from `kfi.market_evaluation` to produce strictly chronological, same-competition evaluation records for 1X2, Over 1.5/2.5/3.5 goals, BTTS, all three Double Chance combinations and exact Correct Score. Each target fixture is forecast only from earlier fixtures; simultaneous kickoff cohorts remain intact. The output includes market/competition-level Brier score, log loss, accuracy, binary reliability ECE, Wilson accuracy intervals, training cutoff and sample-gate status.
+
+Example:
+
+```python
+from kfi.market_evaluation import walk_forward_specialist_market_backtest
+summary, forecasts, error = walk_forward_specialist_market_backtest(
+    completed_fixtures,
+    max_test=150,
+    minimum_train=30,
+    minimum_evaluation_n=100,
+)
+if error is None:
+    print(summary.sort_values(["market", "league_id"]))
+```
+
+The minimum evaluation threshold is an evidence-sufficiency gate, not a calibration or deployment approval. Results below the threshold are marked `insufficient_sample`. The evaluator does not fit or apply calibrators and does not change the active forecast engine. Correct Score is evaluated as a full scoreline probability distribution; corners/cards remain excluded until a separate validated event-data evaluation is available.
