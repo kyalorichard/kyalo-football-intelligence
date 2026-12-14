@@ -30,6 +30,8 @@ export default function AdminPage() {
   const [fixtureAdjudications, setFixtureAdjudications] = useState<any[]>([]);
   const [adjudicationDrafts, setAdjudicationDrafts] = useState<Record<string, any>>({});
   const [aiIntelligence, setAiIntelligence] = useState<any>(null);
+  const [aiEntityReview, setAiEntityReview] = useState<any[]>([]);
+  const [aiEntityReviewConfigured, setAiEntityReviewConfigured] = useState(false);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [registeredModels, setRegisteredModels] = useState<any[]>([]);
   const [modelComparisons, setModelComparisons] = useState<any[]>([]);
@@ -114,6 +116,7 @@ export default function AdminPage() {
         add("identityReview", "/v1/admin/identity-review");
         add("fixtureAdjudications", "/v1/admin/fixture-adjudications");
         add("aiIntelligence", "/v1/admin/ai-intelligence");
+        add("aiEntityReview", "/v1/admin/ai-intelligence/entities?limit=100");
         add("modelIntelligence", "/v1/admin/model-intelligence");
         add("registeredModels", "/v1/admin/models");
         add("modelComparisons", "/v1/admin/model-comparisons");
@@ -149,6 +152,8 @@ export default function AdminPage() {
       setIdentityReview(mapped.identityReview ?? null);
       setFixtureAdjudications(mapped.fixtureAdjudications?.items ?? []);
       setAiIntelligence(mapped.aiIntelligence ?? null);
+      setAiEntityReview(mapped.aiEntityReview?.items ?? []);
+      setAiEntityReviewConfigured(Boolean(mapped.aiEntityReview?.configured));
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setRegisteredModels(mapped.registeredModels?.items ?? []);
       setModelComparisons(mapped.modelComparisons?.items ?? []);
@@ -692,6 +697,16 @@ export default function AdminPage() {
             <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Source</th><th>Data domain</th><th>Access / license</th><th>Configured</th><th>Enabled</th><th>Freshness SLA</th><th>Quota limits</th></tr></thead><tbody>
               {(aiIntelligence.sources ?? []).map((source:any)=><tr key={source.key}><td>{source.key}<small>{source.connector_status}</small></td><td>{source.category}</td><td>{source.access} · {source.license}</td><td>{source.configured ? "Yes" : "No"}</td><td>{source.enabled ? "Yes" : "No"}</td><td>{source.freshness_sla_hours == null ? "Not configured" : `${source.freshness_sla_hours} h`}</td><td>{source.quota?.configured ? JSON.stringify(source.quota.limits) : "Not configured"}</td></tr>)}
             </tbody></table></div>
+            <h5>AI team identity review queue</h5>
+            {!aiEntityReviewConfigured ? <p className="fine">The AI event store is not configured yet. The review queue will appear after the first permitted enrichment run.</p> :
+              aiEntityReview.length === 0 ? <p className="fine">No ambiguous or unresolved team entities are currently awaiting review.</p> :
+              <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Team mention</th><th>Resolution</th><th>Event</th><th>Person</th><th>Publisher evidence</th><th>Published</th></tr></thead><tbody>
+                {aiEntityReview.map((item:any,index:number)=><tr key={item.evidence_key ?? index}>
+                  <td>{item.team ?? "Unknown"}</td><td>{item.entity_resolution_status}</td><td>{item.event_type ?? "—"}</td><td>{item.person ?? "—"}</td>
+                  <td>{item.source_url ? <a href={item.source_url} target="_blank" rel="noreferrer">Open source ↗</a> : "No safe source link"}</td>
+                  <td>{item.published_at_utc ? new Date(item.published_at_utc).toLocaleString() : "Not supplied"}</td>
+                </tr>)}
+              </tbody></table></div>}
             {aiIntelligence.latest_model_run && <>
             <h5>Latest market-model research</h5>
             <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Market</th><th>Sample</th><th>Accuracy</th><th>Log loss</th><th>Brier score</th><th>Status</th></tr></thead><tbody>
