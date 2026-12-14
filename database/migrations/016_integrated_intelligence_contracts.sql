@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS kfi_feature_snapshots (
     entity_id TEXT NOT NULL,
     as_of TIMESTAMPTZ NOT NULL,
     kickoff_at TIMESTAMPTZ NOT NULL,
-    values JSONB NOT NULL,
+    feature_values JSONB NOT NULL,
     source_refs JSONB NOT NULL DEFAULT '[]'::jsonb,
     computed_at TIMESTAMPTZ NOT NULL,
     contract_version TEXT NOT NULL DEFAULT 'kfi-intelligence-contract-v1',
