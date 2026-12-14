@@ -2,7 +2,7 @@
 
 **Branch:** `development`  
 **Assessment date:** 2026-12-14  
-**Purpose:** one release-control view separating repository implementation from staging/production evidence.
+**Purpose:** one release-control view separating repository implementation from production evidence.
 
 This register is intentionally conservative. A route, migration, workflow or UI in GitHub is evidence of implementation only; it is not proof that a database migration has been applied, a worker has run, a provider has returned data, or a deployment is healthy.
 
@@ -90,24 +90,4 @@ These code paths require the staging acceptance tests in section 4. In particula
 
 ## 7. Read-only staging audit automation
 
-The repository now includes `api/scripts/audit_staging_release.py` and a manual GitHub Actions workflow named **KFI staging release acceptance audit**. The workflow reads only from the dedicated staging database secret `KFI_STAGING_DATABASE_URL`, emits a JSON acceptance report and retains it as an artifact. It is not an automated production approval. The report must be reviewed alongside browser, auth, payment, worker, provider and restore evidence.
-
-
-## 8. Read-only staging API smoke checks
-
-A manual GitHub Actions workflow, **KFI staging API smoke checks**, now runs read-only HTTP contract checks against a dedicated staging API origin. Configure the GitHub Actions secret `KFI_STAGING_API_URL` with the HTTPS origin of the staging API (not the production Render host), then run the workflow from `development`.
-
-The script checks health, readiness, fixture search, competition facets, coverage, public predictions and performance. It validates both HTTP status and basic response contracts. It does not write to the database or create customer/payment records. A passing report is a public API smoke-test result only; authenticated browser journeys, model inference, provider refresh, worker delivery, payments and restore rehearsal remain separate acceptance gates.
-
-Run locally only with an explicitly designated staging target:
-
-```bash
-KFI_ENVIRONMENT=staging KFI_STAGING_API_URL=https://your-staging-api.example.com python api/scripts/staging_api_smoke.py
-```
-
-
-## 9. Final code-side release gate added
-
-A read-only HTTP smoke runner is available at `api/scripts/staging_api_smoke.py`. Its unit tests are in the shared root `tests/` suite so the quality workflow executes them. It verifies the health, readiness, fixture, competition, coverage, prediction and performance API response contracts without writes. The manual workflow `.github/workflows/staging-api-smoke.yml` requires the `KFI_STAGING_API_URL` secret and explicitly rejects the known production hosts.
-
-This smoke runner does not replace the database audit or browser-level tests. Its workflow has been added but has not yet been run against a configured staging API.
+The repository retains a read-only database acceptance audit utility for controlled operator use. No new staging environment or staging deployment is being introduced; any production database operation requires explicit review and protection against writes.
