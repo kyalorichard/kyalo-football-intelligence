@@ -27,6 +27,8 @@ export default function AdminPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [operations, setOperations] = useState<any>(null);
   const [identityReview, setIdentityReview] = useState<any>(null);
+  const [fixtureAdjudications, setFixtureAdjudications] = useState<any[]>([]);
+  const [adjudicationDrafts, setAdjudicationDrafts] = useState<Record<string, any>>({});
   const [aiIntelligence, setAiIntelligence] = useState<any>(null);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [registeredModels, setRegisteredModels] = useState<any[]>([]);
@@ -110,6 +112,7 @@ export default function AdminPage() {
         add("operations", "/v1/admin/operations");
         add("footballIntegrity", "/v1/admin/football-integrity");
         add("identityReview", "/v1/admin/identity-review");
+        add("fixtureAdjudications", "/v1/admin/fixture-adjudications");
         add("aiIntelligence", "/v1/admin/ai-intelligence");
         add("modelIntelligence", "/v1/admin/model-intelligence");
         add("registeredModels", "/v1/admin/models");
@@ -144,6 +147,7 @@ export default function AdminPage() {
         : "");
       setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
       setIdentityReview(mapped.identityReview ?? null);
+      setFixtureAdjudications(mapped.fixtureAdjudications?.items ?? []);
       setAiIntelligence(mapped.aiIntelligence ?? null);
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setRegisteredModels(mapped.registeredModels?.items ?? []);
@@ -162,6 +166,49 @@ export default function AdminPage() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not load the administration centre."); }
     finally { setLoading(false); }
   }, [request, token]);
+
+  const updateAdjudicationDraft = (fixtureId: string, field: string, value: string) => {
+    setAdjudicationDrafts(current => ({
+      ...current,
+      [fixtureId]: { result_status: "FT", home_goals: "", away_goals: "", rationale: "", withdrawal_rationale: "", ...current[fixtureId], [field]: value },
+    }));
+  };
+
+  const submitAdjudication = async (fixtureId: string) => {
+    const draft = adjudicationDrafts[fixtureId] ?? {};
+    if (draft.home_goals === "" || draft.away_goals === "" || !String(draft.rationale ?? "").trim()) {
+      setError("Enter both scores and a documented adjudication rationale.");
+      return;
+    }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request("/v1/admin/fixture-adjudications", {
+        method: "POST",
+        body: JSON.stringify({
+          fixture_id: fixtureId, result_status: draft.result_status ?? "FT",
+          home_goals: Number(draft.home_goals), away_goals: Number(draft.away_goals),
+          rationale: draft.rationale,
+        }),
+      });
+      setNotice("Adjudication recorded. The original provider fixture and prediction ledger were not changed.");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not record adjudication."); }
+    finally { setSaving(false); }
+  };
+
+  const withdrawAdjudication = async (adjudicationId: string, fixtureId: string) => {
+    const rationale = String(adjudicationDrafts[fixtureId]?.withdrawal_rationale ?? "").trim();
+    if (!rationale) { setError("Enter a reason before withdrawing this adjudication."); return; }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request("/v1/admin/fixture-adjudications/" + adjudicationId + "/withdraw", {
+        method: "POST", body: JSON.stringify({ rationale }),
+      });
+      setNotice("Adjudication withdrawn. Its history remains in the audit ledger.");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not withdraw adjudication."); }
+    finally { setSaving(false); }
+  };
 
   useEffect(() => {
     let active = true;
@@ -184,8 +231,8 @@ export default function AdminPage() {
     let active = true;
     const refreshOperations = async () => {
       try {
-        const [snapshot, intelligence, identity] = await Promise.all([request("/v1/admin/operations"), request("/v1/admin/model-intelligence"), request("/v1/admin/identity-review")]);
-        if (active) { setOperations(snapshot); setModelIntelligence(intelligence); setIdentityReview(identity); }
+        const [snapshot, intelligence, identity, decisions] = await Promise.all([request("/v1/admin/operations"), request("/v1/admin/model-intelligence"), request("/v1/admin/identity-review"), request("/v1/admin/fixture-adjudications")]);
+        if (active) { setOperations(snapshot); setModelIntelligence(intelligence); setIdentityReview(identity); setFixtureAdjudications(decisions.items ?? []); }
       } catch {
         // Keep the last known snapshot visible; manual refresh surfaces errors.
       }
@@ -586,14 +633,39 @@ export default function AdminPage() {
             </tbody></table>{(identityReview.provider_conflicts ?? []).length===0&&<p className="empty">No conflicting status or score groups detected.</p>}</div>
             <h5>Completed-score conflict review queue</h5>
             <p className="fine">Read-only evidence from the merged fixture payload. Source URLs and raw provider payloads are not exposed; no result is automatically adjudicated.</p>
-            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Competition</th><th>Fixture</th><th>Observed scores</th><th>Provider evidence</th></tr></thead><tbody>
-              {(identityReview.score_conflict_samples ?? []).map((item:any,index:number)=><tr key={item.fixture_id ?? index}><td>{item.date || "—"}</td><td>{item.competition || "Unspecified"}</td><td>{item.home_team} vs {item.away_team}</td><td>{(item.conflicts ?? []).flatMap((conflict:any)=>conflict.observed_scores ?? []).map((score:any)=>String(score.home_goals) + "-" + String(score.away_goals)).join(" · ") || "Conflicting result evidence"}</td><td>{(item.evidence ?? []).map((e:any)=>String(e.provider ?? "unknown") + " (" + String(e.source_id ?? "no source ID") + ")").join(" · ")}</td></tr>)}
+            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Competition</th><th>Fixture</th><th>Observed scores</th><th>Provider evidence</th><th>Governed decision</th></tr></thead><tbody>
+              {(identityReview.score_conflict_samples ?? []).map((item:any,index:number)=>{
+                const currentDecision = fixtureAdjudications.find((decision:any)=>decision.fixture_id===item.fixture_id && decision.is_current);
+                const draft = adjudicationDrafts[item.fixture_id] ?? {};
+                return <tr key={item.fixture_id ?? index}>
+                  <td>{item.date || "—"}</td><td>{item.competition || "Unspecified"}</td>
+                  <td>{item.home_team} vs {item.away_team}<small>Fixture {item.fixture_id}</small></td>
+                  <td>{(item.conflicts ?? []).flatMap((conflict:any)=>conflict.observed_scores ?? []).map((score:any)=>String(score.home_goals) + "-" + String(score.away_goals)).join(" · ") || "Conflicting result evidence"}</td>
+                  <td>{(item.evidence ?? []).map((e:any)=>String(e.provider ?? "unknown") + " (" + String(e.source_id ?? "no source ID") + ")").join(" · ")}</td>
+                  <td>{currentDecision ? <>
+                    <strong>Adjudicated: {currentDecision.home_goals}-{currentDecision.away_goals} ({currentDecision.result_status})</strong>
+                    <small>{currentDecision.rationale}</small>
+                    <label>Withdrawal reason<input value={draft.withdrawal_rationale ?? ""} onChange={e=>updateAdjudicationDraft(item.fixture_id,"withdrawal_rationale",e.target.value)} maxLength={2000}/></label>
+                    <button disabled={saving} onClick={()=>void withdrawAdjudication(currentDecision.id,item.fixture_id)}>Withdraw decision</button>
+                  </> : <>
+                    <div className="adminActions">
+                      <select value={draft.result_status ?? "FT"} onChange={e=>updateAdjudicationDraft(item.fixture_id,"result_status",e.target.value)}>
+                        <option value="FT">Full time</option><option value="AET">After extra time</option><option value="PEN">Penalties</option>
+                      </select>
+                      <input aria-label="Home goals" type="number" min="0" max="30" placeholder="Home" value={draft.home_goals ?? ""} onChange={e=>updateAdjudicationDraft(item.fixture_id,"home_goals",e.target.value)}/>
+                      <input aria-label="Away goals" type="number" min="0" max="30" placeholder="Away" value={draft.away_goals ?? ""} onChange={e=>updateAdjudicationDraft(item.fixture_id,"away_goals",e.target.value)}/>
+                    </div>
+                    <textarea aria-label="Adjudication rationale" placeholder="Evidence and reason for the decision (required)" value={draft.rationale ?? ""} onChange={e=>updateAdjudicationDraft(item.fixture_id,"rationale",e.target.value)} maxLength={2000}/>
+                    <button disabled={saving} onClick={()=>void submitAdjudication(item.fixture_id)}>Record adjudication</button>
+                  </>}</td>
+                </tr>;
+              })}
             </tbody></table>{(identityReview.score_conflict_samples ?? []).length===0&&<p className="empty">No retained completed-score conflicts found.</p>}</div>
             <h5>Unresolved identity samples</h5>
             <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Fixture</th><th>Date</th><th>Competition</th><th>Reason</th></tr></thead><tbody>
               {(identityReview.unresolved_samples ?? []).map((item:any,index:number)=><tr key={index}><td>{item.home_team || "Unknown"} vs {item.away_team || "Unknown"}</td><td>{item.date || "—"}</td><td>{item.competition || "Unspecified"}</td><td>{item.reason}</td></tr>)}
             </tbody></table>{(identityReview.unresolved_samples ?? []).length===0&&<p className="empty">No unresolved identity samples detected.</p>}</div>
-            <p className="fine">The review centre is diagnostic and read-only. It does not merge, delete or rewrite fixture records. Candidate lists are capped at {identityReview.sample_limit ?? 40} rows per category.</p>
+            <p className="fine">The review centre preserves source evidence. Adjudications are separate, audited operator decisions; they do not rewrite provider payloads or past predictions. Candidate lists are capped at {identityReview.sample_limit ?? 40} rows per category.</p>
           </>}
           <h4>AI &amp; Machine Learning Intelligence</h4>
           {!aiIntelligence ? <p className="empty">AI configuration diagnostics are unavailable. Confirm the API is updated and the operations administrator role is active.</p> : <>
