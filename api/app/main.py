@@ -505,6 +505,16 @@ def coverage(conn=Depends(db_connection)):
            )) AS source_rows(source)
            GROUP BY source ORDER BY fixtures DESC, source"""
     ).fetchall()
+    reconciliation_quality = conn.execute(
+        """SELECT COUNT(*) AS fixtures,
+                  COUNT(*) FILTER (WHERE payload->>'reconciliation_status' = 'score_conflict') AS score_conflicts,
+                  COUNT(*) FILTER (WHERE payload->>'reconciliation_status' = 'reconciled') AS reconciled_multi_source,
+                  COUNT(*) FILTER (WHERE cardinality(string_to_array(
+                    COALESCE(NULLIF(payload->>'data_sources', ''),
+                             NULLIF(payload->>'data_source', ''), ''), ';'
+                  )) > 1) AS multi_source_fixtures
+           FROM kfi_fixtures"""
+    ).fetchone()
     try:
         stale_after_hours = float(os.getenv("KFI_PROVIDER_STALE_AFTER_HOURS", "36"))
         if not math.isfinite(stale_after_hours) or stale_after_hours <= 0:
@@ -570,6 +580,8 @@ def coverage(conn=Depends(db_connection)):
             "alert_status": alert_status,
             "alert_reasons": alert_reasons,
         })
+    from kfi.completeness import build_historical_completeness
+    historical_completeness = build_historical_completeness(catalogue_coverage)
     return {
         "summary": {
             "fixtures": int(summary["fixtures"] or 0),
@@ -603,6 +615,17 @@ def coverage(conn=Depends(db_connection)):
         "catalogue_configuration_status": "invalid" if catalogue_configuration_error else "valid",
         "catalogue_configuration_error": catalogue_configuration_error,
         "catalogue_coverage": catalogue_coverage,
+        "historical_completeness": historical_completeness,
+        "reconciliation_quality": {
+            "fixtures": int(reconciliation_quality["fixtures"] or 0),
+            "multi_source_fixtures": int(reconciliation_quality["multi_source_fixtures"] or 0),
+            "reconciled_multi_source": int(reconciliation_quality["reconciled_multi_source"] or 0),
+            "score_conflicts": int(reconciliation_quality["score_conflicts"] or 0),
+            "conflict_rate_pct": round(
+                100 * int(reconciliation_quality["score_conflicts"] or 0)
+                / int(reconciliation_quality["multi_source_fixtures"] or 1), 2
+            ) if int(reconciliation_quality["multi_source_fixtures"] or 0) else None,
+        },
         "catalogue_status_counts": {
             status: sum(1 for item in catalogue_coverage if item["status"] == status)
             for status in ("loaded", "missing", "empty", "download_failed", "parse_failed",
