@@ -55,7 +55,7 @@ The existing OpenFootball, football-data.org and opt-in API-Football adapters, s
 
 ### Deliverables
 
-- Versioned source registry: provider, adapter, credentials required, licence/redistribution constraints, rate limits, quota, coverage, freshness SLA, supported data types and operational owner.
+- Versioned source registry: provider, adapter, credentials required, licence/redistribution constraints, operator-confirmed rate limits/quota, coverage, configurable freshness SLA, supported data types and operational owner. Admin registry now exposes optional `KFI_SOURCE_QUOTAS_JSON` and `KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON` settings; these do not imply provider quotas are automatically discovered.
 - Standard provider adapter interface with consistent discovery, fetch, normalization, validation, retry/backoff and telemetry semantics.
 - Historical recovery planner by provider × country × competition × season × dataset, with dry-run, bounded execution, resumability and idempotent upserts.
 - Provenance lineage from raw provider response through normalized fixture/result, canonical identity, feature row and prediction.
