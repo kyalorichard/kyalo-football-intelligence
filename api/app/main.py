@@ -428,7 +428,8 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
     if prediction is not None:
         public_fields = (
             "prediction_id", "fixture_id", "generated_at_utc", "model_version",
-            "model_status", "calibration_status", "training_cutoff", "history_n",
+            "model_status", "model_family", "dixon_coles_rho",
+            "calibration_status", "training_cutoff", "history_n",
             "home_team", "away_team", "competition", "fixture_date",
             "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
             "prediction_1x2",
