@@ -65,3 +65,29 @@ def plan_historical_recovery(
         "competitions": sorted({item["competition_code"] for item in selected}),
         "datasets": selected,
     }
+
+
+_RECOVERY_OUTCOMES = {"loaded": "completed", "missing": "missing", "empty": "empty", "download_failed": "download_failed", "parse_failed": "parse_failed"}
+
+
+def classify_recovery_outcome(dataset_outcomes: list[dict], dataset_url: str) -> dict:
+    """Resolve one dataset checkpoint from provider-reported structured outcomes."""
+    matches = [item for item in dataset_outcomes if isinstance(item, dict) and item.get("dataset_url") == dataset_url]
+    if len(matches) != 1:
+        return {"status": "failed", "error_type": "OutcomeUnavailable",
+                "error_message": "Provider did not report exactly one outcome for this dataset."}
+    item = matches[0]
+    provider_status = item.get("status")
+    if provider_status not in _RECOVERY_OUTCOMES:
+        return {"status": "failed", "error_type": "UnknownDatasetOutcome",
+                "error_message": f"Unsupported provider dataset outcome: {provider_status!r}"}
+    status = _RECOVERY_OUTCOMES[provider_status]
+    error_type = item.get("error_type")
+    error_message = item.get("error_message") or item.get("error")
+    if status in {"download_failed", "parse_failed"}:
+        error_message = str(error_message or provider_status)[:500]
+    else:
+        error_type = error_message = None
+    return {"status": status, "fixtures_imported": int(item.get("fixtures") or 0),
+            "error_type": str(error_type)[:100] if error_type else None,
+            "error_message": str(error_message)[:500] if error_message else None}
