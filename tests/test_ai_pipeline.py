@@ -274,14 +274,17 @@ def test_team_entity_resolution_is_exact_and_fails_closed_on_ambiguity():
     known = {
         "team a": {("Team A", "team-id-a")},
         "united": {("United FC", "team-id-1"), ("United", "team-id-2")},
+        "orphan fc": {("Orphan FC", None)},
     }
 
     exact = ai_pipeline._resolve_event_team("TEAM-A", known)
     ambiguous = ai_pipeline._resolve_event_team("United", known)
     unknown = ai_pipeline._resolve_event_team("Unlisted Club", known)
+    unkeyed = ai_pipeline._resolve_event_team("Orphan FC", known)
 
     assert exact["entity_resolution_status"] == "exact_name_match"
     assert exact["canonical_team_name"] == "Team A"
     assert ambiguous["entity_resolution_status"] == "ambiguous"
     assert ambiguous["canonical_team_identity_key"] is None
     assert unknown["entity_resolution_status"] == "needs_review"
+    assert unkeyed["entity_resolution_status"] == "needs_review"
