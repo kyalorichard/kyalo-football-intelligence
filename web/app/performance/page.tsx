@@ -9,6 +9,16 @@ import AdSlot from "@/components/AdSlot";
 type Backtest = {
   available: boolean;
   message: string;
+  evaluation?: "walk_forward" | "season_holdout";
+  holdout_season?: string;
+  training_seasons?: string[];
+  n_test?: number;
+  brier?: number;
+  log_loss?: number;
+  accuracy?: number;
+  competition_count?: number;
+  period_start?: string;
+  period_end?: string;
   method?: string;
   completed_catalogue_rows?: number;
   usable_completed_fixtures?: number;
@@ -18,6 +28,7 @@ type Backtest = {
   models?: Array<{ model: string; n_test: number; accuracy: number; brier: number; log_loss: number; period_start: string; period_end: string }>;
   paired_comparisons?: Array<{ model_a: string; model_b: string; n_paired: number; mean_delta_brier_a_minus_b: number; mean_delta_log_loss_a_minus_b: number; mean_delta_accuracy_a_minus_b: number }>;
   comparison_note?: string;
+  competition_results?: Array<{ league_id: string; n_test: number; brier: number; log_loss: number; accuracy: number; training_n: number }>;
 };
 type Performance = {
   available: boolean;
@@ -52,6 +63,8 @@ export default function PerformancePage() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestCompetition, setBacktestCompetition] = useState("");
   const [backtestWindow, setBacktestWindow] = useState("100");
+  const [backtestEvaluation, setBacktestEvaluation] = useState<"walk_forward" | "season_holdout">("walk_forward");
+  const [holdoutSeason, setHoldoutSeason] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -77,7 +90,8 @@ export default function PerformancePage() {
     setBacktestLoading(true);
     setBacktestError("");
     setBacktest(null);
-    const params = new URLSearchParams({ max_test: backtestWindow, minimum_train: "30" });
+    const params = new URLSearchParams({ max_test: backtestWindow, minimum_train: "30", evaluation: backtestEvaluation });
+    if (backtestEvaluation === "season_holdout" && holdoutSeason.trim()) params.set("holdout_season", holdoutSeason.trim());
     if (backtestCompetition) params.set("competition", backtestCompetition);
     try {
       const { data: sessionData, error: sessionError } = await supabaseBrowser().auth.getSession();
@@ -167,9 +181,18 @@ export default function PerformancePage() {
         </div>
         <div className="matchPanel backtestPanel">
           <div className="eyebrow">RESEARCH WORKBENCH</div>
-          <h3>Walk-forward model backtesting</h3>
-          <p className="sectionLead">Re-evaluate model variants chronologically using completed fixtures only. Each test fixture is scored using earlier matches from its own competition.</p>
+          <h3>Model backtesting and season holdout</h3>
+          <p className="sectionLead">Compare chronological walk-forward evaluation with a strict unseen-season holdout. Season holdout trains only on earlier seasons within each competition; no fixture from the held-out season enters training.</p>
           <div className="backtestControls">
+            <label>Evaluation method
+              <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout")}>
+                <option value="walk_forward">Walk-forward</option>
+                <option value="season_holdout">Season holdout</option>
+              </select>
+            </label>
+            {backtestEvaluation === "season_holdout" && <label>Holdout season (optional)
+              <input value={holdoutSeason} onChange={(e) => setHoldoutSeason(e.target.value)} placeholder="Latest available season" />
+            </label>}
             <label>Competition
               <select value={backtestCompetition} onChange={(e) => setBacktestCompetition(e.target.value)}>
                 <option value="">All competitions</option>
@@ -187,7 +210,21 @@ export default function PerformancePage() {
           </div>
           {backtestError && <p className="error">{backtestError}</p>}
           {backtest && (!backtest.available ? <div className="empty"><h3>Backtest not available yet</h3><p>{backtest.message}</p><small>{backtest.usable_completed_fixtures ?? 0} usable completed fixtures in the catalogue.</small></div> :
-            <>
+            backtest.evaluation === "season_holdout" ? <>
+              <div className="backtestSummary">
+                <div><small>Held-out season</small><strong>{backtest.holdout_season}</strong></div>
+                <div><small>Test fixtures</small><strong>{backtest.n_test}</strong></div>
+                <div><small>Competitions evaluated</small><strong>{backtest.competition_count}</strong></div>
+                <div><small>Accuracy</small><strong>{pct(backtest.accuracy)}</strong></div>
+              </div>
+              <p>{backtest.message}</p>
+              <p className="fine">Training seasons: {(backtest.training_seasons ?? []).join(", ") || "Not reported"} · Brier {backtest.brier?.toFixed(3) ?? "—"} · Log loss {backtest.log_loss?.toFixed(3) ?? "—"}</p>
+              <h3>Season holdout by competition</h3>
+              <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Competition ID</th><th>Test fixtures</th><th>Training fixtures</th><th>Accuracy</th><th>Brier</th><th>Log loss</th></tr></thead><tbody>
+                {(backtest.competition_results ?? []).map((row) => <tr key={row.league_id}><td>{row.league_id}</td><td>{row.n_test}</td><td>{row.training_n}</td><td>{pct(row.accuracy)}</td><td>{row.brier.toFixed(3)}</td><td>{row.log_loss.toFixed(3)}</td></tr>)}
+              </tbody></table></div>
+              <p className="fine">A season holdout is an unseen-season research diagnostic. It is not evidence of calibrated probabilities or guaranteed future performance.</p>
+            </> : <>
               <div className="backtestSummary">
                 <div><small>Test fixtures</small><strong>{backtest.evaluated_fixtures}</strong></div>
                 <div><small>Model forecast rows</small><strong>{backtest.forecast_rows}</strong></div>
