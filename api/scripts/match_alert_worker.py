@@ -1,0 +1,230 @@
+"""Dispatch idempotent match-status, prediction-refresh and settlement-correction alerts.
+
+The worker only notifies users who saved a matching team or competition.
+It respects per-user in-app/email channel preferences. It does not initiate
+payments or send marketing messages.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+import psycopg
+from psycopg.rows import dict_row
+
+
+def _entity_keys(fixture: dict) -> tuple[set[str], set[str]]:
+    teams = {
+        str(fixture.get(key)).strip()
+        for key in ("home_id", "away_id", "home_team", "away_team")
+        if fixture.get(key) not in (None, "")
+    }
+    competitions = {
+        str(fixture.get(key)).strip()
+        for key in ("league_id", "competition_id", "league", "competition")
+        if fixture.get(key) not in (None, "")
+    }
+    return teams, competitions
+
+
+def _subscribers(conn, fixture: dict) -> list[dict]:
+    teams, competitions = _entity_keys(fixture)
+    rows = conn.execute(
+        """SELECT DISTINCT w.user_id,
+                  COALESCE(p.in_app_enabled, TRUE) AS in_app_enabled,
+                  COALESCE(p.email_enabled, FALSE) AS email_enabled,
+                  COALESCE(p.match_status, TRUE) AS match_status,
+                  COALESCE(p.prediction_updates, TRUE) AS prediction_updates,
+                  COALESCE(p.settlement_updates, TRUE) AS settlement_updates
+           FROM kfi_user_watchlist w
+           LEFT JOIN kfi_user_alert_preferences p ON p.user_id = w.user_id
+           WHERE (w.entity_type = 'team' AND w.entity_key = ANY(%s))
+              OR (w.entity_type = 'competition' AND w.entity_key = ANY(%s))""",
+        (list(teams), list(competitions)),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _notify(conn, user: dict, *, kind: str, title: str, message: str,
+            event_key: str, href: str = "/account") -> bool:
+    inserted = False
+    if user.get("in_app_enabled", True):
+        row = conn.execute(
+            """INSERT INTO kfi_notifications
+               (user_id, notification_type, title, message, href, event_key)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (event_key) DO NOTHING
+               RETURNING id""",
+            (user["user_id"], kind, title, message, href, event_key),
+        ).fetchone()
+        inserted = bool(row)
+    if user.get("email_enabled", False):
+        conn.execute(
+            """INSERT INTO kfi_email_outbox
+               (user_id, template_key, subject, payload, event_key)
+               VALUES (%s, %s, %s, %s::jsonb, %s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (user["user_id"], kind, title,
+             json.dumps({"message": message, "action_url": os.getenv(
+                 "KFI_WEB_BASE_URL", "https://richardkyalo.com"
+             ).rstrip("/") + href}),
+             f"email:{event_key}"),
+        )
+    return inserted
+
+
+def process_match_statuses(conn) -> int:
+    sent = 0
+    fixtures = conn.execute(
+        "SELECT payload FROM kfi_fixtures ORDER BY updated_at DESC LIMIT 50000"
+    ).fetchall()
+    for record in fixtures:
+        fixture = dict(record["payload"])
+        fixture_id = str(fixture.get("fixture_id") or "")
+        status = str(fixture.get("status") or "").upper()
+        if not fixture_id or not status:
+            continue
+        score = f"{fixture.get('home_goals')}:{fixture.get('away_goals')}"
+        prior = conn.execute(
+            "SELECT last_status, last_score FROM kfi_fixture_alert_state WHERE fixture_id=%s FOR UPDATE",
+            (fixture_id,),
+        ).fetchone()
+        if not prior:
+            conn.execute(
+                """INSERT INTO kfi_fixture_alert_state(fixture_id,last_status,last_score)
+                   VALUES (%s,%s,%s) ON CONFLICT (fixture_id) DO NOTHING""",
+                (fixture_id, status, score),
+            )
+            continue
+        if prior["last_status"] == status and prior["last_score"] == score:
+            continue
+        conn.execute(
+            """UPDATE kfi_fixture_alert_state
+               SET last_status=%s,last_score=%s,updated_at=NOW()
+               WHERE fixture_id=%s""",
+            (status, score, fixture_id),
+        )
+        for user in _subscribers(conn, fixture):
+            if not user.get("match_status", True):
+                continue
+            label = f"{fixture.get('home_team', 'Home')} vs {fixture.get('away_team', 'Away')}"
+            message = f"{label}: match status/result updated to {status} ({score})."
+            event = f"match-status:{user['user_id']}:{fixture_id}:{status}:{score}"
+            sent += int(_notify(
+                conn, user, kind="match_alert", title="Match update",
+                message=message, event_key=event,
+                href=f"/matches/{fixture_id}",
+            ))
+    conn.commit()
+    return sent
+
+
+def process_prediction_updates(conn) -> int:
+    sent = 0
+    rows = conn.execute(
+        """SELECT DISTINCT ON (payload->>'fixture_id') payload
+           FROM kfi_prediction_ledger
+           WHERE COALESCE(payload->>'fixture_id','') <> ''
+           ORDER BY payload->>'fixture_id', payload->>'generated_at_utc' DESC"""
+    ).fetchall()
+    for record in rows:
+        prediction = dict(record["payload"])
+        fixture_id = str(prediction.get("fixture_id"))
+        fixture_row = conn.execute(
+            "SELECT payload FROM kfi_fixtures WHERE payload->>'fixture_id'=%s LIMIT 1",
+            (fixture_id,),
+        ).fetchone()
+        if not fixture_row:
+            continue
+        fixture = dict(fixture_row["payload"])
+        prediction_id = str(prediction.get("prediction_id") or prediction.get("generated_at_utc") or "")
+        if not prediction_id:
+            continue
+        for user in _subscribers(conn, fixture):
+            if not user.get("prediction_updates", True):
+                continue
+            prior = conn.execute(
+                """SELECT prediction_id FROM kfi_user_prediction_alert_state
+                   WHERE user_id=%s AND fixture_id=%s FOR UPDATE""",
+                (user["user_id"], fixture_id),
+            ).fetchone()
+            if prior and prior["prediction_id"] == prediction_id:
+                continue
+            conn.execute(
+                """INSERT INTO kfi_user_prediction_alert_state(user_id,fixture_id,prediction_id)
+                   VALUES (%s,%s,%s)
+                   ON CONFLICT (user_id,fixture_id) DO UPDATE
+                   SET prediction_id=EXCLUDED.prediction_id,updated_at=NOW()""",
+                (user["user_id"], fixture_id, prediction_id),
+            )
+            if prior:
+                label = f"{fixture.get('home_team', 'Home')} vs {fixture.get('away_team', 'Away')}"
+                event = f"prediction-update:{user['user_id']}:{fixture_id}:{prediction_id}"
+                sent += int(_notify(
+                    conn, user, kind="prediction_alert", title="Prediction updated",
+                    message=f"A new KFI forecast is available for {label}.",
+                    event_key=event, href=f"/matches/{fixture_id}",
+                ))
+    conn.commit()
+    return sent
+
+
+def process_settlement_corrections(conn) -> int:
+    exists = conn.execute(
+        "SELECT to_regclass('public.kfi_settlement_history') AS table_name"
+    ).fetchone()
+    if not exists or not exists.get("table_name"):
+        return 0
+    events = conn.execute(
+        """SELECT payload FROM kfi_settlement_history
+           WHERE payload->>'event_type'='corrected'
+           ORDER BY updated_at DESC LIMIT 5000"""
+    ).fetchall()
+    sent = 0
+    for record in events:
+        event = dict(record["payload"])
+        fixture_id = str(event.get("fixture_id") or "")
+        fixture_row = conn.execute(
+            "SELECT payload FROM kfi_fixtures WHERE payload->>'fixture_id'=%s LIMIT 1",
+            (fixture_id,),
+        ).fetchone()
+        if not fixture_row:
+            continue
+        fixture = dict(fixture_row["payload"])
+        current = event.get("current_actuals") or {}
+        label = f"{fixture.get('home_team', 'Home')} vs {fixture.get('away_team', 'Away')}"
+        for user in _subscribers(conn, fixture):
+            if not user.get("settlement_updates", True):
+                continue
+            key = f"settlement-correction:{user['user_id']}:{event.get('event_key')}"
+            sent += int(_notify(
+                conn, user, kind="settlement_correction",
+                title="Match result corrected",
+                message=f"The recorded result for {label} was corrected to "
+                        f"{current.get('actual_home_goals', '?')}-{current.get('actual_away_goals', '?')}.",
+                event_key=key, href=f"/matches/{fixture_id}",
+            ))
+    conn.commit()
+    return sent
+
+
+def main() -> int:
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        print("DATABASE_URL is required.", file=sys.stderr)
+        return 2
+    with psycopg.connect(database_url, connect_timeout=15, row_factory=dict_row) as conn:
+        status_count = process_match_statuses(conn)
+        prediction_count = process_prediction_updates(conn)
+        correction_count = process_settlement_corrections(conn)
+    print({
+        "match_status_notifications": status_count,
+        "prediction_notifications": prediction_count,
+        "settlement_correction_notifications": correction_count,
+    })
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
