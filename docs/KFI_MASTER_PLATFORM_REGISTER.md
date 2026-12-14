@@ -180,11 +180,11 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P0 — Integration and release safety
 - [ ] Establish a single source of truth for branch and PR history.
 - [ ] Map frontend pages to API contracts and access rules.
-- [ ] Verify migrations 001–015 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
+- [ ] Verify migrations 001–017 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
 - [ ] Confirm public/premium/admin data boundaries with regression tests.
 - [ ] Reconcile README and deployment documentation with the current architecture.
 - [ ] Confirm latest CI and deployment status for exact commits.
-- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–015 migration sequence.
+- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–017 migration sequence.
 - [x] Extend API readiness to fail closed when migration 012–015 customer workflow tables are missing; add regression coverage.
 
 ### P1 — Data and prediction reliability
