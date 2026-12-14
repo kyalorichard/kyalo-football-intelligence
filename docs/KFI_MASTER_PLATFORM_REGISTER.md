@@ -262,3 +262,14 @@ A module is complete only when:
 - Added persistence tables created lazily: `kfi_ai_news_evidence`, `kfi_ai_events`, `kfi_ml_experiment_runs`. The admin endpoint/panel reports their counts and latest experiment metrics.
 - The market classifier is research-only and cannot change the production forecast. Corners/cards are deferred pending reliable historical-statistics coverage. Sportmonks is catalogued as a potential licensed provider but its connector is not implemented.
 - These stages are opt-in and remain disabled unless server-side environment flags are configured. No feed URLs, paid provider keys, staging database backfill, or production model promotion were configured or run in this implementation.
+
+## Integrated intelligence programme (active)
+- [x] Establish one coordinated delivery programme covering data intelligence, advanced ML, GPT football intelligence and production governance.
+- [x] Define shared architecture, sequencing, parallel work packages, indicative 5–8 week delivery window, cross-module contracts, acceptance gates and release safeguards in [KFI Integrated Intelligence Programme](KFI_INTEGRATED_INTELLIGENCE_PROGRAMME.md).
+- [ ] WP0 — Audit existing components and freeze source/provenance, feature-store, experiment and model-registry contracts.
+- [ ] WP1 — Complete historical dataset recovery, connector expansion, provenance and data-quality acceptance.
+- [ ] WP2 — Deliver versioned feature store, market-specific model experiments and ensemble evaluation.
+- [ ] WP3 — Deliver evidence-grounded GPT news intelligence, prediction explanations and KFI research assistant.
+- [ ] WP4 — Deliver model registry, calibration/drift gates, candidate retraining, admin approvals, audit and rollback.
+- [ ] WP5 — Complete integrated staging acceptance and operational readiness.
+- **Safety:** development branch only; existing production baseline remains active; candidate models cannot self-promote; no paid provider activation, production deployment, main-branch merge or payment changes without explicit approval.
