@@ -83,10 +83,32 @@ def main():
             """SELECT status, COUNT(*) AS n FROM kfi_historical_recovery_dataset_runs
                GROUP BY status ORDER BY status"""
         ).fetchall()
+        recovery_counts = {str(row["status"]).strip().lower(): int(row["n"]) for row in recovery}
+        run_counts = {str(row["status"]).strip().lower(): int(row["n"]) for row in recovery_runs}
+        successful_states = {"complete", "completed", "success", "succeeded"}
+        failed_states = {"failed", "error", "cancelled", "canceled"}
+        successful_runs = sum(n for status, n in run_counts.items() if status in successful_states)
+        failed_runs = sum(n for status, n in run_counts.items() if status in failed_states)
+        total_runs = sum(run_counts.values())
+        if not recovery and not recovery_runs:
+            recovery_status = "evidence_required"
+        elif failed_runs or any(status in failed_states for status in recovery_counts):
+            recovery_status = "failed_runs_require_recovery"
+        elif total_runs == 0 or successful_runs == 0:
+            recovery_status = "execution_evidence_required"
+        elif successful_runs < total_runs:
+            recovery_status = "incomplete_runs_require_review"
+        else:
+            recovery_status = "completed_runs_require_coverage_review"
         report["checks"]["historical_recovery"] = {
             "campaigns": [dict(row) for row in recovery],
             "dataset_runs": [dict(row) for row in recovery_runs],
-            "status": "evidence_required" if not recovery else "records_present",
+            "campaign_count": sum(recovery_counts.values()),
+            "dataset_run_count": total_runs,
+            "successful_dataset_runs": successful_runs,
+            "failed_dataset_runs": failed_runs,
+            "status": recovery_status,
+            "acceptance_note": "Successful run statuses prove execution only; competition-season coverage and checkpoint completeness still require review.",
         }
 
         rows = conn.execute(
@@ -115,9 +137,16 @@ def main():
                       BOOL_AND(promotion_eligible=FALSE) AS all_research_only
                FROM kfi_model_experiments GROUP BY market,status ORDER BY market,status"""
         ).fetchall()
+        experiment_counts = {
+            str(row["status"]).strip().lower(): int(row["n"])
+            for row in experiments
+        }
         report["checks"]["model_experiments"] = {
             "items": [dict(row) for row in experiments],
-            "status": "records_present" if experiments else "no_experiments",
+            "experiment_count": sum(experiment_counts.values()),
+            "status_counts": experiment_counts,
+            "status": "review_required" if experiments else "no_experiments",
+            "acceptance_note": "Experiment records are not evidence of calibrated performance; inspect holdout metrics, sample size, calibration and promotion eligibility per market.",
         }
         artifacts = count("kfi_model_artifacts")
         pointers = conn.execute(
