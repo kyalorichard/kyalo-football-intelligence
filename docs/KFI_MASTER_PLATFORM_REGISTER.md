@@ -86,7 +86,7 @@ The following route families are present in `api/app/main.py`. Exact methods and
 - `POST /v1/marketing/unsubscribe`
 
 ### Administration
-- Admin summary, football integrity, capabilities, model intelligence and operations
+- Admin summary, football integrity, read-only fixture identity review (`GET /v1/admin/identity-review`), capabilities, model intelligence and operations
 - Customer directory, scoped administrator role provisioning/status, subscription, payment and service catalogue management
 - Ad campaigns, advertiser invoices and revenue
 - Marketing campaigns and analytics
