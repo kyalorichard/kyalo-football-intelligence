@@ -1493,6 +1493,7 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                       provider, operation, status, started_at, finished_at,
                       duration_ms, fixtures_returned, error_summary, details
                FROM kfi_provider_runs
+               WHERE operation = 'fixture_catalogue'
                ORDER BY provider, started_at DESC LIMIT 30"""
         ).fetchall()
     provider_coverage = conn.execute(
