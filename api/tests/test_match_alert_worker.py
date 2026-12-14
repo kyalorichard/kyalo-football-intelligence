@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from scripts.match_alert_worker import _entity_keys, _notify, _quiet_until
+from scripts.match_alert_worker import _entity_keys, _notify, _quiet_until, _kickoff_datetime
 
 
 def test_alert_matching_uses_team_and_competition_identifiers():
@@ -67,3 +67,15 @@ def test_quiet_hours_do_not_defer_during_allowed_local_period():
     }
     now = datetime(2026, 12, 14, 7, 0, tzinfo=timezone.utc)
     assert _quiet_until(user, now) is None
+
+
+def test_kickoff_parser_requires_timezone_or_explicit_local_timezone():
+    aware = _kickoff_datetime({"date": "2026-12-15T12:00:00Z"})
+    assert aware == datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    local = _kickoff_datetime({
+        "date": "2026-12-15",
+        "kickoff_time_local": "15:00",
+        "kickoff_timezone": "Africa/Nairobi",
+    })
+    assert local == datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    assert _kickoff_datetime({"date": "2026-12-15"}) is None
