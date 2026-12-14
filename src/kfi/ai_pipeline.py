@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -190,7 +191,8 @@ def _load_existing_ai_evidence(record_keys: list[str]) -> tuple[dict[str, dict],
 
 
 def _normalize_team_name(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).strip()
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return " ".join("".join(char if char.isalnum() else " " for char in normalized).split())
 
 
 def _resolve_event_team(team_name: str, known_teams: dict[str, set[tuple[str, str | None]]]) -> dict:
@@ -247,7 +249,18 @@ def _load_fixture_team_identities() -> tuple[dict[str, set[tuple[str, str | None
         for row in rows:
             name = str(row["team_name"]).strip()
             known.setdefault(_normalize_team_name(name), set()).add((name, row.get("identity_key")))
-        return known, "available"
+        alias_status = "available"
+        try:
+            alias_rows = conn.execute(
+                "SELECT alias_key, canonical_team_name, team_identity_key FROM kfi_ai_team_aliases"
+            ).fetchall()
+            for alias in alias_rows:
+                known.setdefault(str(alias["alias_key"]), set()).add(
+                    (str(alias["canonical_team_name"]), str(alias["team_identity_key"]))
+                )
+        except Exception:
+            alias_status = "available_without_alias_registry"
+        return known, alias_status
     except Exception as exc:
         return {}, f"unavailable:{type(exc).__name__}"
 
