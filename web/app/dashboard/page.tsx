@@ -121,6 +121,7 @@ export default function DashboardPage() {
         <Link href="/performance"><b>04</b><strong>Model performance</strong><span>Review historical forecasts against settled results.</span></Link>
         <Link href="/coverage"><b>05</b><strong>Data coverage</strong><span>Inspect competitions and seasons represented.</span></Link>
         <Link href="/account"><b>06</b><strong>Account & membership</strong><span>Manage your plan and account details.</span></Link>
+        <Link href="/account/preferences"><b>07</b><strong>My teams & alerts</strong><span>Save teams and competitions and configure match updates.</span></Link>
       </div>
     </section>
     <p className="fine">Forecasts are probabilistic estimates, not guaranteed outcomes. Counts and probabilities are shown only when supplied by KFI data services.</p>
