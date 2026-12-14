@@ -20,7 +20,7 @@ type SeasonCoverage = { country: string; competition: string; season: string; fi
 type CatalogueDataset = { season: string; competition_code: string; dataset_url: string; fixtures: number; status: "represented" | "no_fixture_records" | "loaded" | "missing" | "empty" | "download_failed" | "parse_failed"; latest_run_fixtures: number | null; error_type: string | null };
 type CatalogueCoverageSummary = { provider: string; expected_datasets: number; represented_datasets: number; datasets_without_fixture_records: number; representation_pct: number | null };
 type CatalogueStatusCounts = Record<"loaded" | "missing" | "empty" | "download_failed" | "parse_failed" | "represented" | "no_fixture_records", number>;
-type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_status: "fresh" | "stale" | "unknown" };
+type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_sla_hours: number; freshness_status: "fresh" | "stale" | "unknown"; alert_status: "healthy" | "warning" | "critical" | "unknown"; alert_reasons: string[] };
 type MissingData = { fixtures: number; missing_season: number; missing_country: number; missing_competition: number; missing_home_team: number; missing_away_team: number; missing_date: number; missing_source: number };
 type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_status_counts?: CatalogueStatusCounts; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
 
@@ -95,19 +95,20 @@ export default function CoveragePage() {
       </section>
 
       <section className="coveragePanel">
-        <div className="eyebrow">PROVIDER OPERATIONS</div><h3>Provider freshness and ingestion health</h3><p className="coverageMuted">Freshness threshold: {data.provider_freshness_threshold_hours} hours (configurable by the API operator).</p>
+        <div className="eyebrow">PROVIDER OPERATIONS</div><h3>Provider freshness and ingestion health</h3><p className="coverageMuted">Default freshness threshold: {data.provider_freshness_threshold_hours} hours. A provider-specific SLA overrides this value when configured by the API operator.</p>
         {!data.provider_health_available ? <p className="coverageMuted">Provider run telemetry is not yet available in the connected database. This is different from a provider reporting healthy.</p> :
           data.provider_health.length === 0 ? <p className="coverageMuted">No provider runs have been recorded yet.</p> :
-          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Provider</th><th>Last run</th><th>Freshness</th><th>Latest status</th><th>Successful</th><th>Partial</th><th>Failed</th><th>Latest error</th></tr></thead><tbody>
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Provider</th><th>Health</th><th>Last run</th><th>Freshness</th><th>Latest status</th><th>Successful</th><th>Partial</th><th>Failed</th><th>Latest error</th></tr></thead><tbody>
             {data.provider_health.map((provider) => <tr key={provider.provider}>
-              <td>{provider.provider}</td><td>{dateTime(provider.last_finished_at)}</td>
-              <td>{provider.freshness_status}{provider.age_hours !== null ? ` · ${provider.age_hours}h` : ""}</td>
+              <td>{provider.provider}</td><td>{provider.alert_status}{provider.alert_reasons.length ? ` · ${provider.alert_reasons.join(", ")}` : ""}</td>
+              <td>{dateTime(provider.last_finished_at)}</td>
+              <td>{provider.freshness_status} · SLA {provider.freshness_sla_hours}h{provider.age_hours !== null ? ` · age ${provider.age_hours}h` : ""}</td>
               <td>{provider.latest_status ?? "Not recorded"}</td><td>{number(provider.successful_runs)}</td>
               <td>{number(provider.partial_runs)}</td><td>{number(provider.failed_runs)}</td>
-              <td>{provider.latest_error ?? "None recorded"}</td>
+              <td>{provider.latest_error ?? "None on latest run"}</td>
             </tr>)}
           </tbody></table></div>}
-        <p className="coverageMuted">Run totals are cumulative records in the operational telemetry table; they are not live provider availability checks.</p>
+        <p className="coverageMuted">Run totals are cumulative records in the operational telemetry table; they are not live provider availability checks. Critical indicates the latest run failed; warning indicates a partial run or stale data.</p>
       </section>
 
       <section className="coveragePanel">
