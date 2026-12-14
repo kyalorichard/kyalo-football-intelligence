@@ -215,15 +215,32 @@ export default function MatchDetailPage() {
               <p className="fine">Only markets returned by the prediction service are shown. Missing values are not treated as zero.</p>
             </section>
             <section className="matchPanel modelContextPanel">
-              <div className="eyebrow">MODEL TRANSPARENCY</div><h3>How to interpret this forecast</h3>
-              <p>These figures are model-estimated probabilities for this fixture. They describe relative likelihoods, not certainty or guaranteed outcomes.</p>
+              <div className="eyebrow">PREDICTION INTELLIGENCE</div><h3>Why the model produces this forecast</h3>
+              <p>The current KFI baseline estimates team scoring rates from historical results, applies recency weighting and opponent-strength adjustments, then converts a scoreline probability matrix into the displayed markets.</p>
+              <div className="explanationSignalGrid">
+                <div><span className="signalIcon">01</span><strong>Recent historical results</strong><p>Older matches receive less weight than more recent matches. This helps the model respond gradually to changing team performance.</p></div>
+                <div><span className="signalIcon">02</span><strong>Attack and defence strength</strong><p>Scoring and conceding rates are estimated for each team and adjusted against the opponent's corresponding strength.</p></div>
+                {String(prediction.model_family ?? "").includes("Elo") ? <div><span className="signalIcon">03</span><strong>Elo strength adjustment</strong><p>Historical results update team ratings. The rating difference modifies the expected scoring rates.</p></div> : null}
+                {typeof prediction.dixon_coles_rho === "number" && prediction.dixon_coles_rho !== 0 ? <div><span className="signalIcon">04</span><strong>Low-score correction</strong><p>The Dixon–Coles adjustment modifies selected low-scoring scoreline probabilities before market probabilities are aggregated.</p></div> : null}
+                <div><span className="signalIcon">05</span><strong>Scoreline probability model</strong><p>Home and away goal distributions are combined to derive 1X2, goals, BTTS and correct-score probabilities.</p></div>
+              </div>
+              {(premiumHomeXg !== null || premiumAwayXg !== null) && <div className="modelEdgeNote">
+                <small>Expected-goals comparison</small>
+                <strong>{premiumHomeXg !== null && premiumAwayXg !== null ? premiumHomeXg > premiumAwayXg ? `${text(fixture.home_team, "Home")} has the higher modelled goal expectation` : premiumAwayXg > premiumHomeXg ? `${text(fixture.away_team, "Away")} has the higher modelled goal expectation` : "Both teams have equal modelled goal expectations" : "Expected-goals comparison is incomplete"}</strong>
+                <span>Difference: {premiumHomeXg !== null && premiumAwayXg !== null ? Math.abs(premiumHomeXg - premiumAwayXg).toFixed(2) : "Not available"} goals. This is a model output, not a guarantee of match dominance.</span>
+              </div>}
+              <div className="modelDataLimits">
+                <div><strong>Not currently included in this match view</strong><span>Dedicated last-five-match form, venue-specific recent form and head-to-head summaries are not supplied by the current match-detail response. They are not inferred or fabricated.</span></div>
+              </div>
               <div className="modelContextGrid">
                 <div><small>Model version</small><strong>{text(prediction.model_version, "Not recorded")}</strong></div>
+                <div><small>Model family</small><strong>{text(prediction.model_family, "Not recorded")}</strong></div>
                 <div><small>Historical training sample</small><strong>{text(prediction.history_n, "Not recorded")} matches</strong></div>
                 <div><small>Calibration status</small><strong>{text(prediction.calibration_status, "Not recorded")}</strong></div>
                 <div><small>Training data cutoff</small><strong>{text(prediction.training_cutoff, "Not recorded")}</strong></div>
+                {typeof prediction.dixon_coles_rho === "number" ? <div><small>Dixon–Coles parameter</small><strong>{prediction.dixon_coles_rho.toFixed(3)}</strong></div> : null}
               </div>
-              <p className="fine">A larger outcome probability is not, by itself, evidence of a well-calibrated forecast. Review the settled-match evaluation and sample sizes before interpreting historical performance.</p>
+              <p className="fine">This is a model-method explanation, not a feature-attribution or causal analysis. Current calibration status is {text(prediction.calibration_status, "not recorded")}; a larger outcome probability is not, by itself, evidence of a reliable forecast.</p>
               <a className="matchLink" href="/performance">Review historical model performance →</a>
             </section>
           </>
