@@ -778,12 +778,16 @@ def prediction_performance(conn=Depends(db_connection)):
 @app.get("/v1/backtest")
 def prediction_backtest(
     competition: str | None = Query(default=None, max_length=120),
+    evaluation: str = Query(default="walk_forward", max_length=30),
+    holdout_season: str | None = Query(default=None, max_length=20),
     max_test: int = Query(default=100, ge=25, le=150),
     minimum_train: int = Query(default=30, ge=10, le=200),
     user: UserContext = Depends(require_service_access("research_backtesting")),
     conn=Depends(db_connection),
 ):
-    """Run bounded, membership-gated expanding-window model comparisons."""
+    """Run bounded, membership-gated walk-forward or strict season-holdout evaluation."""
+    if evaluation not in {"walk_forward", "season_holdout"}:
+        raise HTTPException(status_code=422, detail="evaluation must be walk_forward or season_holdout.")
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
            WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT', 'AET', 'PEN', 'FINISHED')
@@ -822,11 +826,49 @@ def prediction_backtest(
 
     try:
         import pandas as pd
-        from src.kfi.models import paired_model_comparison, walk_forward_model_comparison
+        from src.kfi.models import paired_model_comparison, walk_forward_model_comparison, season_holdout_backtest
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
 
     frame = pd.DataFrame(usable)
+    if evaluation == "season_holdout":
+        if "season" not in frame.columns:
+            return {
+                "available": False,
+                "evaluation": evaluation,
+                "message": "Season labels are not present in the completed fixture catalogue; season-holdout evaluation cannot run.",
+                "completed_catalogue_rows": len(completed),
+                "usable_completed_fixtures": len(usable),
+                "competition_filter": competition,
+            }
+        report, forecasts, competition_results = season_holdout_backtest(
+            frame, holdout_season=holdout_season,
+            minimum_train=minimum_train, max_test=max_test
+        )
+        if forecasts.empty:
+            return {
+                "available": False, "evaluation": evaluation, **report,
+                "completed_catalogue_rows": len(completed),
+                "usable_completed_fixtures": len(usable),
+                "competition_filter": competition,
+                "sample_forecasts": [],
+                "competition_results": [],
+            }
+        sample = forecasts.head(25).copy()
+        sample["date"] = sample["date"].astype(str)
+        return {
+            "available": True, "evaluation": evaluation,
+            "message": "Strict season holdout research evaluation. No fixtures from the held-out season are used for training. Results are descriptive and uncalibrated.",
+            **report,
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+            "minimum_train": minimum_train,
+            "max_test": max_test,
+            "competition_results": competition_results.to_dict(orient="records"),
+            "sample_forecasts": sample.to_dict(orient="records"),
+        }
+
     summary, forecasts, message = walk_forward_model_comparison(
         frame, max_test=max_test, minimum_train=minimum_train
     )
