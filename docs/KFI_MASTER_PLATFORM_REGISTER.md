@@ -15,7 +15,7 @@ This register describes repository evidence, not an assertion that every feature
 | API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
 | Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
-| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–020 present in repository; deployed migration state must be verified |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–024 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
 | Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
@@ -148,7 +148,7 @@ Repository migrations currently present:
 16. `016_integrated_intelligence_contracts.sql`
 17. `017_payment_subscription_link.sql`
 
-**Release gate:** compare the deployed database against all 17 migrations (001–017). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
+**Release gate:** compare the deployed database against all 24 migrations (001–024). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
 ## 7. CI, deployment and operations register
 
@@ -180,11 +180,11 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P0 — Integration and release safety
 - [ ] Establish a single source of truth for branch and PR history.
 - [ ] Map frontend pages to API contracts and access rules.
-- [ ] Verify migrations 001–017 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
+- [ ] Verify migrations 001–024 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
 - [ ] Confirm public/premium/admin data boundaries with regression tests.
 - [ ] Reconcile README and deployment documentation with the current architecture.
 - [ ] Confirm latest CI and deployment status for exact commits.
-- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–017 migration sequence.
+- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–024 migration sequence.
 - [x] Extend API readiness to fail closed when migration 012–015 customer workflow tables are missing; add regression coverage.
 
 ### P1 — Data and prediction reliability
@@ -303,7 +303,7 @@ A module is complete only when:
 - [x] Same-cohort champion/challenger comparison with Brier, log-loss, and minimum-sample gates.
 - [x] Explicit model lifecycle transition policy and approval actor/timestamp validation.
 - [x] Production transition blocked unless calibration is passed or formally waived with audit.
-- [x] Add persistent candidate registration, filtered registry listing, super-admin lifecycle transitions, and transactional registry/admin audit writes; migration 018 enables the rejected terminal state.
+- [x] Add persistent candidate registration, filtered registry listing, super-admin lifecycle transitions, and transactional registry/admin audit writes; migration 021 enables the rejected terminal state.
 - [x] Enforce role-specific API permissions: operations admins can register/view; super-admins alone can approve, reject, retire, or move models to production.
 - [x] Add administrator model governance tab with candidate registration, lifecycle state, linked experiment metrics, and super-admin approval/rejection/production/retirement controls.
 - [x] Include model registry, experiment, provenance and feature snapshot tables in API readiness checks.
@@ -311,7 +311,7 @@ A module is complete only when:
 - [x] Add rolling competition/model monitoring for settled 1X2 accuracy, Brier score and prediction-confidence shifts; signals remain descriptive.
 - [x] Add atomic audited registry rollback from a production version to an approved target using matched-cohort evidence and calibration gates.
 - [ ] Integrate model artifact activation and serving-traffic rollback; registry transitions alone do not alter serving traffic.
-- [ ] Apply migration 018 in staging/production and execute governance regression suites before operational use.
+- [ ] Apply migrations 021–024 in staging and execute governance regression suites before operational use.
 - [ ] Run model governance and calibration regression suites in CI before operational use.
 
 
@@ -337,11 +337,11 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 - Regression tests were added for snapshot lineage, fail-closed evidence handling and the public allowlist. CI execution is still pending; code commits are not treated as passed tests or operational acceptance.
 
 
-### Governed serving-pointer foundation (migration 021)
-- Migration 021 adds one desired serving-artifact pointer per market, tied by foreign keys to an immutable validated artifact and registered model version.
+### Governed serving-pointer foundation (migration 024)
+- Migration 024 adds one desired serving-artifact pointer per market, tied by foreign keys to an immutable validated artifact and registered model version.
 - Serving audit actions now include activation/deactivation events.
 - This is control-plane state only. It does not claim that live inference traffic has switched; the runtime adapter must explicitly read and enforce the pointer before activation can be considered operational.
-- Apply and verify migration 021 in staging before enabling any serving-control API.
+- Apply and verify migration 024 in staging before enabling any serving-control API.
 
 
 ## Finalisation correction — migration sequence
