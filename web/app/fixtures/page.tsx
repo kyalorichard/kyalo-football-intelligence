@@ -140,10 +140,6 @@ export default function FixturesPage() {
   const firstResult = total === 0 ? 0 : offset + 1;
   const lastResult = Math.min(offset + items.length, total);
 
-  function resetAndSearch() {
-    void search(undefined, 0);
-  }
-
   return <main className="section pageSection">
     <WorkspaceNav />
     <div className="eyebrow">GLOBAL FOOTBALL CATALOGUE</div>
