@@ -15,6 +15,8 @@ class FakeConnection:
             return self
         if self.calls == 3:
             return self
+        if self.calls == 4:
+            return self
         return self
 
     def fetchone(self):
@@ -33,6 +35,11 @@ class FakeConnection:
         if self.calls == 3:
             return [{"country": "Kenya", "competition": "Premier League", "fixtures": 50,
                      "seasons": 2, "last_retrieval": "2026-12-13T02:15:00+00:00"}]
+        if self.calls == 4:
+            return [
+                {"country": "Kenya", "competition": "Premier League", "season": "2024-25", "fixtures": 25},
+                {"country": "Kenya", "competition": "Premier League", "season": "2025-26", "fixtures": 25},
+            ]
         return [{"source": "openfootball", "fixtures": 125}]
 
 
@@ -44,4 +51,6 @@ def test_coverage_reports_only_stored_catalogue_dimensions():
     assert result["countries"][0]["country"] == "Kenya"
     assert result["competitions"][0]["competition"] == "Premier League"
     assert result["sources"][0] == {"source": "openfootball", "fixtures": 125}
+    assert [row["season"] for row in result["season_coverage"]] == ["2024-25", "2025-26"]
+    assert sum(row["fixtures"] for row in result["season_coverage"]) == 50
     assert "do not represent all competitions available worldwide" in result["coverage_note"]
