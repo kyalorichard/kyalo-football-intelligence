@@ -66,6 +66,10 @@ def _source_references(history: pd.DataFrame) -> list[dict]:
                     "provider_id": item.get("provider_id"),
                     "source_id": item.get("source_id"),
                     "source_payload_hash": item.get("source_payload_hash"),
+                    # Preserve real source-availability timestamps only when the
+                    # provider supplied them. Never infer publication time from kickoff.
+                    "published_at": item.get("published_at"),
+                    "retrieved_at": item.get("retrieved_at") or item.get("observed_at"),
                 }
                 if ref["provider_id"] and ref["source_id"]:
                     key = (ref["provider_id"], ref["source_id"], ref["source_payload_hash"])
@@ -179,3 +183,102 @@ def persist_feature_snapshot(conn, snapshot: dict) -> bool:
          pd.to_datetime(snapshot["computed_at"], utc=True).to_pydatetime()),
     )
     return getattr(cursor, "rowcount", 0) == 1
+
+
+EXPECTED_FEATURES = (
+    "home_team_matches", "away_team_matches", "competition_history_matches",
+    "home_form_points_per_match_last5", "away_form_points_per_match_last5",
+    "home_form_matches", "away_form_matches", "home_goals_for_avg",
+    "home_goals_against_avg", "away_goals_for_avg", "away_goals_against_avg",
+    "home_elo", "away_elo", "elo_difference",
+)
+
+
+def audit_feature_snapshot(snapshot: dict) -> dict:
+    """Return feature completeness and source-availability evidence without guessing.
+
+    Historical source references often lack publication/observation timestamps.
+    Such references are reported as unknown, never assigned kickoff or retrieval
+    time inferred from the fixture.
+    """
+    values = snapshot.get("feature_values") or snapshot.get("values") or {}
+    if not isinstance(values, dict):
+        values = {}
+    missing = [name for name in EXPECTED_FEATURES if values.get(name) is None]
+    refs = snapshot.get("source_refs") or []
+    if not isinstance(refs, list):
+        refs = []
+    source_times = []
+    unknown_source_times = 0
+    for ref in refs:
+        if not isinstance(ref, dict):
+            unknown_source_times += 1
+            continue
+        published = ref.get("published_at")
+        retrieved = ref.get("retrieved_at") or ref.get("observed_at")
+        if published or retrieved:
+            source_times.append({
+                "provider_id": ref.get("provider_id"),
+                "source_id": ref.get("source_id"),
+                "published_at": published,
+                "retrieved_at": retrieved,
+                "availability_basis": "provider_timestamp",
+            })
+        else:
+            unknown_source_times += 1
+    total = len(EXPECTED_FEATURES)
+    return {
+        "snapshot_hash": snapshot.get("snapshot_hash"),
+        "feature_set": snapshot.get("feature_set"),
+        "feature_set_version": snapshot.get("feature_set_version"),
+        "entity_id": snapshot.get("entity_id"),
+        "as_of": snapshot.get("as_of"),
+        "kickoff_at": snapshot.get("kickoff_at"),
+        "expected_feature_count": total,
+        "available_feature_count": total - len(missing),
+        "missing_feature_count": len(missing),
+        "missing_features": missing,
+        "feature_completeness": round((total - len(missing)) / total, 6) if total else 1.0,
+        "source_reference_count": len(refs),
+        "source_timestamped_count": len(source_times),
+        "source_availability_unknown_count": unknown_source_times,
+        "source_availability_status": (
+            "timestamped" if refs and unknown_source_times == 0
+            else "partially_timestamped" if source_times
+            else "unknown"
+        ),
+        "source_availability_evidence": source_times,
+        "temporal_order_valid": bool(snapshot.get("as_of") and snapshot.get("kickoff_at")
+                                     and pd.to_datetime(snapshot["as_of"], utc=True)
+                                     <= pd.to_datetime(snapshot["kickoff_at"], utc=True)),
+    }
+
+
+def summarize_feature_snapshot_audits(audits: list[dict]) -> dict:
+    """Aggregate snapshot diagnostics while preserving unknown temporal lineage."""
+    count = len(audits)
+    if not count:
+        return {
+            "snapshots_audited": 0, "mean_feature_completeness": None,
+            "snapshots_with_missing_features": 0, "temporal_order_violations": 0,
+            "source_availability_unknown_snapshots": 0,
+            "source_availability_timestamped_snapshots": 0,
+        }
+    return {
+        "snapshots_audited": count,
+        "mean_feature_completeness": round(
+            sum(item["feature_completeness"] for item in audits) / count, 6
+        ),
+        "snapshots_with_missing_features": sum(item["missing_feature_count"] > 0 for item in audits),
+        "temporal_order_violations": sum(not item["temporal_order_valid"] for item in audits),
+        "source_availability_unknown_snapshots": sum(
+            item["source_availability_status"] == "unknown" for item in audits
+        ),
+        "source_availability_timestamped_snapshots": sum(
+            item["source_availability_status"] == "timestamped" for item in audits
+        ),
+        "source_availability_partially_timestamped_snapshots": sum(
+            item["source_availability_status"] == "partially_timestamped" for item in audits
+        ),
+        "note": "Unknown source publication/observation time is not inferred from fixture kickoff.",
+    }
