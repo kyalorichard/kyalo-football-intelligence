@@ -2681,6 +2681,11 @@ class WatchlistItemRequest(BaseModel):
     metadata: dict = {}
 
 
+class SavedPredictionRequest(BaseModel):
+    prediction_id: str
+    fixture_id: str
+
+
 class AlertPreferencesRequest(BaseModel):
     match_kickoff: bool | None = None
     match_status: bool | None = None
@@ -2842,6 +2847,79 @@ def update_alert_preferences(
     ).fetchone()
     conn.commit()
     return dict(row)
+
+
+
+@app.get("/v1/account/saved-predictions")
+def get_saved_prediction_history(
+    limit: int = Query(default=100, ge=1, le=500),
+    user: UserContext = Depends(require_service_access("advanced_analysis")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT s.prediction_id, s.fixture_id, s.saved_at, p.payload
+           FROM kfi_user_saved_predictions s
+           JOIN kfi_prediction_ledger p
+             ON p.payload->>'prediction_id' = s.prediction_id
+           WHERE s.user_id = %s
+           ORDER BY s.saved_at DESC LIMIT %s""",
+        (user.id, limit),
+    ).fetchall()
+    return {
+        "items": [
+            {**dict(row["payload"]), "saved_at": row["saved_at"],
+             "saved_prediction_id": row["prediction_id"]}
+            for row in rows
+        ],
+        "count": len(rows),
+    }
+
+
+@app.post("/v1/account/saved-predictions", status_code=201)
+def save_prediction_to_history(
+    request: SavedPredictionRequest,
+    user: UserContext = Depends(require_service_access("advanced_analysis")),
+    conn=Depends(db_connection),
+):
+    prediction_id = request.prediction_id.strip()
+    fixture_id = request.fixture_id.strip()
+    if not prediction_id or len(prediction_id) > 200 or not fixture_id or len(fixture_id) > 100:
+        raise HTTPException(status_code=422, detail="Valid prediction and fixture identifiers are required.")
+    exists = conn.execute(
+        """SELECT payload FROM kfi_prediction_ledger
+           WHERE payload->>'prediction_id' = %s
+             AND payload->>'fixture_id' = %s
+           ORDER BY payload->>'generated_at_utc' DESC LIMIT 1""",
+        (prediction_id, fixture_id),
+    ).fetchone()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Prediction record not found.")
+    row = conn.execute(
+        """INSERT INTO kfi_user_saved_predictions(user_id,prediction_id,fixture_id)
+           VALUES (%s,%s,%s)
+           ON CONFLICT (user_id,prediction_id) DO UPDATE SET fixture_id=EXCLUDED.fixture_id
+           RETURNING prediction_id,fixture_id,saved_at""",
+        (user.id, prediction_id, fixture_id),
+    ).fetchone()
+    conn.commit()
+    return dict(row)
+
+
+@app.delete("/v1/account/saved-predictions/{prediction_id}")
+def remove_saved_prediction(
+    prediction_id: str,
+    user: UserContext = Depends(require_service_access("advanced_analysis")),
+    conn=Depends(db_connection),
+):
+    row = conn.execute(
+        """DELETE FROM kfi_user_saved_predictions
+           WHERE user_id=%s AND prediction_id=%s RETURNING prediction_id""",
+        (user.id, prediction_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Saved prediction not found.")
+    conn.commit()
+    return {"deleted": True}
 
 
 @app.get("/v1/account")
