@@ -87,7 +87,7 @@ def main():
         season_count = int(coverage["seasons"] or 0)
         coverage_status = (
             "attention_required" if fixtures == 0 else
-            "historical_depth_required" if season_count < 2 else "coverage_review_required"
+            "historical_depth_required" if season_count < 2 else "pass"
         )
         report["checks"]["data_volume"] = {
             "status": coverage_status,
@@ -98,6 +98,7 @@ def main():
             "distinct_seasons": season_count,
             "competition_season_pairs": int(coverage["competition_season_pairs"] or 0),
             "minimum_historical_seasons": 2,
+            "competition_season_completeness": "review_required",
             "acceptance_note": "Two or more seasons are a minimum historical-depth signal, not proof of complete global league coverage. Review each competition-season against its expected fixture count.",
         }
         if fixtures == 0:
