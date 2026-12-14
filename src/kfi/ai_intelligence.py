@@ -57,8 +57,16 @@ def source_registry() -> list[dict[str, Any]]:
         "official_club_league": "KFI_NEWS_ENRICHMENT_ENABLED",
     }
     result = []
+    connector_status = {
+        "openfootball": "implemented",
+        "football_data_org": "implemented",
+        "api_football": "implemented_optional",
+        "sportmonks": "not_implemented",
+        "official_club_league": "allowlisted_rss",
+    }
     for source in SOURCE_CATALOG:
         item = dict(source)
+        item["connector_status"] = connector_status[item["key"]]
         env_name = env_for[item["key"]]
         item["configured"] = bool(os.getenv(env_name)) if env_name else True
         item["enabled"] = (
