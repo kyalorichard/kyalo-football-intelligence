@@ -22,7 +22,7 @@ Initial release: one-off KES payment for a 30-day membership, then customer-init
 2. FastAPI obtains a short-lived Pesapal API 3.0 access token.
 3. FastAPI calls SubmitOrderRequest and stores the Pesapal tracking ID.
 4. Customer is redirected to Pesapal's hosted checkout to choose an available method.
-5. Pesapal redirects the customer to KFI and sends an IPN notification to `GET /v1/webhooks/pesapal`.
+5. Pesapal redirects the customer to KFI and sends an IPN notification to `GET/POST /v1/webhooks/pesapal`.
 6. KFI obtains a fresh access token and calls GetTransactionStatus using the tracking ID. The callback/IPN payload itself is not treated as proof of payment.
 7. KFI matches tracking ID, merchant reference, amount and KES currency against the pending order.
 8. Only a COMPLETED status activates 30 days of membership.
@@ -47,7 +47,7 @@ Disclose KFI's actual football analytics and prediction product, including any b
 Apply in order:
 1. `database/migrations/001_commercial_platform.sql`
 2. `database/migrations/002_pesapal_payments.sql`
-3. Apply `database/migrations/016_payment_subscription_link.sql` after the intervening migrations through 015; it adds the originating payment-order reference to each new subscription term.
+3. Apply `database/migrations/016_integrated_intelligence_contracts.sql` after migration 015, then apply `database/migrations/017_payment_subscription_link.sql`; it adds the originating payment-order reference to each new subscription term.
 
 The payment order table stores the KFI merchant reference, Pesapal order tracking ID, amount, currency, verified payment method and provider confirmation code. IPN events are idempotent through the payment-event table. Existing fixture and prediction ledgers are unchanged.
 
