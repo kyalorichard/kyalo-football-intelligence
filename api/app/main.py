@@ -1117,10 +1117,10 @@ def prediction_backtest(
         evaluation = getattr(evaluation, "default", "walk_forward")
     if not isinstance(holdout_season, (str, type(None))):
         holdout_season = getattr(holdout_season, "default", None)
-    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward", "market_expanding", "market_season_holdout", "market_calibrated_holdout"}:
+    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward", "market_specialist_walk_forward", "market_expanding", "market_season_holdout", "market_calibrated_holdout"}:
         raise HTTPException(
             status_code=422,
-            detail="evaluation must be walk_forward, season_holdout, market_walk_forward, market_expanding, market_season_holdout or market_calibrated_holdout."
+            detail="evaluation must be walk_forward, season_holdout, market_walk_forward, market_specialist_walk_forward, market_expanding, market_season_holdout or market_calibrated_holdout."
         )
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
@@ -1220,6 +1220,39 @@ def prediction_backtest(
             "competition_filter": competition,
             "fold_count": len(valid_folds),
             "folds": research.get("folds", []),
+        }
+
+    if evaluation == "market_specialist_walk_forward":
+        from src.kfi.market_evaluation import walk_forward_specialist_market_backtest
+        market_summary, market_forecasts, message = walk_forward_specialist_market_backtest(
+            frame, max_test=max_test, minimum_train=minimum_train,
+            minimum_evaluation_n=100,
+        )
+        if market_summary.empty or market_forecasts.empty:
+            return {
+                "available": False, "evaluation": evaluation,
+                "message": message or "No specialist market forecasts had sufficient prior same-competition history.",
+                "completed_catalogue_rows": len(completed),
+                "usable_completed_fixtures": len(usable),
+                "competition_filter": competition, "max_test": max_test,
+                "minimum_train": minimum_train, "markets": [], "sample_forecasts": [],
+            }
+        sample = market_forecasts.head(60).copy()
+        sample["date"] = sample["date"].astype(str)
+        return {
+            "available": True, "evaluation": evaluation,
+            "message": (
+                "Research-only specialist market evaluation. Each forecast uses only earlier "
+                "completed matches in the same competition. The 100-observation gate is an "
+                "evidence threshold, not a calibration or production approval."
+            ),
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+            "minimum_train": minimum_train, "max_test": max_test,
+            "markets": market_summary.to_dict(orient="records"),
+            "sample_forecasts": sample.to_dict(orient="records"),
+            "promotion_eligible": False,
         }
 
     if evaluation == "market_walk_forward":
