@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.feature_store import build_fixture_feature_snapshot, persist_feature_snapshot
+from kfi.feature_store import (audit_feature_snapshot, build_fixture_feature_snapshot,\n                               persist_feature_snapshot, summarize_feature_snapshot_audits)
 from kfi.prediction_pipeline import _prediction_feature_evidence
 
 
@@ -71,6 +71,35 @@ class FeatureStoreTests(unittest.TestCase):
         evidence = _prediction_feature_evidence({"fixture_id": 1}, self.history)
         self.assertEqual(evidence["status"], "unavailable")
         self.assertIn("reason", evidence)
+
+
+    def test_feature_audit_reports_missingness_and_unknown_source_time(self):
+        snapshot = build_fixture_feature_snapshot(self.fixture, self.history)
+        audit = audit_feature_snapshot(snapshot)
+        self.assertEqual(audit["expected_feature_count"], 14)
+        self.assertEqual(audit["source_availability_status"], "unknown")
+        self.assertEqual(audit["source_availability_unknown_count"], 8)
+        self.assertTrue(audit["temporal_order_valid"])
+
+    def test_feature_audit_preserves_real_provider_timestamps_only(self):
+        history = self.history.copy()
+        history.loc[0, "_kfi_source_provenance"] = [{
+            "provider_id": "licensed_feed", "source_id": "fixture-1",
+            "source_payload_hash": "abc", "published_at": "2025-01-01T08:00:00Z",
+            "retrieved_at": "2025-01-01T08:05:00Z",
+        }]
+        snapshot = build_fixture_feature_snapshot(self.fixture, history)
+        audit = audit_feature_snapshot(snapshot)
+        self.assertGreaterEqual(audit["source_timestamped_count"], 1)
+        ref = next(x for x in snapshot["source_refs"] if x["source_id"] == "fixture-1")
+        self.assertEqual(ref["published_at"], "2025-01-01T08:00:00Z")
+
+    def test_feature_audit_summary_keeps_temporal_unknowns_visible(self):
+        first = audit_feature_snapshot(build_fixture_feature_snapshot(self.fixture, self.history))
+        summary = summarize_feature_snapshot_audits([first])
+        self.assertEqual(summary["snapshots_audited"], 1)
+        self.assertEqual(summary["source_availability_unknown_snapshots"], 1)
+        self.assertEqual(summary["temporal_order_violations"], 0)
 
     def test_persist_uses_idempotent_snapshot_hash(self):
         class Cursor:
