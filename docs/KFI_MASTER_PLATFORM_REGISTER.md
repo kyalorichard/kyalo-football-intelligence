@@ -189,6 +189,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Season-by-competition coverage matrix and actual season count display implemented in API and Coverage page; CI and live-catalogue validation pending.
 - [x] Provider freshness and ingestion run/failure reporting implemented in `/v1/coverage` and the Coverage page; CI and live telemetry validation pending.
 - [x] Configurable provider freshness threshold and fixture metadata completeness diagnostics implemented in `/v1/coverage` and Coverage page; CI and live telemetry validation pending.
+- [x] Align catalogue provider status reporting with the full partial-detection logic, including empty datasets; add a regression test so incomplete season imports cannot be labelled fully successful.
 - [ ] Add provider-specific schedules/SLAs, quota visibility and actionable alert delivery.
 - [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
 - [ ] Add uncertainty intervals, minimum evidence gates and calibration acceptance criteria.
