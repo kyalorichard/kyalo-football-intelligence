@@ -198,6 +198,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Add 1X2 probability-distribution entropy, top-outcome probability and top-two gap diagnostics to each new forecast; expose the diagnostics on Match Centre with explicit non-calibration caveats. These are dispersion measures, not confidence intervals.
 - [x] Separate Match Centre current-season form/standings from cross-season head-to-head history; H2H is limited to prior results in the same competition and respects kickoff chronology.
 - [ ] Add empirical uncertainty intervals, minimum evidence gates and market-specific calibration acceptance criteria; no calibration transform is enabled.
+- [x] Add a membership-gated `market_walk_forward` research mode for Over 1.5/2.5/3.5 and BTTS Yes, reporting market-specific Brier, log loss, accuracy, sample size and predicted-versus-observed rates.
 - [ ] Market-specific calibration and model release gates.
 - [x] Append-only settlement event history and subscriber settlement status/result display implemented; CI and storage-backend validation pending.
 - [ ] Validate count markets only where underlying match statistics exist.
