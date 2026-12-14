@@ -87,7 +87,13 @@ class IngestionOrchestrationTests(unittest.TestCase):
             count = sync_date("2026-12-13", "UTC")
         self.assertEqual(count, 1)
         save.assert_called_once()
-        self.assertEqual(save.call_args.args[0][0]["fixture_id"], 123)
+        saved = save.call_args.args[0][0]
+        self.assertEqual(saved["fixture_id"], 123)
+        provenance = saved["_kfi_source_provenance"]
+        self.assertEqual(len(provenance), 1)
+        self.assertEqual(provenance[0]["provider_id"], "test-source")
+        self.assertEqual(provenance[0]["hash_basis"], "normalized_provider_record")
+        self.assertTrue(provenance[0]["source_payload_hash"])
 
     def test_duplicate_provider_records_prefer_verified_utc_time_and_keep_provenance(self):
         open_row = {
@@ -106,6 +112,20 @@ class IngestionOrchestrationTests(unittest.TestCase):
         self.assertEqual(merged["home_logo"], "crest.png")
         self.assertIn("openfootball", merged["data_sources"])
         self.assertIn("football-data.org", merged["data_sources"])
+
+    def test_duplicate_fixture_merge_keeps_provenance_for_both_sources(self):
+        first = {
+            "fixture_id": 1, "match_key": "shared", "data_source": "source-a",
+            "source_url": "https://a.example/match", "kickoff_precision": "date",
+            "_kfi_source_provenance": [{"provider_id": "source-a", "source_id": "a1", "source_payload_hash": "a"}],
+        }
+        second = {
+            "fixture_id": 2, "match_key": "shared", "data_source": "source-b",
+            "source_url": "https://b.example/match", "kickoff_precision": "datetime",
+            "_kfi_source_provenance": [{"provider_id": "source-b", "source_id": "b1", "source_payload_hash": "b"}],
+        }
+        merged = _merge_fixture(first, second)
+        self.assertEqual({item["provider_id"] for item in merged["_kfi_source_provenance"]}, {"source-a", "source-b"})
 
     def test_catalogue_report_marks_provider_with_dataset_errors_as_partial(self):
         class PartialOpenFootball(OpenFootballClient):
