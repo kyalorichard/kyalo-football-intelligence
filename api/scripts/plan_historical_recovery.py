@@ -63,7 +63,7 @@ def _update_job(job_id,status,finished=False):
           completed_datasets=(SELECT COUNT(*) FROM kfi_historical_recovery_dataset_runs d
             WHERE d.job_id=j.job_id AND d.status IN ('completed','missing','empty')),
           failed_datasets=(SELECT COUNT(*) FROM kfi_historical_recovery_dataset_runs d
-            WHERE d.job_id=j.job_id AND d.status='failed'),updated_at=NOW() WHERE j.job_id=%s""",
+            WHERE d.job_id=j.job_id AND d.status IN ('failed','download_failed','parse_failed')),updated_at=NOW() WHERE j.job_id=%s""",
           (status,finished,job_id))
 
 def _run_job(job_id):
