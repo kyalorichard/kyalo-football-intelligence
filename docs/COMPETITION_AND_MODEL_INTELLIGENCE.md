@@ -41,3 +41,12 @@ This reduces bias from variants being evaluated on different fixture samples. It
 
 ## Walk-forward backtesting boundary
 Historical forecasts are reconstructed one fixture at a time using only completed matches from the same competition that pass the kickoff-precision-aware prior-fixture cutoff. Date-only and timezone-unknown same-day records are excluded from the training set for a target fixture. This is an expanding-window replay over the currently stored completed fixture catalogue, not a complete historical archive or evidence of performance outside that stored sample. Model variants are compared on the same eligible test fixtures.
+
+
+## Persisted champion/challenger and rolling monitoring
+
+KFI now stores each champion/challenger comparison in `kfi_model_comparisons` (migration 019). The comparison endpoint accepts two completed experiment IDs and verifies that market, holdout start/end, sample size, data snapshot hash and feature snapshot hash match. It then applies the shared Brier, log-loss and minimum-sample gates and stores the evidence and actor. A comparison is evidence only: it cannot approve or activate a model.
+
+The administrator model registry now exposes per-version lifecycle audit history. Approval and production transitions require a persisted passing comparison linked to the candidate experiment; a comparison from a different cohort is rejected.
+
+The rolling model monitor compares settled 1X2 forecasts in the latest window with the immediately preceding equal-length window, grouped by model version and competition. It reports accuracy, multiclass Brier score and mean maximum predicted probability, and raises descriptive review signals for large deterioration or shifts. Cohorts below the minimum sample threshold remain insufficient-sample. These signals do not establish statistical significance, trigger retraining, or change production forecasts.
