@@ -38,7 +38,9 @@ class SpecialistMarketEvaluationTests(unittest.TestCase):
         self.assertTrue((summary.n_test == 25).all())
         self.assertTrue((summary.evidence_gate == "pass").all())
         self.assertTrue((summary.calibration_status == "not_calibrated_evaluation_only").all())
-        self.assertTrue(forecasts.brier.between(0, 1).all())
+        self.assertTrue(forecasts.brier.ge(0).all())
+        self.assertTrue(forecasts[forecasts.market_type == "binary"].brier.le(1).all())
+        self.assertTrue(forecasts[forecasts.market_type == "multiclass"].brier.le(2).all())
         self.assertTrue(forecasts.log_loss.ge(0).all())
 
     def test_temporal_training_cutoff_is_strictly_before_test_fixture(self):
