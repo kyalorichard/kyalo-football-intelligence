@@ -507,6 +507,10 @@ def coverage(conn=Depends(db_connection)):
             last_finished = last_finished.replace(tzinfo=timezone.utc)
         age_hours = ((now_utc - last_finished).total_seconds() / 3600) if last_finished else None
         provider_key = str(row["provider"] or "").strip().lower()
+        provider_key = {
+            "football-data.org": "football_data_org",
+            "api-football": "api_football",
+        }.get(provider_key, provider_key.replace("-", "_").replace(".", "_"))
         provider_sla = source_slas.get(provider_key, stale_after_hours)
         try:
             provider_sla = float(provider_sla)
