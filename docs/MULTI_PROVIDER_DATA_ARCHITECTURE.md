@@ -72,6 +72,16 @@ A dataset with zero stored records is deliberately not labelled as a confirmed u
 
 The API runtime explicitly installs the shared provider HTTP dependency (`requests`) because the expected catalogue inventory is sourced from the shared provider adapter, not a separately maintained duplicate list.
 
+
+
+### Season-level completeness and cross-provider reconciliation
+
+The Coverage API now returns a season-level completeness matrix aggregated from the configured OpenFootball dataset inventory. For each season it reports expected datasets, represented datasets, stored fixture rows, latest import outcomes (loaded, missing, empty, download failure, parse failure), and a representation percentage. This is an inventory-coverage measure only: one represented dataset does not prove all fixtures or rounds were imported, and the configured OpenFootball catalogue is not a worldwide universe of competitions.
+
+During fixture merging by canonical `match_key`, KFI retains per-provider reconciliation observations (provider, source identifier/hash, observed status, score and kickoff precision). If completed providers disagree on the score, the selected result continues to follow the existing deterministic precedence rule, but the merged record is marked `score_conflict` and both observed scorelines are retained for review. Agreement across multiple providers is marked `reconciled`; no score conflict is silently discarded. The Coverage API reports multi-source fixture counts, reconciled multi-source counts, score conflicts and the observed conflict rate. Historical rows imported before this feature may not carry reconciliation evidence and should not be interpreted as conflict-free.
+
+No migration is required: reconciliation evidence is additive JSON payload metadata. The API quality query uses existing JSONB payload fields. A staging catalogue refresh is needed before the new matrix and conflict counters can reflect this implementation on stored records.
+
 ## Validation
 
 Unit tests cover OpenFootball and football-data.org normalisation, null score handling, stable match keys and provider orchestration. GitHub Actions runs compilation and the full unittest suite on pushes to `main`.
