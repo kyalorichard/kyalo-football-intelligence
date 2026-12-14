@@ -85,7 +85,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 - Versioned feature store (`kfi_match_context` v1.0.0) generates deterministic, chronology-filtered fixture snapshots with form, scoring, defensive and Elo features, source references and idempotent persistence using migration 016. Full temporal feature availability auditing and training-run orchestration remain follow-on work.
 - Specialist models by market family: 1X2, totals, BTTS, double chance and correct score. Corners/cards remain unavailable unless source coverage and sample thresholds are met.
 - Candidate model families and ensembles evaluated on identical chronological folds and competition/season cohorts.
-- Market-specific metrics: Brier score, log loss, calibration error/curve, discrimination, coverage, sample size and uncertainty intervals.
+- Market-specific metrics: Brier score, log loss, binary reliability ECE, Wilson accuracy intervals, coverage, sample size and uncertainty intervals. A research-only chronological evaluator now covers 1X2, goal totals, BTTS, Double Chance and exact Correct Score per competition; it does not fit calibrators or change serving.
 - Baseline comparisons and ablation studies; report per-competition and per-season results, not only pooled headline accuracy.
 - Leakage checks, minimum sample gates, missing-data handling and fallback behaviour.
 - Prediction records carry model version, feature/data cutoff, market availability, calibration state and explanation metadata.
@@ -97,7 +97,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 - [x] Public Match Centre exposes a strict allowlist of team-strength evidence (Elo, recent form, sample counts, source count and cutoff); private feature payloads remain excluded.
 - [x] Evaluation windows and calibration splits keep simultaneous kickoff timestamps together; requested test-window sizes expand to retain the complete boundary cohort.
 - [ ] All candidate models are compared on the same holdout observations.
-- [ ] Each market has its own evaluation and minimum evidence threshold.
+- [x] Each core market has its own chronological evaluation and configurable minimum evidence gate by competition; results below the threshold are explicitly marked insufficient_sample. Calibration and promotion gates remain open.
 - [ ] Calibration is assessed on a separate chronological calibration sample.
 - [ ] Unsupported markets are explicitly unavailable, never silently imputed.
 - [ ] Model selection is reproducible from stored configuration and data snapshot.
@@ -200,7 +200,7 @@ These cannot be marked complete from repository code alone:
 
 ## Change log
 
-- 2026-12-14: Initial integrated WP0–WP5 plan recorded against the current `development` branch baseline. Repository audit confirms the existing foundations and separates code implementation from operational acceptance.
+- 2026-12-14: Initial integrated WP0–WP5 plan recorded against the current `development` branch baseline. Repository audit confirms the existing foundations and separates code implementation from operational acceptance. Added a research-only specialist market evaluator for 1X2, totals, BTTS, Double Chance and exact Correct Score, with competition-level evidence gates and chronology checks.
 
 
 ## Major integrated milestone — M6: Production Intelligence and Platform Readiness
