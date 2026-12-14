@@ -303,6 +303,8 @@ A module is complete only when:
 - [x] Production transition blocked unless calibration is passed or formally waived with audit.
 - [x] Add persistent candidate registration, filtered registry listing, super-admin lifecycle transitions, and transactional registry/admin audit writes; migration 018 enables the rejected terminal state.
 - [x] Enforce role-specific API permissions: operations admins can register/view; super-admins alone can approve, reject, retire, or move models to production.
-- [ ] Add administrator review/approval screens and role-specific UI affordances.
+- [x] Add administrator model governance tab with candidate registration, lifecycle state, linked experiment metrics, and super-admin approval/rejection/production/retirement controls.
+- [x] Include model registry, experiment, provenance and feature snapshot tables in API readiness checks.
+- [ ] Add controlled serving rollback and artifact activation integration; registry transitions alone do not alter serving traffic.
 - [ ] Apply migration 018 in staging/production and execute governance regression suites before operational use.
 - [ ] Run model governance and calibration regression suites in CI before operational use.
