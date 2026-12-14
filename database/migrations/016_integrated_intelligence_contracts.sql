@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS kfi_data_provenance (
     provider_id TEXT NOT NULL,
     source_id TEXT NOT NULL,
     raw_payload_hash CHAR(64) NOT NULL,
+    hash_basis TEXT NOT NULL DEFAULT 'raw_provider_payload',
     retrieved_at TIMESTAMPTZ NOT NULL,
     published_at TIMESTAMPTZ,
     effective_at TIMESTAMPTZ,
