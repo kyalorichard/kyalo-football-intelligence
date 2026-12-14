@@ -17,8 +17,16 @@ const pct = (value: unknown) => {
 const text = (value: unknown, fallback = "Not available") =>
   value === null || value === undefined || value === "" ? fallback : String(value);
 
-function Metric({ label, value }: { label: string; value: unknown }) {
-  return <div className="matchMetric"><small>{label}</small><strong>{pct(value)}</strong></div>;
+function probabilityNumber(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const percent = value <= 1 ? value * 100 : value;
+  return percent >= 0 && percent <= 100 ? percent : null;
+}
+
+function OutcomeMetric({ label, value, tone }: { label: string; value: unknown; tone: "home" | "draw" | "away" }) {
+  return <div className={`outcomeMetric outcomeMetric-${tone}`}>
+    <span>{label}</span><strong>{pct(value)}</strong>
+  </div>;
 }
 
 export default function MatchDetailPage() {
@@ -65,25 +73,28 @@ export default function MatchDetailPage() {
   const fixture = data?.fixture ?? {};
   const prediction = data?.prediction;
   const marketRows: [string, unknown][] = prediction ? ([
-    ["Home win", prediction.p_home ?? prediction.home_win],
-    ["Draw", prediction.p_draw ?? prediction.draw],
-    ["Away win", prediction.p_away ?? prediction.away_win],
-    ["Over 1.5 goals", prediction.over_1_5],
+    ["Over 1.5 goals", prediction.p_over_1_5 ?? prediction.over_1_5],
     ["Over 2.5 goals", prediction.p_over_2_5 ?? prediction.over_2_5],
-    ["Under 2.5 goals", prediction.under_2_5],
-    ["Over 3.5 goals", prediction.over_3_5],
+    ["Under 2.5 goals", prediction.p_under_2_5 ?? prediction.under_2_5],
+    ["Over 3.5 goals", prediction.p_over_3_5 ?? prediction.over_3_5],
     ["BTTS — Yes", prediction.p_btts_yes ?? prediction.btts_yes],
-    ["BTTS — No", prediction.btts_no],
-    ["Home or Draw", prediction.home_or_draw],
-    ["Away or Draw", prediction.away_or_draw],
-    ["Home or Away", prediction.home_or_away],
+    ["BTTS — No", prediction.p_btts_no ?? prediction.btts_no],
+    ["Home or Draw", prediction.p_home_or_draw ?? prediction.home_or_draw],
+    ["Away or Draw", prediction.p_away_or_draw ?? prediction.away_or_draw],
+    ["Home or Away", prediction.p_home_or_away ?? prediction.home_or_away],
     ["Corners Over 8.5", prediction.corners_over_8_5],
     ["Corners Over 9.5", prediction.corners_over_9_5],
     ["Corners Over 10.5", prediction.corners_over_10_5],
     ["Yellow cards Over 2.5", prediction.yellow_over_2_5],
     ["Yellow cards Over 3.5", prediction.yellow_over_3_5],
     ["Yellow cards Over 4.5", prediction.yellow_over_4_5],
-  ] as [string, unknown][]).filter(([, value]) => typeof value === "number") : [];
+  ] as [string, unknown][]).filter(([, value]) => typeof value === "number" && Number.isFinite(value)) : [];
+  const homeProbability = prediction?.p_home ?? prediction?.home_win;
+  const drawProbability = prediction?.p_draw ?? prediction?.draw;
+  const awayProbability = prediction?.p_away ?? prediction?.away_win;
+  const homeWidth = probabilityNumber(homeProbability) ?? 0;
+  const drawWidth = probabilityNumber(drawProbability) ?? 0;
+  const awayWidth = probabilityNumber(awayProbability) ?? 0;
 
   return <main className="section pageSection matchPage">
     <WorkspaceNav />
@@ -97,15 +108,30 @@ export default function MatchDetailPage() {
         <div className="matchScore">{fixture.home_goals != null && fixture.away_goals != null ? `${fixture.home_goals} – ${fixture.away_goals}` : text(fixture.status, "Schedule pending")}</div>
         {!prediction ? <div className="empty"><h3>No published forecast for this match</h3><p>The fixture is in the catalogue, but KFI has not stored a prediction for it yet.</p></div> :
           <>
-            <div className="matchPanel">
-              <div className="matchPanelHead"><div><div className="eyebrow">PREDICTION SNAPSHOT</div><h3>Probability breakdown</h3></div><span>{text(prediction.model_version, "Model version not recorded")}</span></div>
-              <div className="matchMetrics">
-                <Metric label="Home win" value={prediction.p_home ?? prediction.home_win}/>
-                <Metric label="Draw" value={prediction.p_draw ?? prediction.draw}/>
-                <Metric label="Away win" value={prediction.p_away ?? prediction.away_win}/>
+            <section className="matchPanel predictionSnapshot" aria-labelledby="prediction-snapshot-title">
+              <div className="matchPanelHead predictionSnapshotHead">
+                <div><div className="eyebrow">PREDICTION SNAPSHOT</div><h3 id="prediction-snapshot-title">Match outcome probabilities</h3></div>
+                <span className="modelVersion">{text(prediction.model_version, "Model version not recorded")}</span>
               </div>
-              <p className="fine">Generated: {text(prediction.generated_at_utc)} · Training history: {text(prediction.history_n)}</p>
-            </div>
+              <div className="outcomeMetrics">
+                <OutcomeMetric label="Home win" value={homeProbability} tone="home"/>
+                <OutcomeMetric label="Draw" value={drawProbability} tone="draw"/>
+                <OutcomeMetric label="Away win" value={awayProbability} tone="away"/>
+              </div>
+              <div className="probabilityDistribution" role="img" aria-label={`Outcome probability distribution: home ${pct(homeProbability)}, draw ${pct(drawProbability)}, away ${pct(awayProbability)}`}>
+                <span className="distributionHome" style={{width:`${homeWidth}%`}}/>
+                <span className="distributionDraw" style={{width:`${drawWidth}%`}}/>
+                <span className="distributionAway" style={{width:`${awayWidth}%`}}/>
+              </div>
+              <div className="distributionLegend"><span><i className="legendHome"/>Home</span><span><i className="legendDraw"/>Draw</span><span><i className="legendAway"/>Away</span></div>
+              <div className="predictionMetaGrid">
+                <div><small>Training matches</small><strong>{text(prediction.history_n, "Not recorded")}</strong></div>
+                <div><small>Calibration</small><strong>{text(prediction.calibration_status, "Not recorded")}</strong></div>
+                <div><small>Generated</small><strong>{text(prediction.generated_at_utc)}</strong></div>
+                {prediction.training_cutoff ? <div><small>Training data cutoff</small><strong>{text(prediction.training_cutoff)}</strong></div> : null}
+              </div>
+              {prediction.model_status ? <p className="fine">{text(prediction.model_status)}</p> : null}
+            </section>
             {premiumPrediction && <div className="matchPanel">
               <div className="eyebrow">SUBSCRIBER ANALYSIS</div><h3>Advanced match markets</h3>
               <div className="marketProbabilityGrid">
@@ -134,14 +160,13 @@ export default function MatchDetailPage() {
                 {typeof premiumPrediction.expected_red_cards === "number" ? <span>Expected red cards: {premiumPrediction.expected_red_cards.toFixed(2)}</span> : null}
               </div>
             </div>}
-            <div className="matchPanel">
-              <div className="eyebrow">AVAILABLE MARKETS</div><h3>Market probabilities</h3>
+            <section className="matchPanel additionalMarkets">
+              <div className="eyebrow">OTHER AVAILABLE MARKETS</div><h3>Additional probabilities</h3>
               {marketRows.length ? <div className="marketProbabilityGrid">{marketRows.map(([label, value]) =>
                 <div className="marketProbability" key={label}><span>{label}</span><strong>{pct(value)}</strong></div>)}</div> :
                 <p className="sectionLead">No additional market probabilities were stored for this forecast.</p>}
               {prediction.top_scores ? <p className="topScores"><b>Most likely scorelines:</b> {text(prediction.top_scores)}</p> : null}
-              {prediction.model_status ? <p className="fine">{text(prediction.model_status)}</p> : null}
-            </div>
+            </section>
           </>
         }
         <p className="fine">Probabilities are statistical estimates, not guarantees. Some markets may be unavailable where the underlying match statistics are insufficient. Detailed scoreline, double-chance, corners and cards analysis is available to authenticated subscribers with an active membership. Visit the <a className="matchLink" href="/premium/predictions">advanced prediction centre</a> for the full forecast catalogue.</p>
