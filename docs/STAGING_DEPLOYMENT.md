@@ -6,7 +6,7 @@ This runbook deploys the commercial web app and API to isolated staging services
 
 1. A separate Supabase staging project (do not reuse production credentials or database).
 2. A Render web service for the FastAPI API.
-3. A Vercel project for the Next.js app, connected to this repository and the `feature/commercial-platform-foundation` branch.
+3. A Vercel project for the Next.js app, connected to this repository and the `development` branch.
 
 Keep the existing Streamlit app independent. This staging deployment is the Next.js commercial frontend plus its API.
 
@@ -37,7 +37,7 @@ The staging project may initially have no fixture or prediction records. An empt
 
 Create a new Render Web Service from this repository.
 
-- Branch: `feature/commercial-platform-foundation`
+- Branch: `development`
 - Root directory: repository root (`.`) so the API can import the shared `src/kfi` modelling package
 - Runtime: Python
 - Build command: `pip install -r api/requirements.txt`
@@ -64,7 +64,7 @@ Import the same repository into Vercel.
 
 - Framework preset: Next.js
 - Root directory: `web`
-- Production branch: do not change it; use a Preview deployment from `feature/commercial-platform-foundation`
+- Production branch: do not change it; use a Preview deployment from `development`
 - Build command: default Next.js build
 - Install command: `npm ci`
 
