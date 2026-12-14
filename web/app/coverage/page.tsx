@@ -83,7 +83,7 @@ export default function CoveragePage() {
       </section>
 
       <section className="coveragePanel">
-        <div className="eyebrow">PROVIDER OPERATIONS</div><h3>Provider freshness and ingestion health</h3>
+        <div className="eyebrow">PROVIDER OPERATIONS</div><h3>Provider freshness and ingestion health</h3><p className="coverageMuted">Freshness threshold: {data.provider_freshness_threshold_hours} hours (configurable by the API operator).</p>
         {!data.provider_health_available ? <p className="coverageMuted">Provider run telemetry is not yet available in the connected database. This is different from a provider reporting healthy.</p> :
           data.provider_health.length === 0 ? <p className="coverageMuted">No provider runs have been recorded yet.</p> :
           <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Provider</th><th>Last run</th><th>Freshness</th><th>Latest status</th><th>Successful</th><th>Partial</th><th>Failed</th><th>Latest error</th></tr></thead><tbody>
