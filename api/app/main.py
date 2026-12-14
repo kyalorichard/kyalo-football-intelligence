@@ -4123,6 +4123,9 @@ def readiness(conn=Depends(db_connection)):
         "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
         # Subscriber saved-prediction history.
         "kfi_user_saved_predictions",
+        # Persistent model registry, experiment evidence and governance audit.
+        "kfi_data_provenance", "kfi_feature_snapshots", "kfi_model_experiments",
+        "kfi_model_registry", "kfi_model_registry_audit",
     ]
     rows = conn.execute(
         """SELECT table_name FROM information_schema.tables
