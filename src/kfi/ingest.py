@@ -21,8 +21,11 @@ def _validate_fixture_rows(rows):
     accepted, rejected = [], []
     for index, row in enumerate(rows):
         reason = None
+        if not isinstance(row, dict):
+            rejected.append({"row": index, "reason": "invalid_row_type"})
+            continue
         fixture_id = row.get("fixture_id")
-        if fixture_id is None or str(fixture_id).strip() == "":
+        if fixture_id is None or str(fixture_id).strip().lower() in {"", "nan", "none"}:
             reason = "missing_fixture_id"
         elif not row.get("date"):
             reason = "missing_fixture_date"
