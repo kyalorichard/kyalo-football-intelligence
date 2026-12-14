@@ -2008,7 +2008,7 @@ def public_match_intelligence(fixture_id: str, conn=Depends(db_connection)):
         if not team or team.casefold() not in team_names:
             continue
         source_url = str(event.get("source_url") or "").strip()
-        parsed = urlparse(source_url)
+        parsed = urlsplit(source_url)
         try:
             safe_port = parsed.port in (None, 443)
         except ValueError:
@@ -2168,7 +2168,7 @@ def admin_ai_entity_review(
     for row in rows:
         event = row["payload"] or {}
         source_url = event.get("source_url")
-        parsed = urlparse(str(source_url or ""))
+        parsed = urlsplit(str(source_url or ""))
         try:
             safe_port = parsed.port in (None, 443)
         except ValueError:
