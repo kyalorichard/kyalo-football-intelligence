@@ -4,8 +4,9 @@ from app.main import coverage
 
 
 class FakeConnection:
-    def __init__(self):
+    def __init__(self, latest_status="success"):
         self.calls = 0
+        self.latest_status = latest_status
 
     def execute(self, query):
         self.calls += 1
@@ -55,7 +56,7 @@ class FakeConnection:
         if self.calls == 5:
             return [{"source_urls": "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json", "fixtures": 40}]
         if self.calls == 7:
-            return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": "success", "latest_error": "Temporary upstream timeout",
+            return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": self.latest_status, "latest_error": "Simulated provider failure" if self.latest_status == "failed" else None,
                      "latest_details": {"dataset_outcomes": [
                          {"dataset_url": "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json", "status": "loaded", "fixtures": 40},
                          {"dataset_url": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json", "status": "missing", "fixtures": 0},
@@ -85,6 +86,8 @@ def test_coverage_reports_only_stored_catalogue_dimensions(monkeypatch):
     assert result["provider_health"][0]["failed_runs"] == 1
     assert result["provider_health"][0]["latest_status"] == "success"
     assert result["provider_health"][0]["freshness_status"] in {"fresh", "stale"}
+    assert result["provider_health"][0]["alert_status"] in {"healthy", "warning"}
+    assert "freshness_sla_hours" in result["provider_health"][0]
     assert result["missing_data"]["missing_season"] == 5
     assert result["catalogue_coverage_summary"] == {
         "provider": "openfootball",
@@ -116,3 +119,16 @@ def test_coverage_survives_invalid_catalogue_configuration(monkeypatch):
     assert result["catalogue_coverage"] == []
     assert result["catalogue_coverage_summary"]["expected_datasets"] == 0
     assert result["catalogue_coverage_summary"]["representation_pct"] is None
+
+
+
+def test_coverage_flags_latest_provider_failure_as_critical(monkeypatch):
+    monkeypatch.setenv("OPENFOOTBALL_DATASETS", "[]")
+    monkeypatch.setenv("KFI_PROVIDER_STALE_AFTER_HOURS", "999999")
+    monkeypatch.setenv("KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON", "{}")
+    result = coverage(conn=FakeConnection(latest_status="failed"))
+    provider = result["provider_health"][0]
+    assert provider["latest_status"] == "failed"
+    assert provider["alert_status"] == "critical"
+    assert "latest_run_failed" in provider["alert_reasons"]
+    assert provider["latest_error"] == "Simulated provider failure"
