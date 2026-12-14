@@ -535,6 +535,11 @@ def coverage(conn=Depends(db_connection)):
         "catalogue_configuration_status": "invalid" if catalogue_configuration_error else "valid",
         "catalogue_configuration_error": catalogue_configuration_error,
         "catalogue_coverage": catalogue_coverage,
+        "catalogue_status_counts": {
+            status: sum(1 for item in catalogue_coverage if item["status"] == status)
+            for status in ("loaded", "missing", "empty", "download_failed", "parse_failed",
+                           "represented", "no_fixture_records")
+        },
         "catalogue_coverage_summary": {
             "provider": "openfootball",
             "expected_datasets": len(catalogue_coverage),
