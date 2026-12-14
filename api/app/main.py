@@ -1144,12 +1144,30 @@ def prediction_backtest(
             season_holdout_backtest, walk_forward_market_backtest,
         )
         from src.kfi.ai_intelligence import (
-            evaluate_market_walk_forward, evaluate_market_season_holdout,\n            evaluate_market_three_way_calibration,
+            evaluate_market_walk_forward, evaluate_market_season_holdout,
+            evaluate_market_three_way_calibration,
         )
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
 
     frame = pd.DataFrame(usable)
+    if evaluation == "market_calibrated_holdout":
+        research = evaluate_market_three_way_calibration(
+            frame,
+            minimum_train_rows=max(20, minimum_train),
+            minimum_calibration_rows=max(20, minimum_train),
+            minimum_test_rows=max(2, min(max_test, 40)),
+        )
+        return {
+            "available": research.get("status") == "research_only",
+            "evaluation": evaluation,
+            "message": research.get("note") or research.get("reason") or research.get("status", "No eligible calibration evaluation."),
+            **research,
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+        }
+
     if evaluation in {"market_expanding", "market_season_holdout"}:
         if evaluation == "market_expanding":
             research = evaluate_market_walk_forward(
