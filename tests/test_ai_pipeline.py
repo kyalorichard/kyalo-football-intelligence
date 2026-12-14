@@ -86,3 +86,56 @@ def test_publication_timestamp_normalizes_atom_offsets_and_preserves_unknown_tim
     assert _publication_timestamp("2026-12-14T08:00:00+03:00") == "2026-12-14T05:00:00+00:00"
     assert _publication_timestamp("2026-12-14T08:00:00") is None
     assert _publication_timestamp(None) is None
+
+
+def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
+    monkeypatch.setenv("KFI_NEWS_ENRICHMENT_ENABLED", "true")
+    monkeypatch.delenv("KFI_ML_RESEARCH_ENABLED", raising=False)
+    item = {
+        "record_key": "evidence-1",
+        "source_url": "https://news.example.org/rss",
+        "article_url": "https://news.example.org/story/1",
+        "title": "Team A update",
+        "evidence": "Team A reports a player is unavailable.",
+        "published_at_source": "Sun, 14 Dec 2026 08:00:00 GMT",
+        "published_at_utc": "2026-12-14T08:00:00+00:00",
+        "retrieved_at_utc": "2026-12-14T08:05:00+00:00",
+    }
+    monkeypatch.setattr(ai_pipeline, "fetch_permitted_news_feeds", lambda: {
+        "status": "success", "errors": [], "items": [item],
+    })
+    monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda evidence, match: {
+        "status": "ok", "model": "test-model",
+        "usage": {"input_tokens": 120, "output_tokens": 40, "total_tokens": 160},
+        "latency_ms": 250.0,
+        "events": [{
+            "event_type": "injury", "team": "Team A", "person": "Player A",
+            "effective_date": None, "evidence": "Player unavailable.",
+            "source_url": None, "confidence": 0.8,
+        }],
+    })
+    persisted = {}
+
+    def capture(table, records):
+        persisted[table] = records
+        return len(records)
+
+    monkeypatch.setattr(ai_pipeline, "_persist_ai_records", capture)
+
+    result = ai_pipeline.run_ai_intelligence_cycle()
+
+    assert result["production_model_unchanged"] is True
+    assert result["news"]["events_extracted"] == 1
+    assert result["news"]["token_usage"] == {
+        "input_tokens": 120, "output_tokens": 40, "total_tokens": 160,
+    }
+    assert result["news"]["latency_ms_average"] == 250.0
+    assert result["news"]["source_link_coverage_pct"] == 100.0
+    evidence = persisted["kfi_ai_news_evidence"][0]
+    event = persisted["kfi_ai_events"][0]
+    assert evidence["published_at_utc"] == item["published_at_utc"]
+    assert evidence["extraction_status"] == "ok"
+    assert evidence["extraction_usage"]["total_tokens"] == 160
+    assert event["published_at_utc"] == item["published_at_utc"]
+    assert event["retrieved_at_utc"] == item["retrieved_at_utc"]
+    assert event["source_url"] == item["article_url"]
