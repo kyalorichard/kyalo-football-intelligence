@@ -320,3 +320,10 @@ A module is complete only when:
 - Artifacts are capped at 20 MiB and are listed as metadata; the binary is never returned by the listing API.
 - Staging is not serving activation. Production forecast generation continues to use the existing `predict_match` engine. The next integration step is a market-specific ONNX inference adapter, explicit serving-pointer activation, and serving rollback with end-to-end inference tests.
 - Migration 020 must be applied to the target database before artifact endpoints are operational.
+
+
+## 10. Integrated milestone M6 — Production Intelligence and Platform Readiness
+
+The integrated roadmap now groups the remaining major platform work into one acceptance milestone across seven workstreams: data completeness and source intelligence; feature store and predictive models; GPT and Match Centre intelligence; model artifact serving and governance; automated operations and monitoring; frontend and administrator integration; and integrated verification/release readiness.
+
+M6 is accepted as a whole, not as a series of small user approval batches. Implementation may use multiple code commits on the single `development` branch. Existing production forecasts remain unchanged until explicit artifact activation gates pass. No automatic merge to `main`, production deployment or enabling live payments is included. See `docs/KFI_INTEGRATED_IMPLEMENTATION_ROADMAP.md` for workstream deliverables, hard safety gates and definition of done.
