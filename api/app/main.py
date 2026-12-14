@@ -357,6 +357,20 @@ def coverage(conn=Depends(db_connection)):
                FROM kfi_provider_runs
                GROUP BY provider ORDER BY provider"""
         ).fetchall()
+    missing_data = conn.execute(
+        """SELECT COUNT(*) AS fixtures,
+                  COUNT(*) FILTER (WHERE NULLIF(payload->>'season', '') IS NULL) AS missing_season,
+                  COUNT(*) FILTER (WHERE NULLIF(payload->>'country', '') IS NULL) AS missing_country,
+                  COUNT(*) FILTER (WHERE COALESCE(NULLIF(payload->>'league', ''),
+                                                  NULLIF(payload->>'competition', '')) IS NULL) AS missing_competition,
+                  COUNT(*) FILTER (WHERE NULLIF(payload->>'home_team', '') IS NULL) AS missing_home_team,
+                  COUNT(*) FILTER (WHERE NULLIF(payload->>'away_team', '') IS NULL) AS missing_away_team,
+                  COUNT(*) FILTER (WHERE NULLIF(payload->>'date', '') IS NULL
+                                    AND NULLIF(payload->>'fixture_date', '') IS NULL) AS missing_date,
+                  COUNT(*) FILTER (WHERE NULLIF(payload->>'data_source', '') IS NULL
+                                    AND NULLIF(payload->>'data_sources', '') IS NULL) AS missing_source
+           FROM kfi_fixtures"""
+    ).fetchone()
     source_rows = conn.execute(
         """SELECT source, COUNT(*) AS fixtures
            FROM kfi_fixtures
@@ -366,6 +380,24 @@ def coverage(conn=Depends(db_connection)):
            )) AS source_rows(source)
            GROUP BY source ORDER BY fixtures DESC, source"""
     ).fetchall()
+    stale_after_hours = max(1.0, float(os.getenv("KFI_PROVIDER_STALE_AFTER_HOURS", "36")))
+    now_utc = datetime.now(timezone.utc)
+    provider_health = []
+    for row in provider_rows:
+        last_finished = row["last_finished_at"]
+        if last_finished and last_finished.tzinfo is None:
+            last_finished = last_finished.replace(tzinfo=timezone.utc)
+        age_hours = ((now_utc - last_finished).total_seconds() / 3600) if last_finished else None
+        provider_health.append({
+            "provider": row["provider"], "runs": int(row["runs"]),
+            "successful_runs": int(row["successful_runs"]),
+            "partial_runs": int(row["partial_runs"]), "failed_runs": int(row["failed_runs"]),
+            "last_finished_at": last_finished.isoformat() if last_finished else None,
+            "latest_status": row["latest_status"], "latest_error": row["latest_error"],
+            "age_hours": round(age_hours, 1) if age_hours is not None else None,
+            "freshness_status": ("unknown" if age_hours is None else
+                                 "stale" if age_hours > stale_after_hours else "fresh"),
+        })
     return {
         "summary": {
             "fixtures": int(summary["fixtures"] or 0),
@@ -396,16 +428,10 @@ def coverage(conn=Depends(db_connection)):
              "season": row["season"], "fixtures": int(row["fixtures"])}
             for row in season_rows
         ],
-        "provider_health": [
-            {"provider": row["provider"], "runs": int(row["runs"]),
-             "successful_runs": int(row["successful_runs"]),
-             "partial_runs": int(row["partial_runs"]), "failed_runs": int(row["failed_runs"]),
-             "last_finished_at": row["last_finished_at"].isoformat()
-                 if row["last_finished_at"] else None,
-             "latest_status": row["latest_status"], "latest_error": row["latest_error"]}
-            for row in provider_rows
-        ],
+        "provider_health": provider_health,
         "provider_health_available": bool(provider_table and provider_table.get("table_name")),
+        "provider_freshness_threshold_hours": stale_after_hours,
+        "missing_data": {key: int(value or 0) for key, value in missing_data.items()},
         "coverage_note": "Counts describe records currently stored in KFI. They do not represent all competitions available worldwide or prove provider uptime."
     }
 
