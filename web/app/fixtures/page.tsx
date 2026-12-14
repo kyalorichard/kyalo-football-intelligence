@@ -42,8 +42,8 @@ function localDate(date: Date) {
 export default function FixturesPage() {
   const [items, setItems] = useState<Fixture[]>([]);
   const [facets, setFacets] = useState<Facet[]>([]);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [dateFrom, setDateFrom] = useState(() => localDate(new Date()));
+  const [dateTo, setDateTo] = useState(() => { const end = new Date(); end.setDate(end.getDate() + 14); return localDate(end); });
   const [competition, setCompetition] = useState("");
   const [country, setCountry] = useState("");
   const [season, setSeason] = useState("");
@@ -56,12 +56,6 @@ export default function FixturesPage() {
   const [total, setTotal] = useState(0);
 
   useEffect(() => {
-    const today = new Date();
-    const end = new Date(today);
-    end.setDate(end.getDate() + 14);
-    setDateFrom(localDate(today));
-    setDateTo(localDate(end));
-
     const base = apiBase();
     if (!base) return;
     fetch(`${base}/v1/competitions`, { cache: "no-store" })
@@ -119,7 +113,7 @@ export default function FixturesPage() {
   }
 
   useEffect(() => {
-    if (dateFrom && dateTo) void search(undefined, 0);
+    void search(undefined, 0);
     // Date changes deliberately reset pagination and re-run the current filters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateFrom, dateTo]);
