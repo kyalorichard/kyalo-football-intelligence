@@ -1,4 +1,4 @@
-from app.main import UserContext, admin_ai_entity_review
+from fastapi import HTTPException\nimport pytest\n\nfrom app.main import AITeamAliasCreate, UserContext, admin_ai_entity_review, admin_create_ai_team_alias
 
 
 class AIEntityReviewConnection:
@@ -17,7 +17,9 @@ class AIEntityReviewConnection:
         return {"available": self.available}
 
     def fetchall(self):
-        return self.rows
+        if "FROM kfi_ai_events" in self.query:
+            return self.rows
+        return [{"team_name": "Manchester United", "identity_key": "team-1"}]
 
 
 def test_admin_ai_entity_review_returns_only_unresolved_events_and_safe_links():
@@ -65,3 +67,84 @@ def test_admin_ai_entity_review_handles_missing_event_table():
     )
 
     assert result == {"configured": False, "count": 0, "items": []}
+
+
+class AITeamAliasConnection:
+    def __init__(self, existing_alias=None, alias_table=True, event_table=True):
+        self.existing_alias = existing_alias
+        self.alias_table = alias_table
+        self.event_table = event_table
+        self.query = ""
+        self.params = None
+        self.calls = []
+        self.committed = False
+
+    def execute(self, query, params=None):
+        self.query = query
+        self.params = params
+        self.calls.append((query, params))
+        return self
+
+    def fetchone(self):
+        if "to_regclass" in self.query:
+            return {"available": self.alias_table if "kfi_ai_team_aliases" in str(self.params) else self.event_table}
+        if "SELECT team_identity_key FROM kfi_ai_team_aliases" in self.query:
+            return self.existing_alias
+        return None
+
+    def fetchall(self):
+        if "SELECT DISTINCT team_name" in self.query:
+            return [{"team_name": "Manchester United"}]
+        if "SELECT DISTINCT identity_key" in self.query:
+            return []
+        if "UPDATE kfi_ai_events" in self.query:
+            return [{"record_key": "event-1"}, {"record_key": "event-2"}]
+        return []
+
+    def commit(self):
+        self.committed = True
+
+
+def test_admin_can_create_alias_and_resolve_existing_evidence():
+    conn = AITeamAliasConnection()
+
+    result = admin_create_ai_team_alias(
+        AITeamAliasCreate(alias_name="Man Utd", team_identity_key="team-1"),
+        admin=UserContext(id="ops-alias", plan="operations_admin"),
+        conn=conn,
+    )
+
+    assert result["alias_key"] == "man utd"
+    assert result["canonical_team_name"] == "Manchester United"
+    assert result["events_resolved"] == 2
+    assert result["idempotent"] is False
+    assert conn.committed is True
+    assert any("INSERT INTO kfi_ai_team_aliases" in query for query, _ in conn.calls)
+    assert any("UPDATE kfi_ai_events" in query for query, _ in conn.calls)
+
+
+def test_admin_alias_create_is_idempotent_for_same_canonical_identity():
+    conn = AITeamAliasConnection(existing_alias={"team_identity_key": "team-1"})
+
+    result = admin_create_ai_team_alias(
+        AITeamAliasCreate(alias_name="Man Utd", team_identity_key="team-1"),
+        admin=UserContext(id="ops-alias", plan="operations_admin"),
+        conn=conn,
+    )
+
+    assert result["idempotent"] is True
+    assert result["events_resolved"] == 0
+    assert conn.committed is False
+
+
+def test_admin_alias_create_requires_migration_025():
+    conn = AITeamAliasConnection(alias_table=False)
+
+    with pytest.raises(HTTPException) as exc:
+        admin_create_ai_team_alias(
+            AITeamAliasCreate(alias_name="Man Utd", team_identity_key="team-1"),
+            admin=UserContext(id="ops-alias", plan="operations_admin"),
+            conn=conn,
+        )
+
+    assert exc.value.status_code == 503
