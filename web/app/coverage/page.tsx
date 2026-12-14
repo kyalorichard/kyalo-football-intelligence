@@ -17,9 +17,11 @@ type Country = { country: string; fixtures: number; competitions: number; season
 type Competition = { country: string; competition: string; fixtures: number; seasons: number; last_retrieval: string | null };
 type Source = { source: string; fixtures: number };
 type SeasonCoverage = { country: string; competition: string; season: string; fixtures: number };
+type CatalogueDataset = { season: string; competition_code: string; dataset_url: string; fixtures: number; status: "represented" | "no_fixture_records" };
+type CatalogueCoverageSummary = { provider: string; expected_datasets: number; represented_datasets: number; datasets_without_fixture_records: number; representation_pct: number | null };
 type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_status: "fresh" | "stale" | "unknown" };
 type MissingData = { fixtures: number; missing_season: number; missing_country: number; missing_competition: number; missing_home_team: number; missing_away_team: number; missing_date: number; missing_source: number };
-type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
+type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_coverage_note: string; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const number = (value: number) => value.toLocaleString();
@@ -126,6 +128,24 @@ export default function CoveragePage() {
         {countries.length === 0 ? <p className="coverageMuted">No country information is currently stored.</p> :
           <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Country</th><th>Fixtures</th><th>Competitions</th><th>Seasons</th></tr></thead><tbody>
             {countries.map((item) => <tr key={item.country}><td>{item.country}</td><td>{number(item.fixtures)}</td><td>{number(item.competitions)}</td><td>{number(item.seasons)}</td></tr>)}
+          </tbody></table></div>}
+      </section>
+
+      <section className="coveragePanel">
+        <div className="coveragePanelHead"><div><div className="eyebrow">HISTORICAL CATALOGUE AUDIT</div><h3>Expected season datasets</h3></div><span className="coverageMuted">{number(data.catalogue_coverage_summary.represented_datasets)} / {number(data.catalogue_coverage_summary.expected_datasets)} represented</span></div>
+        <div className="coverageFreshness">
+          <div><small>Configured datasets</small><strong>{number(data.catalogue_coverage_summary.expected_datasets)}</strong></div>
+          <div><small>With stored fixture records</small><strong>{number(data.catalogue_coverage_summary.represented_datasets)}</strong></div>
+          <div><small>Without stored fixture records</small><strong>{number(data.catalogue_coverage_summary.datasets_without_fixture_records)}</strong></div>
+          <div><small>Dataset representation</small><strong>{data.catalogue_coverage_summary.representation_pct === null ? "—" : `${data.catalogue_coverage_summary.representation_pct.toFixed(1)}%`}</strong></div>
+        </div>
+        <p className="coverageMuted">{data.catalogue_coverage_note}</p>
+        {data.catalogue_coverage.length === 0 ? <p className="coverageMuted">No expected OpenFootball datasets are configured.</p> :
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Season</th><th>Dataset</th><th>Stored fixtures</th><th>Representation</th></tr></thead><tbody>
+            {data.catalogue_coverage.map((dataset) => <tr key={dataset.dataset_url}>
+              <td>{dataset.season}</td><td>{dataset.competition_code}</td><td>{number(dataset.fixtures)}</td>
+              <td>{dataset.status === "represented" ? "Represented" : "No stored fixture records"}</td>
+            </tr>)}
           </tbody></table></div>}
       </section>
 
