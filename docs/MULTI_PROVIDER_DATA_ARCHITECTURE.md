@@ -151,3 +151,8 @@ The staging-only batch writer is `api/scripts/build_feature_snapshots.py`. It re
 ### Structured outcomes in resumable recovery campaigns
 
 Recovery now consumes the exact per-dataset outcome emitted by the OpenFootball adapter instead of treating every non-throwing import as a successful dataset. Checkpoints distinguish loaded, missing, empty, download-failed and parse-failed outcomes. Missing and empty datasets are terminal coverage gaps; download and parse failures remain retryable on resume. The campaign continues across the selected inventory so one failing competition does not prevent later datasets from being assessed. Migration 019 extends the checkpoint status constraint; apply it to staging before using the updated recovery CLI. A dataset with no matching or ambiguous provider outcome is marked failed rather than guessed.
+
+
+### Administrator score-conflict review
+
+The operations administrator's existing identity-review panel now includes a read-only queue of merged fixtures marked `score_conflict`. It exposes fixture identity, conflicting score observations and a redacted evidence subset (provider, source identifier/hash, status, score and kickoff precision). Raw source URLs and raw provider payloads are not returned. The queue is limited to 40 recent samples and does not adjudicate or overwrite results; corrections remain a separately audited manual governance action.
