@@ -2572,6 +2572,175 @@ def admin_audit_log(
     return {"items": [dict(row) for row in rows]}
 
 
+
+class WatchlistItemRequest(BaseModel):
+    entity_type: str
+    entity_key: str
+    entity_label: str
+    metadata: dict = {}
+
+
+class AlertPreferencesRequest(BaseModel):
+    match_kickoff: bool | None = None
+    match_status: bool | None = None
+    prediction_updates: bool | None = None
+    settlement_updates: bool | None = None
+    in_app_enabled: bool | None = None
+    email_enabled: bool | None = None
+    quiet_hours_enabled: bool | None = None
+    quiet_hours_start: str | None = None
+    quiet_hours_end: str | None = None
+    timezone: str | None = None
+
+
+@app.get("/v1/account/watchlist")
+def get_watchlist(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    rows = conn.execute(
+        """SELECT id, entity_type, entity_key, entity_label, metadata, created_at, updated_at
+           FROM kfi_user_watchlist WHERE user_id = %s
+           ORDER BY entity_type, entity_label""",
+        (user.id,),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "count": len(rows)}
+
+
+@app.post("/v1/account/watchlist", status_code=201)
+def save_watchlist_item(
+    request: WatchlistItemRequest,
+    user: UserContext = Depends(current_user),
+    conn=Depends(db_connection),
+):
+    entity_type = request.entity_type.strip().lower()
+    entity_key = request.entity_key.strip()
+    entity_label = request.entity_label.strip()
+    if entity_type not in {"team", "competition"}:
+        raise HTTPException(status_code=422, detail="entity_type must be team or competition.")
+    if not entity_key or len(entity_key) > 160 or not entity_label or len(entity_label) > 160:
+        raise HTTPException(status_code=422, detail="Entity key and label must contain 1 to 160 characters.")
+    if len(request.metadata) > 20:
+        raise HTTPException(status_code=422, detail="Watchlist metadata may contain at most 20 fields.")
+    row = conn.execute(
+        """INSERT INTO kfi_user_watchlist
+           (user_id, entity_type, entity_key, entity_label, metadata)
+           VALUES (%s, %s, %s, %s, %s::jsonb)
+           ON CONFLICT (user_id, entity_type, entity_key)
+           DO UPDATE SET entity_label = EXCLUDED.entity_label,
+                         metadata = EXCLUDED.metadata, updated_at = NOW()
+           RETURNING id, entity_type, entity_key, entity_label, metadata, created_at, updated_at""",
+        (user.id, entity_type, entity_key, entity_label, json.dumps(request.metadata)),
+    ).fetchone()
+    conn.commit()
+    return dict(row)
+
+
+@app.delete("/v1/account/watchlist/{entity_type}/{entity_key}")
+def delete_watchlist_item(
+    entity_type: str, entity_key: str,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    if entity_type not in {"team", "competition"}:
+        raise HTTPException(status_code=422, detail="entity_type must be team or competition.")
+    row = conn.execute(
+        """DELETE FROM kfi_user_watchlist
+           WHERE user_id = %s AND entity_type = %s AND entity_key = %s
+           RETURNING id""",
+        (user.id, entity_type, entity_key),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Saved item not found.")
+    conn.commit()
+    return {"deleted": True}
+
+
+@app.get("/v1/account/alert-preferences")
+def get_alert_preferences(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
+    row = conn.execute(
+        """SELECT match_kickoff, match_status, prediction_updates, settlement_updates,
+                  in_app_enabled, email_enabled, quiet_hours_enabled,
+                  quiet_hours_start, quiet_hours_end, timezone, updated_at
+           FROM kfi_user_alert_preferences WHERE user_id = %s""",
+        (user.id,),
+    ).fetchone()
+    if not row:
+        return {
+            "match_kickoff": True, "match_status": True, "prediction_updates": True,
+            "settlement_updates": True, "in_app_enabled": True, "email_enabled": False,
+            "quiet_hours_enabled": False, "quiet_hours_start": None,
+            "quiet_hours_end": None, "timezone": "UTC",
+        }
+    return dict(row)
+
+
+@app.patch("/v1/account/alert-preferences")
+def update_alert_preferences(
+    request: AlertPreferencesRequest,
+    user: UserContext = Depends(current_user), conn=Depends(db_connection),
+):
+    changes = request.model_dump(exclude_unset=True)
+    allowed = {
+        "match_kickoff", "match_status", "prediction_updates", "settlement_updates",
+        "in_app_enabled", "email_enabled", "quiet_hours_enabled",
+        "quiet_hours_start", "quiet_hours_end", "timezone",
+    }
+    if not changes or set(changes) - allowed:
+        raise HTTPException(status_code=422, detail="Provide at least one supported alert preference.")
+    for key in ("quiet_hours_start", "quiet_hours_end"):
+        value = changes.get(key)
+        if value is not None:
+            try:
+                datetime.strptime(value, "%H:%M")
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=f"{key} must use HH:MM format.") from exc
+    if "timezone" in changes and (not changes["timezone"] or len(changes["timezone"]) > 80):
+        raise HTTPException(status_code=422, detail="timezone must contain 1 to 80 characters.")
+    columns = [
+        "match_kickoff", "match_status", "prediction_updates", "settlement_updates",
+        "in_app_enabled", "email_enabled", "quiet_hours_enabled",
+        "quiet_hours_start", "quiet_hours_end", "timezone",
+    ]
+    defaults = {
+        "match_kickoff": True, "match_status": True, "prediction_updates": True,
+        "settlement_updates": True, "in_app_enabled": True, "email_enabled": False,
+        "quiet_hours_enabled": False, "quiet_hours_start": None,
+        "quiet_hours_end": None, "timezone": "UTC",
+    }
+    current = conn.execute(
+        "SELECT * FROM kfi_user_alert_preferences WHERE user_id = %s",
+        (user.id,),
+    ).fetchone()
+    merged = {key: (current[key] if current else defaults[key]) for key in columns}
+    merged.update(changes)
+    if merged["quiet_hours_enabled"] and (
+        not merged["quiet_hours_start"] or not merged["quiet_hours_end"]
+    ):
+        raise HTTPException(status_code=422, detail="Quiet hours require both start and end times.")
+    values = [merged[key] for key in columns]
+    row = conn.execute(
+        """INSERT INTO kfi_user_alert_preferences
+           (user_id, match_kickoff, match_status, prediction_updates, settlement_updates,
+            in_app_enabled, email_enabled, quiet_hours_enabled, quiet_hours_start,
+            quiet_hours_end, timezone)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (user_id) DO UPDATE SET
+             match_kickoff = EXCLUDED.match_kickoff,
+             match_status = EXCLUDED.match_status,
+             prediction_updates = EXCLUDED.prediction_updates,
+             settlement_updates = EXCLUDED.settlement_updates,
+             in_app_enabled = EXCLUDED.in_app_enabled,
+             email_enabled = EXCLUDED.email_enabled,
+             quiet_hours_enabled = EXCLUDED.quiet_hours_enabled,
+             quiet_hours_start = EXCLUDED.quiet_hours_start,
+             quiet_hours_end = EXCLUDED.quiet_hours_end,
+             timezone = EXCLUDED.timezone, updated_at = NOW()
+           RETURNING match_kickoff, match_status, prediction_updates, settlement_updates,
+             in_app_enabled, email_enabled, quiet_hours_enabled, quiet_hours_start,
+             quiet_hours_end, timezone, updated_at""",
+        (user.id, *values),
+    ).fetchone()
+    conn.commit()
+    return dict(row)
+
+
 @app.get("/v1/account")
 def account(user: UserContext = Depends(current_user), conn=Depends(db_connection)):
     """Return only the authenticated customer's membership and payment history."""
