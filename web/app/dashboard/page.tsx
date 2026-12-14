@@ -46,7 +46,7 @@ export default function DashboardPage() {
         window.location.assign("/login");
         return;
       }
-      const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+      const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
       if (!base) throw new Error("The KFI data API has not been configured.");
 
       const responses = await Promise.allSettled([
