@@ -7,6 +7,9 @@ from .providers import get_configured_providers, OpenFootballClient, FootballDat
 from .storage import save_fixtures, save_stats
 from .operations import record_provider_run
 import time
+import uuid
+import hashlib
+import json
 
 _LAST_CATALOG_REPORT = {}
 
@@ -111,13 +114,53 @@ def _merge_fixture(existing, incoming):
 
     sources = set()
     urls = set()
+    provenance = {}
     for row in (existing, incoming):
+        for item in row.get("_kfi_source_provenance", []) or []:
+            if isinstance(item, dict):
+                key = (item.get("provider_id"), item.get("source_id"), item.get("source_payload_hash"))
+                provenance[key] = item
         sources.update(x for x in str(row.get("data_sources") or row.get("data_source") or "").split(";") if x and x != "nan")
         urls.update(x for x in str(row.get("source_urls") or row.get("source_url") or "").split(";") if x and x != "nan")
     merged["data_sources"] = ";".join(sorted(sources))
     merged["source_urls"] = ";".join(sorted(urls))
+    if provenance:
+        merged["_kfi_source_provenance"] = list(provenance.values())
     return merged
 
+
+
+def _attach_source_provenance(row, retrieved_at: str, run_id: str):
+    """Attach source-level evidence metadata to a fixture payload.
+
+    Provider adapters supply hashes of their source match objects. Unknown
+    adapters are explicitly marked as normalized-record hashes.
+    """
+    source = str(row.get("data_source") or row.get("data_sources") or "unknown")
+    source_id = str(row.get("source_id") or row.get("source_url") or row.get("fixture_id"))
+    digest = row.get("source_payload_hash")
+    hash_basis = row.get("source_hash_basis")
+    if not digest:
+        normalized = {key: value for key, value in row.items()
+                      if key not in {"_kfi_source_provenance", "source_payload_hash"}}
+        digest = hashlib.sha256(
+            json.dumps(normalized, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
+        hash_basis = "normalized_provider_record"
+    entry = {
+        "provider_id": source, "source_id": source_id,
+        "source_payload_hash": str(digest),
+        "hash_basis": hash_basis or "normalized_provider_record",
+        "retrieved_at": retrieved_at,
+        "licence_ref": row.get("source_licence_ref") or f"provider-terms:{source}",
+        "run_id": run_id, "canonical_fixture_id": str(row.get("fixture_id")),
+    }
+    existing = row.get("_kfi_source_provenance") or []
+    by_key = {(item.get("provider_id"), item.get("source_id"), item.get("source_payload_hash")): item
+              for item in existing if isinstance(item, dict)}
+    by_key[(entry["provider_id"], entry["source_id"], entry["source_payload_hash"])] = entry
+    row["_kfi_source_provenance"] = list(by_key.values())
+    return row
 
 def _add_fixture(target, row):
     key = row.get("match_key") or f"fixture:{row['fixture_id']}"
@@ -136,6 +179,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
     date_from = (today - timedelta(days=5)).isoformat()
     date_to = (today + timedelta(days=5)).isoformat()
     combined, errors, successful_sources, provider_reports = {}, [], [], []
+    run_id = str(uuid.uuid4())
     for client in clients:
         provider_started = datetime.now(dt_timezone.utc)
         monotonic_started = time.monotonic()
@@ -159,6 +203,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
             retrieved_at = datetime.now(dt_timezone.utc).isoformat()
             for row in rows:
                 row.setdefault("retrieved_at_utc", retrieved_at)
+                _attach_source_provenance(row, retrieved_at, run_id)
                 _add_fixture(combined, row)
             successful_sources.append(client.source_name)
             provider_count = len(rows)
@@ -265,6 +310,7 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi", *, skip_sources=None):
         return 0
     combined, errors = {}, []
     successful_sources = []
+    run_id = str(uuid.uuid4())
     for client in clients:
         provider_started = datetime.now(dt_timezone.utc)
         monotonic_started = time.monotonic()
