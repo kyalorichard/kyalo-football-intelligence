@@ -156,3 +156,8 @@ Recovery now consumes the exact per-dataset outcome emitted by the OpenFootball 
 ### Administrator score-conflict review
 
 The operations administrator's existing identity-review panel now includes a read-only queue of merged fixtures marked `score_conflict`. It exposes fixture identity, conflicting score observations and a redacted evidence subset (provider, source identifier/hash, status, score and kickoff precision). Raw source URLs and raw provider payloads are not returned. The queue is limited to 40 recent samples and does not adjudicate or overwrite results; corrections remain a separately audited manual governance action.
+
+
+### Governed result adjudication (migration 020)
+
+Operations administrators can record a manual result decision only for a fixture currently flagged `score_conflict`. The decision requires a result status, bounded non-negative score and documented rationale. The service snapshots a redacted set of provider observations (provider, source identifier/hash, status, score, date and kickoff precision), writes an append-only row to `kfi_fixture_adjudications`, and records the action in `kfi_admin_audit_log`. It does not rewrite `kfi_fixtures`, prediction-ledger outcomes, or historical evaluation data. A current decision can be withdrawn only with a documented reason; withdrawal retains the original decision and permits a replacement. A partial unique index allows at most one current adjudication per fixture. Apply migration 020 before enabling the administrator controls.
