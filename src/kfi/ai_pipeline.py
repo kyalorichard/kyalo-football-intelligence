@@ -199,10 +199,16 @@ def _resolve_event_team(team_name: str, known_teams: dict[str, set[tuple[str, st
     matches = known_teams.get(key, set()) if key else set()
     if len(matches) == 1:
         canonical_name, identity_key = next(iter(matches))
+        if identity_key:
+            return {
+                "entity_resolution_status": "exact_name_match",
+                "canonical_team_name": canonical_name,
+                "canonical_team_identity_key": identity_key,
+            }
         return {
-            "entity_resolution_status": "exact_name_match",
-            "canonical_team_name": canonical_name,
-            "canonical_team_identity_key": identity_key,
+            "entity_resolution_status": "needs_review",
+            "canonical_team_name": None,
+            "canonical_team_identity_key": None,
         }
     if len(matches) > 1:
         return {
