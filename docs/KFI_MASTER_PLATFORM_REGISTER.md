@@ -146,7 +146,7 @@ Repository migrations currently present:
 14. `014_pending_alerts_quiet_hours.sql`
 15. `015_user_saved_prediction_history.sql`
 
-**Release gate:** compare the deployed database against all 11 migrations. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
+**Release gate:** compare the deployed database against all 15 migrations (001–015). The API readiness probe now also requires the watchlist, alert-preference, alert-worker state, deferred-alert and saved-prediction tables introduced in migrations 012–015. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
 ## 7. CI, deployment and operations register
 
@@ -178,10 +178,12 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P0 — Integration and release safety
 - [ ] Establish a single source of truth for branch and PR history.
 - [ ] Map frontend pages to API contracts and access rules.
-- [ ] Verify migrations 001–015 against the connected database.
+- [ ] Verify migrations 001–015 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
 - [ ] Confirm public/premium/admin data boundaries with regression tests.
 - [ ] Reconcile README and deployment documentation with the current architecture.
 - [ ] Confirm latest CI and deployment status for exact commits.
+- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–015 migration sequence.
+- [x] Extend API readiness to fail closed when migration 012–015 customer workflow tables are missing; add regression coverage.
 
 ### P1 — Data and prediction reliability
 - [x] Season-by-competition coverage matrix and actual season count display implemented in API and Coverage page; CI and live-catalogue validation pending.
