@@ -5,7 +5,8 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from kfi.feature_store import (audit_feature_snapshot, build_fixture_feature_snapshot,\n                               persist_feature_snapshot, summarize_feature_snapshot_audits)
+from kfi.feature_store import (audit_feature_snapshot, build_fixture_feature_snapshot,
+                               persist_feature_snapshot, summarize_feature_snapshot_audits)
 from kfi.prediction_pipeline import _prediction_feature_evidence
 
 
