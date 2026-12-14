@@ -12,7 +12,8 @@ type Payment = { id: string; user_id: string; tx_ref: string; plan: string; prov
 type Campaign = { id: string; name: string; advertiser: string | null; placement: string; format: string; headline: string; body?: string | null; creative_url?: string | null; destination_url?: string | null; status: string; starts_at: string | null; ends_at: string | null; impressions: number; clicks: number; budget_minor: number | null; currency: string };
 type Service = { id: string; service_key: string; name: string; description: string | null; access_level: string; status: string; category: string };
 type Customer = { user_id: string; subscription_records: number; paid_orders: number; lifetime_paid_minor: number; currency: string | null; latest_plan: string | null; latest_subscription_status: string | null; first_seen_at: string; last_seen_at: string };
-type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };\ntype AdminUser = { user_id: string; role: string; status: string; created_at: string; created_by: string | null };
+type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };
+type AdminUser = { user_id: string; role: string; status: string; created_at: string; created_by: string | null };
 
 const tabs: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" }, { id: "operations", label: "Platform operations" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "users", label: "Admin users" }, { id: "subscriptions", label: "Subscriptions" },
@@ -26,7 +27,10 @@ export default function AdminPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [operations, setOperations] = useState<any>(null);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
-  const [customers, setCustomers] = useState<Customer[]>([]);\n  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);\n  const [newAdminUserId, setNewAdminUserId] = useState("");\n  const [newAdminRole, setNewAdminRole] = useState("operations_admin");
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [newAdminUserId, setNewAdminUserId] = useState("");
+  const [newAdminRole, setNewAdminRole] = useState("operations_admin");
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -93,7 +97,8 @@ export default function AdminPage() {
         add("footballIntegrity", "/v1/admin/football-integrity");
         add("modelIntelligence", "/v1/admin/model-intelligence");
       }
-      if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");\n      if (role === "super_admin") add("adminUsers", "/v1/admin/users");
+      if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
+      if (role === "super_admin") add("adminUsers", "/v1/admin/users");
       if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
       if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
       if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
@@ -301,7 +306,8 @@ export default function AdminPage() {
     (item.id === "analytics" && ["super_admin","finance_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "requests" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "reconciliation" && ["super_admin","finance_admin"].includes(summary?.role ?? "")) ||
-    (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||\n    (item.id === "users" && summary?.role === "super_admin") ||
+    (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "users" && summary?.role === "super_admin") ||
     (item.id === "subscriptions" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "payments" && ["super_admin","finance_admin","support_admin"].includes(summary?.role ?? "")) ||
     (["adverts","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
