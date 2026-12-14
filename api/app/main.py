@@ -2052,7 +2052,8 @@ def admin_model_intelligence(
                 ).split(",") if item.strip()
             ],
             "custom_dataset_urls_configured": bool(os.getenv("OPENFOOTBALL_DATASETS", "").strip()),
-            "full_catalogue_refresh_enabled": os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"},
+            "full_catalogue_refresh_enabled": (os.getenv("REFRESH_FULL_CATALOGUE", "false").strip().lower() in {"1", "true", "yes"}) and (os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"}),
+            "historical_backfill_authorized": os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"},
         },
         "model_diagnostics": diagnostics,
         "model_diagnostics_status": diagnostics_status,
