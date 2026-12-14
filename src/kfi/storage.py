@@ -257,21 +257,22 @@ def _save_fixture_rows_postgres_once(incoming):
                 record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
             cur.execute(
-                """SELECT payload FROM kfi_fixtures
+                """SELECT record_key, payload FROM kfi_fixtures
                    WHERE record_key = ANY(%s)
                       OR (payload->>'match_key') = ANY(%s)
                       OR (payload->>'match_key') = ANY(%s)""",
                 (fixture_ids, match_keys, legacy_match_keys),
             )
-            existing = pd.DataFrame([row[0] for row in cur.fetchall()])
+            existing_rows = cur.fetchall()
+            existing_record_keys = [row[0] for row in existing_rows]
+            existing = pd.DataFrame([row[1] for row in existing_rows])
             merged = _merge_fixture_frames(existing, incoming)
             records = merged.astype(object).where(pd.notna(merged), None).to_dict(orient="records")
 
-            obsolete_keys = sorted(set(match_keys + legacy_match_keys))
-            if obsolete_keys:
+            if existing_record_keys:
                 cur.execute(
-                    "DELETE FROM kfi_fixtures WHERE payload->>'match_key' = ANY(%s)",
-                    (obsolete_keys,),
+                    "DELETE FROM kfi_fixtures WHERE record_key = ANY(%s)",
+                    (existing_record_keys,),
                 )
             values = []
             for record in records:
