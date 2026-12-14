@@ -2129,6 +2129,7 @@ def admin_ai_intelligence(
         ],
         "sources": sources,
         "persistence": {"tables": table_state, **counts},
+        "news_observability": news_observability,
         "latest_model_run": latest_model_run,
         "automation": {
             "news_enrichment_enabled": os.getenv("KFI_NEWS_ENRICHMENT_ENABLED", "").strip().lower() in {"1", "true", "yes"},
