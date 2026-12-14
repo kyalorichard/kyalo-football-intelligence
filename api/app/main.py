@@ -1953,6 +1953,79 @@ def admin_football_integrity(
 
 
 
+
+@app.get("/v1/matches/{fixture_id}/intelligence")
+def public_match_intelligence(fixture_id: str, conn=Depends(db_connection)):
+    """Return stored, source-linked AI context for the named fixture.
+
+    This endpoint never calls an LLM at request time. It exposes only events
+    already extracted from explicitly allowlisted feeds, and only when the
+    extracted team matches one of the fixture participants.
+    """
+    from urllib.parse import urlparse
+
+    fixture_row = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id'=%s
+           ORDER BY updated_at DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture_row:
+        raise HTTPException(status_code=404, detail="Fixture not found.")
+    fixture = fixture_row["payload"]
+    team_names = {
+        str(fixture.get("home_team") or "").strip().casefold(),
+        str(fixture.get("away_team") or "").strip().casefold(),
+    } - {""}
+    table = conn.execute(
+        "SELECT to_regclass('public.kfi_ai_events') IS NOT NULL AS available"
+    ).fetchone()
+    if not table or not table["available"]:
+        return {
+            "fixture_id": fixture_id, "status": "not_configured",
+            "items": [], "count": 0,
+            "note": "No persisted source-linked AI event store is available.",
+        }
+    rows = conn.execute(
+        """SELECT payload FROM kfi_ai_events
+           ORDER BY updated_at DESC LIMIT 300"""
+    ).fetchall()
+    items = []
+    for row in rows:
+        event = row["payload"] or {}
+        team = str(event.get("team") or "").strip()
+        if not team or team.casefold() not in team_names:
+            continue
+        source_url = str(event.get("source_url") or "").strip()
+        parsed = urlparse(source_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            source_url = None
+        evidence = str(event.get("evidence") or "").strip()
+        if not evidence:
+            continue
+        items.append({
+            "event_type": event.get("event_type"),
+            "team": team,
+            "person": event.get("person"),
+            "effective_date": event.get("effective_date"),
+            "evidence": evidence[:600],
+            "source_url": source_url,
+            "confidence": event.get("confidence"),
+            "retrieved_at_utc": event.get("retrieved_at_utc"),
+            "extracted_at_utc": event.get("extracted_at_utc"),
+            "evidence_key": event.get("evidence_key"),
+            "status": "source_linked_extracted_context",
+        })
+        if len(items) >= 10:
+            break
+    return {
+        "fixture_id": fixture_id,
+        "status": "available" if items else "no_matching_evidence",
+        "items": items, "count": len(items),
+        "note": "Extracted context is not an independently verified injury or team-news report and is not used to generate the statistical forecast.",
+    }
+
+
 @app.get("/v1/admin/ai-intelligence")
 def admin_ai_intelligence(
     admin: UserContext = Depends(require_admin_roles("operations_admin")),
