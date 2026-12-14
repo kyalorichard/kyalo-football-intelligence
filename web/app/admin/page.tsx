@@ -5,17 +5,17 @@ import { supabaseBrowser } from "@/lib/supabase";
 import AdminCommercialPanels from "@/components/AdminCommercialPanels";
 import WorkspaceNav from "@/components/WorkspaceNav";
 
-type Tab = "overview" | "operations" | "analytics" | "customers" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
+type Tab = "overview" | "operations" | "analytics" | "customers" | "users" | "subscriptions" | "payments" | "requests" | "reconciliation" | "adverts" | "marketing" | "services" | "audit";
 type Summary = { role: string; currency: string; metrics: Record<string, number> };
 type Subscription = { id: string; user_id: string; plan: string; status: string; provider: string; amount_minor: number | null; currency: string | null; current_period_end: string | null; created_at: string };
 type Payment = { id: string; user_id: string; tx_ref: string; plan: string; provider: string; amount_minor: number; currency: string; status: string; payment_method: string | null; created_at: string; paid_at: string | null };
 type Campaign = { id: string; name: string; advertiser: string | null; placement: string; format: string; headline: string; body?: string | null; creative_url?: string | null; destination_url?: string | null; status: string; starts_at: string | null; ends_at: string | null; impressions: number; clicks: number; budget_minor: number | null; currency: string };
 type Service = { id: string; service_key: string; name: string; description: string | null; access_level: string; status: string; category: string };
 type Customer = { user_id: string; subscription_records: number; paid_orders: number; lifetime_paid_minor: number; currency: string | null; latest_plan: string | null; latest_subscription_status: string | null; first_seen_at: string; last_seen_at: string };
-type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };
+type Audit = { actor_user_id: string; action: string; entity_type: string; entity_id: string | null; created_at: string; details: Record<string, unknown> };\ntype AdminUser = { user_id: string; role: string; status: string; created_at: string; created_by: string | null };
 
 const tabs: { id: Tab; label: string }[] = [
-  { id: "overview", label: "Overview" }, { id: "operations", label: "Platform operations" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "subscriptions", label: "Subscriptions" },
+  { id: "overview", label: "Overview" }, { id: "operations", label: "Platform operations" }, { id: "analytics", label: "Analytics" }, { id: "customers", label: "Customers" }, { id: "users", label: "Admin users" }, { id: "subscriptions", label: "Subscriptions" },
   { id: "payments", label: "Payments" }, { id: "requests", label: "Requests" }, { id: "reconciliation", label: "Reconciliation" }, { id: "adverts", label: "Adverts" },
   { id: "marketing", label: "Marketing" }, { id: "services", label: "Services" }, { id: "audit", label: "Audit log" },
 ];
@@ -26,7 +26,7 @@ export default function AdminPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [operations, setOperations] = useState<any>(null);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);\n  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);\n  const [newAdminUserId, setNewAdminUserId] = useState("");\n  const [newAdminRole, setNewAdminRole] = useState("operations_admin");
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -93,7 +93,7 @@ export default function AdminPage() {
         add("footballIntegrity", "/v1/admin/football-integrity");
         add("modelIntelligence", "/v1/admin/model-intelligence");
       }
-      if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
+      if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");\n      if (role === "super_admin") add("adminUsers", "/v1/admin/users");
       if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
       if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
       if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
@@ -120,7 +120,7 @@ export default function AdminPage() {
         : "");
       setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
       setModelIntelligence(mapped.modelIntelligence ?? null);
-      setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
+      setCustomers(mapped.customers?.items ?? []); setAdminUsers(mapped.adminUsers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
       setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
@@ -164,6 +164,26 @@ export default function AdminPage() {
     const interval = window.setInterval(() => void refreshOperations(), 60_000);
     return () => { active = false; window.clearInterval(interval); };
   }, [request, token, tab]);
+
+  async function provisionAdminUser(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setError(""); setNotice("");
+    try {
+      await request("/v1/admin/users", { method: "POST", body: JSON.stringify({
+        user_id: newAdminUserId.trim(), role: newAdminRole, status: "active",
+      }) });
+      setNewAdminUserId(""); setNotice("Administrator role provisioned."); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not provision administrator."); }
+    finally { setSaving(false); }
+  }
+
+  async function updateAdminUser(item: AdminUser, changes: { role?: string; status?: string }) {
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request(`/v1/admin/users/${item.user_id}`, { method: "PATCH", body: JSON.stringify(changes) });
+      setNotice(`Administrator ${item.user_id.slice(0, 8)} updated.`); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not update administrator."); }
+    finally { setSaving(false); }
+  }
 
   async function updateSubscription(item: Subscription, changes: { status?: string; plan?: string; current_period_end?: string }) {
     setSaving(true); setNotice(""); setError("");
@@ -281,7 +301,7 @@ export default function AdminPage() {
     (item.id === "analytics" && ["super_admin","finance_admin","operations_admin"].includes(summary?.role ?? "")) ||
     (item.id === "requests" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "reconciliation" && ["super_admin","finance_admin"].includes(summary?.role ?? "")) ||
-    (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
+    (item.id === "customers" && ["super_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||\n    (item.id === "users" && summary?.role === "super_admin") ||
     (item.id === "subscriptions" && ["super_admin","finance_admin","operations_admin","support_admin"].includes(summary?.role ?? "")) ||
     (item.id === "payments" && ["super_admin","finance_admin","support_admin"].includes(summary?.role ?? "")) ||
     (["adverts","services"].includes(item.id) && ["super_admin","content_admin","operations_admin"].includes(summary?.role ?? "")) ||
@@ -472,6 +492,33 @@ export default function AdminPage() {
         <h4>Recent reconciliation records</h4><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Payment</th><th>Result</th><th>Statement amount</th><th>Reference</th><th>Recorded</th></tr></thead><tbody>{reconciliation.map(item=><tr key={item.id}><td>{item.tx_ref}</td><td>{item.result}</td><td>{money(item.statement_amount_minor,item.statement_currency)}</td><td>{item.provider_statement_reference??"—"}</td><td>{new Date(item.created_at).toLocaleString()}</td></tr>)}</tbody></table></div>
       </section>}
       {tab==="customers" && <section className="adminPanel"><h3>Customer directory</h3><p className="sectionLead">Accounts are identified by Supabase Auth UUID. Email addresses are not exposed because this console does not use a privileged Auth service key.</p><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Customer account</th><th>Latest plan</th><th>Subscription status</th><th>Paid orders</th><th>Lifetime paid</th><th>First seen</th><th>Last activity</th></tr></thead><tbody>{customers.map(item=><tr key={item.user_id}><td title={item.user_id}>{item.user_id.slice(0,12)}…</td><td>{item.latest_plan??"Free / none"}</td><td>{item.latest_subscription_status??"—"}</td><td>{item.paid_orders}</td><td>{money(item.lifetime_paid_minor,item.currency??"KES")}</td><td>{new Date(item.first_seen_at).toLocaleDateString()}</td><td>{new Date(item.last_seen_at).toLocaleDateString()}</td></tr>)}</tbody></table>{customers.length===0&&<p className="empty">No customer payment or subscription records found.</p>}</div></section>}
+      {tab==="users" && <section className="adminPanel">
+        <h3>Administrator access management</h3>
+        <p className="sectionLead">Provision and manage scoped administrator roles. Use the authenticated Supabase user UUID; super-admin bootstrap remains manual.</p>
+        <form className="adminCampaignForm" onSubmit={provisionAdminUser}>
+          <label>Supabase user UUID<input required minLength={36} maxLength={36} value={newAdminUserId} onChange={e=>setNewAdminUserId(e.target.value)} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></label>
+          <label>Administrator role<select value={newAdminRole} onChange={e=>setNewAdminRole(e.target.value)}>
+            <option value="operations_admin">Operations administrator</option>
+            <option value="finance_admin">Finance administrator</option>
+            <option value="content_admin">Content administrator</option>
+            <option value="support_admin">Support administrator</option>
+          </select></label>
+          <button className="checkoutButton" disabled={saving}>Provision administrator</button>
+        </form>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>User UUID</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody>
+          {adminUsers.map(item=><tr key={item.user_id}>
+            <td title={item.user_id}>{item.user_id}</td>
+            <td><select className="adminInlineSelect" value={item.role} disabled={saving || item.role==="super_admin"} onChange={e=>void updateAdminUser(item,{role:e.target.value})}>
+              <option value="operations_admin">Operations</option><option value="finance_admin">Finance</option><option value="content_admin">Content</option><option value="support_admin">Support</option>
+            </select></td>
+            <td>{item.status}</td>
+            <td>{new Date(item.created_at).toLocaleDateString()}</td>
+            <td><div className="adminActions">{item.status==="active"
+              ? <button disabled={saving || item.user_id===summary?.role} onClick={()=>void updateAdminUser(item,{status:"suspended"})}>Suspend</button>
+              : <button disabled={saving} onClick={()=>void updateAdminUser(item,{status:"active"})}>Reactivate</button>}</div></td>
+          </tr>)}
+        </tbody></table>{adminUsers.length===0&&<p className="empty">No scoped administrator accounts are provisioned.</p>}</div>
+      </section>}
       {tab==="subscriptions" && <section className="adminPanel"><h3>Subscription management</h3><p className="sectionLead">Review membership records and update access status. Customer identifiers are shown as account UUIDs.</p>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Account ID</th><th>Plan</th><th>Status</th><th>Provider</th><th>Period ends</th><th>Amount</th><th>Actions</th></tr></thead><tbody>
           {subscriptions.map(item=><tr key={item.id}><td title={item.user_id}>{item.user_id.slice(0,8)}…</td><td><select className="adminInlineSelect" value={item.plan} disabled={saving} onChange={e=>void updateSubscription(item,{plan:e.target.value})}><option value="starter">Starter</option><option value="professional">Professional</option><option value="vip">VIP</option><option value="enterprise">Enterprise</option></select></td><td><span className="adminStatus">{item.status}</span></td><td>{item.provider}</td><td>{item.current_period_end?new Date(item.current_period_end).toLocaleDateString():"—"}</td><td>{money(item.amount_minor,item.currency??"KES")}</td><td><div className="adminActions">{item.status!=="active"&&<button disabled={saving} onClick={()=>void updateSubscription(item,{status:"active"})}>Activate</button>}{item.status!=="cancelled"&&<button disabled={saving} onClick={()=>void updateSubscription(item,{status:"cancelled"})}>Cancel</button>}{item.status!=="inactive"&&<button disabled={saving} onClick={()=>void updateSubscription(item,{status:"inactive"})}>Suspend</button>}<button disabled={saving} onClick={()=>void updateSubscription(item,{current_period_end:new Date(Date.now()+30*86400000).toISOString()})}>Extend 30 days</button></div></td></tr>)}
