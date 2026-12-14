@@ -25,7 +25,7 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 
 ## 2. Canonical database migration order
 
-The repository now has one unique migration sequence, 001–024:
+The repository now has one unique migration sequence, 001–025:
 
 - 001–017: commercial platform, payment, admin, marketing, support, customer alert and intelligence contracts.
 - 018: historical recovery campaigns and dataset checkpoints.
@@ -35,6 +35,7 @@ The repository now has one unique migration sequence, 001–024:
 - 022: champion/challenger comparison evidence.
 - 023: immutable ONNX artifact intake.
 - 024: per-market model serving-pointer control plane.
+- 025: operator-approved AI team alias registry.
 
 The former duplicate-numbered model migrations have been replaced by 021–024. Apply the complete sequence from a clean staging baseline in the order documented in `docs/STAGING_DEPLOYMENT.md`. Do not assume an existing database has been migrated merely because the files exist.
 
@@ -51,7 +52,7 @@ A green run on a prior commit does not validate a later commit. The commit SHA a
 
 All items below must be verified against the same staging release candidate:
 
-- [ ] Apply migrations 001–024 in order to a dedicated staging database.
+- [ ] Apply migrations 001–025 in order to a dedicated staging database.
 - [ ] Confirm `GET /health` and `GET /ready` return success; retain the readiness response.
 - [ ] Configure staging Supabase auth, Render API environment and Vercel preview environment; verify registration, login, logout and password recovery.
 - [ ] Run provider refresh and inspect per-provider health, coverage and reconciliation; document actual season/competition counts and gaps.
