@@ -55,7 +55,11 @@ class FakeConnection:
         if self.calls == 5:
             return [{"source_urls": "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json", "fixtures": 40}]
         if self.calls == 7:
-            return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": "success", "latest_error": "Temporary upstream timeout"}]
+            return [{"provider": "openfootball", "runs": 12, "successful_runs": 10, "partial_runs": 1, "failed_runs": 1, "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc), "latest_status": "success", "latest_error": "Temporary upstream timeout",
+                     "latest_details": {"dataset_outcomes": [
+                         {"dataset_url": "https://raw.githubusercontent.com/openfootball/football.json/master/2024-25/it.1.json", "status": "loaded", "fixtures": 40},
+                         {"dataset_url": "https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/en.1.json", "status": "missing", "fixtures": 0},
+                     ]}}]
         if self.calls == 9:
             return [{"source": "openfootball", "fixtures": 125}]
         return []
@@ -91,8 +95,10 @@ def test_coverage_reports_only_stored_catalogue_dimensions(monkeypatch):
     }
     dataset_coverage = {row["competition_code"]: row for row in result["catalogue_coverage"]}
     assert dataset_coverage["it.1"]["fixtures"] == 40
-    assert dataset_coverage["it.1"]["status"] == "represented"
-    assert dataset_coverage["en.1"]["status"] == "no_fixture_records"
+    assert dataset_coverage["it.1"]["status"] == "loaded"
+    assert dataset_coverage["it.1"]["latest_run_fixtures"] == 40
+    assert dataset_coverage["en.1"]["status"] == "missing"
+    assert dataset_coverage["en.1"]["latest_run_fixtures"] == 0
     assert sum(row["fixtures"] for row in result["season_coverage"]) == 50
     assert "do not represent all competitions available worldwide" in result["coverage_note"]
 
