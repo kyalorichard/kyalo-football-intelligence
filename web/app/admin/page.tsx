@@ -584,6 +584,11 @@ export default function AdminPage() {
             <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Identity key</th><th>Observed results</th></tr></thead><tbody>
               {(identityReview.provider_conflicts ?? []).map((item:any,index:number)=><tr key={index}><td>{String(item.identity_key ?? "").slice(0,18)}…</td><td>{(item.observed_results ?? []).join(" · ")}</td></tr>)}
             </tbody></table>{(identityReview.provider_conflicts ?? []).length===0&&<p className="empty">No conflicting status or score groups detected.</p>}</div>
+            <h5>Completed-score conflict review queue</h5>
+            <p className="fine">Read-only evidence from the merged fixture payload. Source URLs and raw provider payloads are not exposed; no result is automatically adjudicated.</p>
+            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Competition</th><th>Fixture</th><th>Observed scores</th><th>Provider evidence</th></tr></thead><tbody>
+              {(identityReview.score_conflict_samples ?? []).map((item:any,index:number)=><tr key={item.fixture_id ?? index}><td>{item.date || "—"}</td><td>{item.competition || "Unspecified"}</td><td>{item.home_team} vs {item.away_team}</td><td>{(item.conflicts ?? []).flatMap((conflict:any)=>conflict.observed_scores ?? []).map((score:any)=>String(score.home_goals) + "-" + String(score.away_goals)).join(" · ") || "Conflicting result evidence"}</td><td>{(item.evidence ?? []).map((e:any)=>String(e.provider ?? "unknown") + " (" + String(e.source_id ?? "no source ID") + ")").join(" · ")}</td></tr>)}
+            </tbody></table>{(identityReview.score_conflict_samples ?? []).length===0&&<p className="empty">No retained completed-score conflicts found.</p>}</div>
             <h5>Unresolved identity samples</h5>
             <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Fixture</th><th>Date</th><th>Competition</th><th>Reason</th></tr></thead><tbody>
               {(identityReview.unresolved_samples ?? []).map((item:any,index:number)=><tr key={index}><td>{item.home_team || "Unknown"} vs {item.away_team || "Unknown"}</td><td>{item.date || "—"}</td><td>{item.competition || "Unspecified"}</td><td>{item.reason}</td></tr>)}
