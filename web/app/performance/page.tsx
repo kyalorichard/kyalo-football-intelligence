@@ -31,7 +31,7 @@ type Performance = {
     method: string;
     development_count: number;
     holdout_count: number;
-    holdout: { evaluated: number; accuracy: number | null; brier_score: number | null; log_loss: number | null };
+    holdout: { evaluated: number; accuracy: number | null; brier_score: number | null; log_loss: number | null; reliability?: Array<{ lower: number; upper: number; count: number; mean_confidence: number | null; observed_frequency: number | null }> };
   };
   calibration?: { status: string; method: string; minimum_settled_samples_for_calibrator: number; note: string };
   competition_comparison_1x2?: Array<{ name: string; evaluated: number; accuracy: number | null; brier_score: number | null; log_loss: number | null; sample_status: string }>;
@@ -142,6 +142,14 @@ export default function PerformancePage() {
           <div className="performanceMarket"><span>Holdout accuracy</span><strong>{pct(data.chronological_evaluation.holdout.accuracy)}</strong><small>{data.chronological_evaluation.holdout_count} forecasts</small></div>
           <div className="performanceMarket"><span>Holdout Brier score</span><strong>{data.chronological_evaluation.holdout.brier_score?.toFixed(3) ?? "—"}</strong></div>
           <div className="performanceMarket"><span>Holdout log loss</span><strong>{data.chronological_evaluation.holdout.log_loss?.toFixed(3) ?? "—"}</strong></div>
+          <h3>Holdout probability reliability</h3>
+          <p className="fine">Predicted confidence is compared with the observed hit frequency in each bin. Empty bins are not interpreted.</p>
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Confidence band</th><th>Forecasts</th><th>Mean confidence</th><th>Observed hit rate</th></tr></thead><tbody>
+            {(data.chronological_evaluation.holdout.reliability ?? []).map((bin) => <tr key={bin.lower}>
+              <td>{Math.round(bin.lower * 100)}–{Math.round(bin.upper * 100)}%</td><td>{bin.count}</td>
+              <td>{pct(bin.mean_confidence)}</td><td>{pct(bin.observed_frequency)}</td>
+            </tr>)}
+          </tbody></table></div>
         </div>}
         <div className="matchPanel">
           <div className="eyebrow">MODEL INTELLIGENCE</div><h3>Competition comparison (1X2)</h3>
