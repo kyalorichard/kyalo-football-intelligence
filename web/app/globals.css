@@ -557,3 +557,11 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
   .historicalTeamGrid { grid-template-columns: 1fr; }
   .historicalFormRow { font-size: .75rem; }
 }
+
+
+/* Workspace data refresh and partial-service status */
+.workspaceStatusBar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-20px 0 18px;color:var(--muted);font-size:10px}
+.workspaceRefresh{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font:700 10px Manrope;cursor:pointer;transition:border-color .18s,background .18s}
+.workspaceRefresh:hover:not(:disabled){border-color:#477c68;background:#102a34}
+.workspaceRefresh:disabled{opacity:.55;cursor:wait}
+@media(max-width:650px){.workspaceStatusBar{align-items:flex-start;flex-direction:column;margin:-10px 0 16px}.workspaceRefresh{width:100%}}
