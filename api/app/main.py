@@ -1235,7 +1235,7 @@ def prediction_backtest(
                 "completed_catalogue_rows": len(completed),
                 "usable_completed_fixtures": len(usable),
                 "competition_filter": competition, "max_test": max_test,
-                "minimum_train": minimum_train, "markets": [], "sample_forecasts": [],
+                "minimum_train": minimum_train, "specialist_markets": [], "sample_forecasts": [],
             }
         sample = market_forecasts.head(60).copy()
         sample["date"] = sample["date"].astype(str)
@@ -1250,7 +1250,7 @@ def prediction_backtest(
             "usable_completed_fixtures": len(usable),
             "competition_filter": competition,
             "minimum_train": minimum_train, "max_test": max_test,
-            "markets": market_summary.to_dict(orient="records"),
+            "specialist_markets": market_summary.to_dict(orient="records"),
             "sample_forecasts": sample.to_dict(orient="records"),
             "promotion_eligible": False,
         }
