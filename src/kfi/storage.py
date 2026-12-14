@@ -1,4 +1,5 @@
 from pathlib import Path
+import ast
 import json
 import hashlib
 import os
@@ -155,7 +156,15 @@ def _merge_fixture_frames(old, incoming):
                         value = row.get(field)
                         if pd.notna(value):
                             urls.update(part for part in str(value).split(";") if part and part != "nan")
-                    for item in row.get("_kfi_source_provenance", []) or []:
+                    raw_source_provenance = row.get("_kfi_source_provenance", [])
+                    if isinstance(raw_source_provenance, str):
+                        try:
+                            raw_source_provenance = ast.literal_eval(raw_source_provenance)
+                        except (ValueError, SyntaxError):
+                            raw_source_provenance = []
+                    if not isinstance(raw_source_provenance, (list, tuple)):
+                        raw_source_provenance = []
+                    for item in raw_source_provenance:
                         if isinstance(item, dict):
                             key = (item.get("provider_id"), item.get("source_id"), item.get("source_payload_hash"))
                             source_provenance[key] = item
