@@ -15,6 +15,7 @@ import pandas as pd
 import requests
 
 from .models import prior_fixture_mask
+from .intelligence_contracts import build_feature_snapshot, canonical_hash
 
 SOURCE_CATALOG = (
     {"key": "openfootball", "category": "fixtures_results", "access": "public_dataset",
@@ -140,6 +141,70 @@ def build_training_frame(fixtures: pd.DataFrame, minimum_history: int = 8) -> pd
         target = 0 if hg > ag else 1 if hg == ag else 2
         rows.append({**features, "target": target, "date": fixture.date})
     return pd.DataFrame(rows, columns=[*FEATURE_COLUMNS, "target", "date"])
+
+
+def build_feature_snapshot_records(
+    fixtures: pd.DataFrame,
+    minimum_history: int = 8,
+    feature_set_version: str = "1",
+    computed_at: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build deterministic, point-in-time feature snapshots for eligible fixtures.
+
+    Feature values are computed from strictly prior completed fixtures. Snapshot
+    records are returned for persistence by the normalized feature-store layer;
+    this function performs no database writes.
+    """
+    required = {"date", "fixture_id", "home_id", "away_id", "home_goals", "away_goals"}
+    if fixtures is None or fixtures.empty or not required.issubset(fixtures.columns):
+        return []
+
+    data = fixtures.copy()
+    data["date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
+    data = data.dropna(subset=["date", "fixture_id", "home_id", "away_id",
+                               "home_goals", "away_goals"])
+    data = data.sort_values(["date"], kind="stable").reset_index(drop=True)
+    snapshots = []
+    for index, fixture in data.iterrows():
+        history = data.iloc[:index]
+        if len(history) < minimum_history:
+            continue
+        values = build_match_features(history, fixture.to_dict())
+        if values["home_games"] < 1 or values["away_games"] < 1:
+            continue
+        kickoff_at = fixture["date"].to_pydatetime().isoformat()
+        source_refs = []
+        snapshot = build_feature_snapshot(
+            feature_set="team-form-pre-match",
+            feature_set_version=str(feature_set_version),
+            entity_type="fixture",
+            entity_id=str(fixture["fixture_id"]),
+            as_of=kickoff_at,
+            kickoff_at=kickoff_at,
+            values=values,
+            source_refs=source_refs,
+            computed_at=computed_at,
+        )
+        snapshots.append(snapshot)
+    return snapshots
+
+
+def build_feature_dataset_hash(fixtures: pd.DataFrame) -> str:
+    """Hash a stable, minimal view of fixture outcomes used for research lineage."""
+    if fixtures is None or fixtures.empty:
+        return canonical_hash({"fixtures": []})
+    columns = [name for name in (
+        "fixture_id", "match_key", "date", "home_id", "away_id",
+        "home_goals", "away_goals", "data_sources",
+    ) if name in fixtures.columns]
+    records = fixtures[columns].copy()
+    records = records.sort_values(
+        [name for name in ("date", "fixture_id") if name in records.columns],
+        kind="stable",
+    )
+    return canonical_hash({"columns": columns, "records": records.astype(object).where(
+        pd.notna(records), None
+    ).to_dict(orient="records")})
 
 
 def train_experimental_1x2(fixtures: pd.DataFrame, minimum_rows: int = 120) -> dict[str, Any]:
