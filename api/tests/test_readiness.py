@@ -79,3 +79,11 @@ def test_readiness_fails_when_saved_prediction_migration_is_missing():
 
 def test_readiness_route_is_registered():
     assert any(route.path == "/ready" for route in app.routes)
+
+
+def test_readiness_fails_when_model_artifact_migration_is_missing():
+    incomplete = REQUIRED_TABLES - {"kfi_model_artifacts"}
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection(incomplete))
+    assert exc.value.status_code == 503
+    assert "kfi_model_artifacts" in exc.value.detail["missing_tables"]
