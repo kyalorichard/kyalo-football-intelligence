@@ -21,6 +21,7 @@ REQUIRED_TABLES = (
     "kfi_ad_campaigns", "kfi_ad_events", "kfi_advertiser_invoices",
     "kfi_user_watchlist", "kfi_user_alert_preferences",
     "kfi_user_saved_predictions", "kfi_notifications", "kfi_email_outbox",
+    "kfi_ai_team_aliases",
 )
 
 
@@ -135,10 +136,12 @@ def main():
             "SELECT to_regclass('public.kfi_ai_events') IS NOT NULL AS available"
         ).fetchone()["available"]
         ai_events = count("kfi_ai_events") if ai_table else 0
+        ai_aliases = count("kfi_ai_team_aliases")
         report["checks"]["gpt_match_intelligence"] = {
             "event_store_available": bool(ai_table),
             "persisted_events": ai_events,
-            "status": "records_present" if ai_events else "not_configured_or_no_events",
+            "approved_team_aliases": ai_aliases,
+            "status": "records_present" if ai_table and ai_events else "not_configured_or_no_events",
         }
 
         payment_orders = conn.execute(
@@ -147,14 +150,32 @@ def main():
         report["checks"]["payments"] = {
             "payments_enabled": os.getenv("PAYMENTS_ENABLED", "false").strip().lower() in {"1", "true", "yes"},
             "payment_orders": int(payment_orders),
-            "release_gate": "sandbox_verification_required",
+            "status": "sandbox_verification_required",
+            "release_gate": "keep_disabled_until_sandbox_matrix_passes",
         }
 
-    statuses = [item.get("status") for item in report["checks"].values()]
+    # Only core database evidence can be assessed by this read-only utility.
+    # A green schema/data audit must never be represented as full release acceptance.
+    core_checks = ("required_schema", "data_volume", "feature_store")
+    core_ready = all(report["checks"].get(key, {}).get("status") == "pass" for key in core_checks)
     report["overall_status"] = (
-        "schema_ready_needs_acceptance" if "fail" not in statuses and "attention_required" not in statuses
-        else "attention_required"
+        "schema_ready_needs_acceptance" if core_ready else "attention_required"
     )
+    report["release_acceptance"] = {
+        "status": "not_accepted",
+        "reason": "This database-only audit cannot verify browser journeys, provider freshness, scheduled workers, security testing, payment sandbox transactions, or backup restoration.",
+        "required_external_gates": [
+            "provider refresh and measured competition-season coverage",
+            "historical recovery execution and checkpoint verification",
+            "feature snapshot and market experiment evidence review",
+            "GPT feed execution, extraction evaluation and entity-conflict review",
+            "approved model inference adapter and safe fallback validation",
+            "authentication, entitlement and administrator browser journeys",
+            "payment sandbox success, pending, failure, duplicate notification and reversal tests",
+            "scheduled worker evidence and backup restore rehearsal",
+            "security checks and explicit release decision",
+        ],
+    }
     report["note"] = (
         "This read-only database audit is not a substitute for browser journeys, "
         "authorization/security testing, provider freshness verification, payment sandbox tests, "
