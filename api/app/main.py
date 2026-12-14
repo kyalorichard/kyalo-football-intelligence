@@ -339,15 +339,21 @@ def fixtures(
 def competitions(conn=Depends(db_connection)):
     """Return competition and country facets represented in the stored catalogue."""
     rows = conn.execute(
-        """SELECT DISTINCT
+        """SELECT
                COALESCE(NULLIF(payload->>'league', ''), NULLIF(payload->>'competition', '')) AS competition,
-               NULLIF(payload->>'country', '') AS country
+               NULLIF(payload->>'country', '') AS country,
+               ARRAY_AGG(DISTINCT NULLIF(payload->>'season', ''))
+                   FILTER (WHERE NULLIF(payload->>'season', '') IS NOT NULL) AS seasons
            FROM kfi_fixtures
            WHERE COALESCE(payload->>'league', payload->>'competition', '') <> ''
+           GROUP BY 1, 2
            ORDER BY competition, country"""
     ).fetchall()
-    return {"items": [{"competition": row["competition"], "country": row["country"]}
-                      for row in rows]}
+    return {"items": [
+        {"competition": row["competition"], "country": row["country"],
+         "seasons": sorted(row.get("seasons") or [])}
+        for row in rows
+    ]}
 
 
 def _expected_openfootball_catalogue() -> tuple[list[dict], str | None]:
