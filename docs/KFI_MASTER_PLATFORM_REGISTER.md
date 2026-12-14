@@ -1,0 +1,218 @@
+# KFI Master Platform Register
+
+**Working branch:** `development`  
+**Register reviewed:** 2026-12-14  
+**Purpose:** Single working inventory for platform integration, validation and release readiness.
+
+This register describes repository evidence, not an assertion that every feature is deployed or production-operational. A code file, endpoint, migration or CI workflow is evidence of implementation only. Operational completion requires an end-to-end test against the intended environment.
+
+## 1. Platform architecture
+
+| Layer | Repository location | Responsibility | Current assessment |
+|---|---|---|---|
+| Public/member frontend | `web/app/` | Next.js pages for public discovery, fixtures, predictions, account, subscriptions and administration | Core routes exist; integration and UX acceptance remain |
+| Shared frontend components | `web/components/`, `web/lib/` | Navigation, advert slot and API/auth helpers | Foundation exists; consistency and workflow review remain |
+| API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
+| Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
+| Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–011 present in repository; deployed migration state must be verified |
+| Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
+| Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
+| Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
+
+## 2. Frontend route register
+
+| Route | Purpose | API/data dependency | Work remaining |
+|---|---|---|---|
+| `/` | Public homepage and live overview | `/v1/fixtures`, `/v1/predictions`, `/v1/overview` | Validate live-feed states, links, responsive layout and advert placements |
+| `/dashboard` | Member dashboard | Account, overview and prediction feeds | Confirm access rules and complete user journey |
+| `/fixtures` | Fixture catalogue and filters | `/v1/fixtures`, `/v1/competitions` | Validate pagination, filters, season and status behaviour |
+| `/matches/[fixtureId]` | Match intelligence | `/v1/matches/{fixture_id}` | Validate data completeness, market states and settled results |
+| `/predictions` | Public prediction discovery | `/v1/predictions` | Confirm public data minimisation and conversion path |
+| `/premium/predictions` | Subscriber Prediction Centre | `/v1/premium/predictions` | Validate entitlements, unavailable markets, settlement and actual results |
+| `/performance` | Model and market performance | `/v1/performance`, `/v1/backtest` | Validate samples, labels, time windows and scientific caveats |
+| `/coverage` | Data coverage explorer | `/v1/coverage` | Validate season-by-competition completeness and freshness display |
+| `/account` | Member account workspace | `/v1/account`, requests, notifications and preferences | Validate account lifecycle and request tracking |
+| `/subscribe` | Membership plans and checkout entry | `/v1/plans`, `/v1/payments/checkout` | Payments remain disabled until production gate is passed |
+| `/payment/return` | Checkout return experience | Payment status endpoint | Validate pending, success, failure and delayed callback states |
+| `/login`, `/signup` | Authentication | Supabase Auth | Verify email confirmation, redirects, logout and recovery |
+| `/admin` | Administrator workspace | Admin summary, users, subscriptions, payments, adverts, operations, marketing, referrals, support and audit endpoints | Verify every panel's read/write workflow and role restrictions |
+| `/unsubscribe` | Marketing email unsubscribe | `/v1/marketing/unsubscribe` | Verify token expiry, one-time use and confirmation UX |
+
+## 3. API endpoint inventory
+
+The following route families are present in `api/app/main.py`. Exact methods and request/response contracts remain defined in the code.
+
+### Public and match intelligence
+- `GET /health`, `GET /ready`
+- `GET /v1/fixtures`
+- `GET /v1/competitions`
+- `GET /v1/coverage`
+- `GET /v1/overview`
+- `GET /v1/predictions`
+- `GET /v1/matches/{fixture_id}`
+- `GET /v1/performance`
+- `GET /v1/backtest`
+
+### Subscriber intelligence and account
+- `GET /v1/premium/predictions`
+- `GET /v1/premium/matches/{fixture_id}`
+- `GET /v1/account`
+- `GET /v1/account/requests`
+- `GET/PATCH /v1/account/marketing-preferences`
+- `POST /v1/account/cancellation-requests`
+- `POST /v1/account/refund-requests`
+- `GET /v1/referrals/me`
+- `GET /v1/notifications`, `PATCH /v1/notifications/{notification_id}/read`, `POST /v1/notifications/read-all`
+- `GET/POST /v1/support/tickets` and ticket message operations
+
+### Payments and commercial
+- `GET /v1/plans`
+- `POST /v1/payments/checkout`
+- `GET /v1/payments/{tx_ref}`
+- `GET /v1/webhooks/pesapal`
+- Cancellation/refund request processing and admin reconciliation endpoints
+
+### Advertising and marketing
+- `GET /v1/ad-campaigns`
+- `POST /v1/ad-campaigns/{campaign_id}/impression`
+- `POST /v1/ad-campaigns/{campaign_id}/click`
+- Admin campaign create/update/publish and analytics endpoints
+- `POST /v1/marketing/unsubscribe`
+
+### Administration
+- Admin summary, football integrity, capabilities, model intelligence and operations
+- Customer, subscription, payment and service catalogue management
+- Ad campaigns, advertiser invoices and revenue
+- Marketing campaigns and analytics
+- Referral codes and redemption fulfilment
+- Cancellation/refund requests and payment reconciliation
+- Announcements, audit log, users, settings and support ticket management
+
+**Integration requirement:** every visible frontend control must map to a documented endpoint/action and a defined success, empty, loading and error state. Every privileged API route must enforce the relevant admin role or subscription entitlement server-side.
+
+## 4. Core data and model register
+
+| Capability | Current implementation evidence | Remaining acceptance criteria |
+|---|---|---|
+| Provider ingestion | OpenFootball, football-data.org and opt-in API-Football adapters | Provider freshness, retries, quotas, source provenance and coverage reports |
+| Seasons and competitions | Season-aware catalogue configuration and coverage endpoint | Actual season counts by competition, missing-season detection and historical completeness |
+| Fixture identity | Match reconciliation and team identity utilities | Curated alias governance and conflict-resolution review |
+| Prediction generation | Versioned model and prediction pipeline | Reproducible generation, stale-data safeguards and release governance |
+| Markets | 1X2, goals, BTTS, double chance, correct score; conditional count markets | Market availability and calibration validated per competition/season |
+| Backtesting | Chronological and market-specific evaluation utilities | Season holdouts, matched samples, uncertainty and calibration gates |
+| Settlement | Reconciliation of completed fixtures and supported markets | Correction audit trail, duplicate result handling and visible settlement status |
+| Performance reporting | API and UI market-level metrics | Sample sizes, date windows, baselines and missing-statistics disclosures |
+
+The active model is documented as an experimental, uncalibrated research baseline. Do not market its probabilities as guaranteed outcomes or claim predictive accuracy without reproducible out-of-sample evidence.
+
+## 5. Commercial and administration register
+
+| Module | Repository evidence | Remaining acceptance criteria |
+|---|---|---|
+| Authentication | Supabase token verification and frontend auth integration | Signup, confirmation, login, logout, expiry and recovery on deployed domains |
+| Entitlements | Service catalogue and subscription checks | Test all plan tiers, expired terms, disabled services and admin-only access |
+| Subscriptions | Lifecycle scripts and admin endpoints | Expiry, reminders, cancellation and renewal reconciliation |
+| Pesapal | Checkout and IPN verification code | Sandbox evidence, merchant/IPN configuration, reversals, duplicates and production approval |
+| Refunds | Customer request and admin approval/fulfilment records | Clear manual provider refund process and reconciliation evidence |
+| Notifications/email | Notification records and outbox worker | Provider configuration, retry visibility, consent and delivery monitoring |
+| Marketing | Campaigns, preferences, unsubscribe and delivery worker | End-to-end opt-in, audience, scheduling, send, unsubscribe and reporting |
+| Referrals | Codes, redemption and reward fulfilment records | Qualifying-payment tests and documented manual reward fulfilment |
+| Advertising | Campaigns, placements, impression/click events and invoices | Admin inventory, advertiser workflow, scheduling, reporting and billing acceptance |
+| Support | Ticket and message endpoints | Customer and administrator end-to-end workflows |
+| Audit | Admin audit log endpoints | Verify sensitive actions are consistently recorded and reviewable |
+
+## 6. Database migration register
+
+Repository migrations currently present:
+1. `001_commercial_platform.sql`
+2. `002_pesapal_payments.sql`
+3. `003_admin_control_centre.sql`
+4. `004_commercial_operations.sql`
+5. `005_customer_notifications.sql`
+6. `006_commercial_lifecycle.sql`
+7. `007_marketing_growth.sql`
+8. `008_marketing_delivery.sql`
+9. `009_marketing_unsubscribe.sql`
+10. `010_referral_reward_fulfilment.sql`
+11. `011_advertising_placements_and_events.sql`
+
+**Release gate:** compare the deployed database against all 11 migrations. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
+
+## 7. CI, deployment and operations register
+
+| Area | Present in repository | Must be verified before release |
+|---|---|---|
+| Quality CI | `quality-checks.yml` | Latest commit checks green |
+| Commercial CI | `commercial-platform.yml` | API tests, npm audit, TypeScript and Next.js build green |
+| Fixture refresh | `fixture-refresh.yml` | Correct schedule, providers, idempotence and telemetry |
+| Commercial workers | `commercial-workers.yml` | Email and subscription jobs configured and monitored |
+| PostgreSQL backup | `postgres-backup.yml` | Backup artifact, retention, restore test and alerting |
+| Vercel | Next.js root is `web` | Correct project, branch, environment variables and latest deployment |
+| Render | API root is `api` | Correct build/start commands, health/readiness and secrets |
+| Streamlit | Legacy entrypoint `app/streamlit_app.py` | Keep separate; ensure production data persistence is durable |
+
+Do not repeatedly trigger preview deployments while Vercel deployment quotas are exhausted. Batch frontend changes and use CI for routine validation.
+
+## 8. Branch and pull-request governance
+
+- `development` is the sole active working branch.
+- `main` remains the release branch and must not be changed without an explicit release decision.
+- Open PR #3 (development → main) and PR #5 (commercial foundation → main) require content/ancestry reconciliation before merge or closure.
+- Feature branches are not to be used for new work.
+- Do not delete existing feature branches until their unique commits are proven integrated or intentionally discarded.
+- Protect release quality with passing checks and a documented release acceptance decision.
+
+## 9. Prioritized execution backlog
+
+### P0 — Integration and release safety
+- [ ] Establish a single source of truth for branch and PR history.
+- [ ] Map frontend pages to API contracts and access rules.
+- [ ] Verify migrations 001–011 against the connected database.
+- [ ] Confirm public/premium/admin data boundaries with regression tests.
+- [ ] Reconcile README and deployment documentation with the current architecture.
+- [ ] Confirm latest CI and deployment status for exact commits.
+
+### P1 — Data and prediction reliability
+- [ ] Season-by-competition coverage matrix and season count display.
+- [ ] Provider freshness, failure and missing-data reporting.
+- [ ] Season holdout and competition-stratified model evaluation.
+- [ ] Market-specific calibration and model release gates.
+- [ ] Settlement correction history and subscriber settlement display.
+- [ ] Validate count markets only where underlying match statistics exist.
+
+### P2 — Frontend and administrator integration
+- [ ] Complete responsive UX and navigation review.
+- [ ] Complete fixtures, match, prediction, performance and coverage workflows.
+- [ ] Complete account and subscription workflows.
+- [ ] Integrate all administrator panels and server-side permissions.
+- [ ] Complete advertiser campaign, placement, impression, invoice and analytics workflows.
+- [ ] Complete support, marketing and referral workflows.
+
+### P3 — Commercial production readiness
+- [ ] Pesapal sandbox end-to-end test and production approval.
+- [ ] Transactional email provider and worker validation.
+- [ ] Subscription expiry, cancellation and refund acceptance.
+- [ ] Marketing consent and unsubscribe acceptance.
+- [ ] Advertiser billing and revenue reconciliation.
+
+### P4 — Operations and release
+- [ ] Verify scheduled ingestion and worker telemetry.
+- [ ] Verify database backup and restore.
+- [ ] Verify monitoring, incident handling and rollback.
+- [ ] Complete security and licensing review.
+- [ ] Complete production acceptance and release sign-off.
+
+## 10. Definition of done
+
+A module is complete only when:
+1. The frontend workflow exists and is usable on desktop and mobile.
+2. The API contract exists and validates inputs and outputs.
+3. Database dependencies and migration state are confirmed.
+4. Authentication, entitlement and role checks are enforced server-side.
+5. Loading, empty, error and success states are handled.
+6. Automated regression tests pass.
+7. The deployed environment is configured and the workflow is verified there.
+8. Documentation and operational ownership are updated.
+
+**Status convention:** Implemented = code exists; Integrated = frontend/API/database path is connected; Validated = automated and workflow tests pass; Production-ready = deployed configuration, monitoring, security and recovery have been accepted.
