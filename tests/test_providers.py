@@ -146,6 +146,16 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(open_row["league_id"], api_row["league_id"])
         self.assertEqual(open_row["identity_version"], "kfi-identity-v1")
 
+    def test_legacy_key_lookup_includes_reviewed_team_aliases(self):
+        from kfi.identity import legacy_fixture_match_keys
+        old_key = legacy_fixture_match_keys(
+            "2026-12-13", "Man United", "Chelsea"
+        )
+        alias_key = legacy_fixture_match_keys(
+            "2026-12-13", "Manchester United FC", "Chelsea FC"
+        )
+        self.assertTrue(old_key.intersection(alias_key))
+
     def test_fixture_identity_keeps_different_competitions_separate(self):
         from kfi.identity import fixture_identity_key
         first = fixture_identity_key("2026-12-13", "United FC", "City FC",
