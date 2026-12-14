@@ -140,6 +140,21 @@ export default function AdminPage() {
 
   useEffect(() => { if (token) void load(); }, [token, load]);
 
+  useEffect(() => {
+    if (!token || tab !== "operations") return;
+    let active = true;
+    const refreshOperations = async () => {
+      try {
+        const snapshot = await request("/v1/admin/operations");
+        if (active) setOperations(snapshot);
+      } catch {
+        // Keep the last known snapshot visible; manual refresh surfaces errors.
+      }
+    };
+    const interval = window.setInterval(() => void refreshOperations(), 60_000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [request, token, tab]);
+
   async function updateSubscription(item: Subscription, changes: { status?: string; plan?: string; current_period_end?: string }) {
     setSaving(true); setNotice(""); setError("");
     try {
@@ -374,6 +389,11 @@ export default function AdminPage() {
             <tr><td>Fixture catalogue</td><td>{operations.fixtures?.last_updated ? new Date(operations.fixtures.last_updated).toLocaleString() : "No update recorded"}</td><td>{Number(operations.fixtures?.total ?? 0).toLocaleString()}</td></tr>
             <tr><td>Prediction ledger</td><td>{operations.predictions?.last_updated ? new Date(operations.predictions.last_updated).toLocaleString() : "No forecast recorded"}</td><td>{Number(operations.predictions?.total ?? 0).toLocaleString()}</td></tr>
           </tbody></table></div>
+          <div className="adminMetricGrid">
+            <article className="adminMetric"><small>Fixture freshness</small><strong>{operations.freshness?.fixtures?.status ?? "Unknown"}</strong><small>{operations.freshness?.fixtures?.age_hours == null ? "No timestamp" : `${operations.freshness.fixtures.age_hours} hours old`}</small></article>
+            <article className="adminMetric"><small>Prediction freshness</small><strong>{operations.freshness?.predictions?.status ?? "Unknown"}</strong><small>{operations.freshness?.predictions?.age_hours == null ? "No timestamp" : `${operations.freshness.predictions.age_hours} hours old`}</small></article>
+          </div>
+          <p className="fine">Freshness threshold: {operations.freshness?.threshold_hours ?? 8} hours. This panel refreshes automatically every 60 seconds while open.</p>
           <h4>Live provider connection and ingestion health</h4>
           <p className="sectionLead">Latest recorded request per configured provider. Status is based on actual ingestion attempts, not historical fixture counts.</p>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Provider</th><th>Operation</th><th>Latest result</th><th>Last attempt</th><th>Response time</th><th>Fixtures returned</th><th>Diagnostic</th></tr></thead><tbody>
@@ -382,8 +402,8 @@ export default function AdminPage() {
           <p className="fine">Provider telemetry: {operations.provider_health?.telemetry ?? "unknown"}. {operations.provider_health?.note}</p>
           <h4>Provider and data-quality alerts</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Severity</th><th>Source</th><th>Alert</th><th>Details</th></tr></thead><tbody>
-            {[...(operations.provider_alerts ?? []).map((alert:any)=>({...alert,source:alert.provider})),...(operations.data_quality?.alerts ?? []).map((alert:any)=>({...alert,source:"Fixture catalogue"}))].map((alert:any,index:number)=><tr key={index}><td><span className="adminStatus">{alert.severity}</span></td><td>{alert.source}</td><td>{alert.message}</td><td>{alert.detail ?? alert.field ?? "—"}</td></tr>)}
-          </tbody></table>{(operations.provider_alerts ?? []).length===0&&(operations.data_quality?.alerts ?? []).length===0&&<p className="empty">No provider or fixture metadata alerts are currently recorded.</p>}</div>
+            {[...(operations.provider_alerts ?? []).map((alert:any)=>({...alert,source:alert.provider})),...(operations.data_quality?.alerts ?? []).map((alert:any)=>({...alert,source:"Fixture catalogue"})),...(operations.freshness?.alerts ?? [])].map((alert:any,index:number)=><tr key={index}><td><span className="adminStatus">{alert.severity}</span></td><td>{alert.source}</td><td>{alert.message}</td><td>{alert.detail ?? alert.field ?? "—"}</td></tr>)}
+          </tbody></table>{(operations.provider_alerts ?? []).length===0&&(operations.data_quality?.alerts ?? []).length===0&&(operations.freshness?.alerts ?? []).length===0&&<p className="empty">No provider, freshness or fixture metadata alerts are currently recorded.</p>}</div>
           <h4>Competition and country coverage by provider</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Provider</th><th>Fixtures</th><th>Countries</th><th>Competitions</th><th>Seasons</th><th>Missing country</th><th>Missing competition</th><th>Missing season</th></tr></thead><tbody>
             {(operations.provider_coverage ?? []).map((item:any,index:number)=><tr key={index}><td>{item.provider}</td><td>{Number(item.fixtures ?? 0).toLocaleString()}</td><td>{item.countries}</td><td>{item.competitions}</td><td>{item.seasons}</td><td>{Number(item.missing_country ?? 0).toLocaleString()}</td><td>{Number(item.missing_competition ?? 0).toLocaleString()}</td><td>{Number(item.missing_season ?? 0).toLocaleString()}</td></tr>)}
