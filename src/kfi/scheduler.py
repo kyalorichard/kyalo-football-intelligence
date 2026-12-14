@@ -35,6 +35,13 @@ def _pipeline_today(timezone_name: str, now: datetime | None = None) -> date:
     return instant.astimezone(zone).date()
 
 
+def historical_backfill_enabled() -> bool:
+    """Require separate explicit opt-ins before importing a full historical catalogue."""
+    requested = os.getenv("REFRESH_FULL_CATALOGUE", "false").strip().lower() in {"1", "true", "yes"}
+    authorized = os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"}
+    return requested and authorized
+
+
 def run_ai_intelligence_stage():
     """Run opt-in AI enrichment and market-model research without changing forecasts."""
     from .ai_pipeline import run_ai_intelligence_cycle
@@ -78,7 +85,7 @@ def daily_pipeline():
     # production/staging databases from accidental multi-season imports.
     refresh_requested = os.getenv("REFRESH_FULL_CATALOGUE", "false").strip().lower() in {"1", "true", "yes"}
     backfill_authorized = os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"}
-    refresh_full_catalogue = refresh_requested and backfill_authorized
+    refresh_full_catalogue = historical_backfill_enabled()
     if refresh_requested and not backfill_authorized:
         LOG.warning("Historical catalogue refresh requested but blocked: set KFI_ALLOW_HISTORICAL_BACKFILL=true only after verifying the target database is staging.")
     if refresh_full_catalogue:
