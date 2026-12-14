@@ -42,3 +42,41 @@ def test_admin_ai_intelligence_marks_optional_services_unconfigured(monkeypatch)
     football_data = next(source for source in result["sources"] if source["key"] == "football_data_org")
     assert football_data["configured"] is False
     assert football_data["enabled"] is False
+
+
+class ConfiguredAIAdminConnection:
+    def __init__(self):
+        self.query = ""
+
+    def execute(self, query, params=None):
+        self.query = query
+        return self
+
+    def fetchone(self):
+        if "to_regclass" in self.query:
+            return {"available": True}
+        if "FROM kfi_ai_news_evidence" in self.query:
+            return {
+                "extraction_succeeded": 12, "extraction_failed": 2,
+                "input_tokens": 1800, "output_tokens": 500, "total_tokens": 2300,
+                "average_latency_ms": 412.5,
+            }
+        if "FROM kfi_ai_events" in self.query:
+            return {"events_total": 10, "events_with_source_evidence": 9}
+        if "FROM kfi_ml_experiment_runs" in self.query and "SELECT payload" in self.query:
+            return {"payload": {"status": "research_only"}}
+        return {"total": 4}
+
+
+def test_admin_ai_intelligence_reports_token_latency_and_source_coverage():
+    result = admin_ai_intelligence(
+        admin=UserContext(id="ops-observability", plan="operations_admin"),
+        conn=ConfiguredAIAdminConnection(),
+    )
+
+    assert result["news_observability"]["extraction_succeeded"] == 12
+    assert result["news_observability"]["extraction_failed"] == 2
+    assert result["news_observability"]["total_tokens"] == 2300
+    assert result["news_observability"]["average_latency_ms"] == 412.5
+    assert result["news_observability"]["events_total"] == 10
+    assert result["news_observability"]["source_link_coverage_pct"] == 90.0
