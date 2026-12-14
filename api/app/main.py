@@ -325,24 +325,30 @@ def competitions(conn=Depends(db_connection)):
                       for row in rows]}
 
 
-def _expected_openfootball_catalogue() -> list[dict]:
-    """Resolve the configured OpenFootball dataset inventory without making network calls."""
+def _expected_openfootball_catalogue() -> tuple[list[dict], str | None]:
+    """Resolve the configured OpenFootball inventory without making network calls.
+
+    Invalid operator configuration must not take down the entire coverage endpoint.
+    """
     from kfi.providers import OpenFootballClient
 
-    expected = []
-    for url in OpenFootballClient.dataset_urls():
-        parts = urlsplit(url)
-        path_parts = [part for part in parts.path.split("/") if part]
-        if len(path_parts) < 2:
-            continue
-        season = path_parts[-2]
-        dataset_code = path_parts[-1].removesuffix(".json")
-        expected.append({
-            "season": season,
-            "competition_code": dataset_code,
-            "dataset_url": url,
-        })
-    return sorted(expected, key=lambda item: (item["season"], item["competition_code"]))
+    try:
+        expected = []
+        for url in OpenFootballClient.dataset_urls():
+            parts = urlsplit(url)
+            path_parts = [part for part in parts.path.split("/") if part]
+            if len(path_parts) < 2 or not url.startswith(("https://", "http://")):
+                continue
+            season = path_parts[-2]
+            dataset_code = path_parts[-1].removesuffix(".json")
+            expected.append({
+                "season": season,
+                "competition_code": dataset_code,
+                "dataset_url": url,
+            })
+        return sorted(expected, key=lambda item: (item["season"], item["competition_code"])), None
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return [], f"OpenFootball catalogue configuration is invalid: {type(exc).__name__}: {exc}"
 
 
 @app.get("/v1/coverage")
@@ -390,7 +396,7 @@ def coverage(conn=Depends(db_connection)):
     # Compare stored fixture provenance against every dataset configured for the
     # OpenFootball catalogue. A zero count is deliberately labelled "no records":
     # it can mean a 404, an empty upstream file, a failed import, or no matches.
-    expected_datasets = _expected_openfootball_catalogue()
+    expected_datasets, catalogue_configuration_error = _expected_openfootball_catalogue()
     source_dataset_rows = conn.execute(
         """SELECT COALESCE(NULLIF(payload->>'source_urls', ''),
                            NULLIF(payload->>'source_url', '')) AS source_urls,
@@ -505,6 +511,8 @@ def coverage(conn=Depends(db_connection)):
              "season": row["season"], "fixtures": int(row["fixtures"])}
             for row in season_rows
         ],
+        "catalogue_configuration_status": "invalid" if catalogue_configuration_error else "valid",
+        "catalogue_configuration_error": catalogue_configuration_error,
         "catalogue_coverage": catalogue_coverage,
         "catalogue_coverage_summary": {
             "provider": "openfootball",
@@ -515,6 +523,8 @@ def coverage(conn=Depends(db_connection)):
                 if catalogue_coverage else None,
         },
         "catalogue_coverage_note": (
+            ("The configured OpenFootball dataset inventory could not be evaluated. "
+             + catalogue_configuration_error) if catalogue_configuration_error else
             "The expected inventory comes from the configured OpenFootball dataset URLs. "
             "A dataset is represented when at least one stored fixture retains its source URL. "
             "Zero records do not distinguish an upstream 404, an empty file, an import failure, "
