@@ -1,4 +1,4 @@
-import json
+import ast
 import sys
 import tempfile
 import unittest
@@ -139,7 +139,7 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
                 }])
                 saved = pd.read_csv(target)
             self.assertEqual(len(saved), 1)
-            provenance = json.loads(saved.iloc[0]["_kfi_source_provenance"])
+            provenance = ast.literal_eval(saved.iloc[0]["_kfi_source_provenance"])
             self.assertEqual(
                 {item["provider_id"] for item in provenance},
                 {"openfootball", "football-data.org"},
