@@ -97,3 +97,16 @@ This requires `KFI_ENVIRONMENT=staging` and `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=t
 ## Match Centre source-linked intelligence
 
 The opt-in RSS/Atom pipeline remains restricted to explicitly configured HTTPS feed URLs and allowed hostnames. It persists source evidence and structured events; the Match Centre now exposes a read-only endpoint at `GET /v1/matches/{fixture_id}/intelligence` and renders matching team events when available. Events are matched to the fixture's exact participant names, retain source and retrieval metadata, and are labelled as unverified extracted context. The request path never calls the LLM and these events do not alter the statistical forecast. A missing AI evidence table or no matching source evidence returns a non-error empty state.
+
+
+## Evidence lineage, caching and observability
+
+The permitted RSS/Atom reader now preserves both the publisher-supplied publication timestamp and a normalized UTC timestamp when the source value includes a timezone. Missing or timezone-ambiguous publication values remain unknown; retrieval time is recorded independently. Extracted events retain publication, retrieval, extraction and evidence-key references.
+
+GPT extraction responses record the configured model, a versioned prompt identifier, input/output/total token usage and request latency. The operations administrator view aggregates token usage, average latency, extraction outcomes and source-link coverage. Token counts are telemetry, not a monetary billing estimate; no price is guessed because model pricing can change.
+
+Successful evidence is cached by the feed-record content hash and reused only when both model and prompt versions match. A model or prompt upgrade invalidates that cache entry and triggers a new extraction. Failed or disabled extractions are not treated as successful cache entries and can be retried. This limits repeat calls for unchanged evidence while preserving a reproducible extraction version.
+
+Team names are resolved conservatively against persisted fixture team names and canonical identity keys. Only a unique normalized exact-name match with a non-empty canonical identity key is accepted. Ambiguous, unknown or unkeyed entities are marked for review and are excluded from the Match Centre team-news panel; no fuzzy guess is made. The administrator view reports exact matches, ambiguous entities and unresolved entities. A human-operated alias resolution/review action is still a separate acceptance item.
+
+No feed is enabled by default. The news pipeline remains opt-in, the Match Centre request path remains read-only and never calls GPT, and extracted reports do not alter statistical predictions.
