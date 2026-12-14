@@ -99,6 +99,7 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
             "match_alert": row.get("alert_match_status", True),
             "kickoff_alert": row.get("alert_match_kickoff", True),
             "prediction_alert": row.get("alert_prediction_updates", True),
+            "settlement_update": row.get("alert_settlement_updates", True),
             "settlement_correction": row.get("alert_settlement_updates", True),
         }
         if row.get("template_key") in alert_preferences and (
