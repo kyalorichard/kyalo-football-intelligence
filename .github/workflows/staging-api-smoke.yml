@@ -1,0 +1,47 @@
+name: KFI staging API smoke checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-staging-api-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KFI_ENVIRONMENT: staging
+      KFI_STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+    steps:
+      - name: Check out development release candidate
+        uses: actions/checkout@v4
+        with:
+          ref: development
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install HTTP client
+        run: pip install "requests>=2.31,<3"
+      - name: Validate staging API secret
+        shell: bash
+        run: |
+          if [ -z "$KFI_STAGING_API_URL" ]; then
+            echo "::error::Configure KFI_STAGING_API_URL with the dedicated staging API origin."
+            exit 1
+          fi
+      - name: Run read-only staging API smoke checks
+        run: python api/scripts/staging_api_smoke.py | tee staging-api-smoke.json
+      - name: Retain smoke report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-staging-api-smoke
+          path: staging-api-smoke.json
+          if-no-files-found: warn
+          retention-days: 30
