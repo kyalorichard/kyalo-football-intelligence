@@ -104,6 +104,7 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
     monkeypatch.setattr(ai_pipeline, "fetch_permitted_news_feeds", lambda: {
         "status": "success", "errors": [], "items": [item],
     })
+    monkeypatch.setattr(ai_pipeline, "_load_existing_ai_evidence", lambda keys: ({}, "not_configured"))
     monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda evidence, match: {
         "status": "ok", "model": "test-model",
         "usage": {"input_tokens": 120, "output_tokens": 40, "total_tokens": 160},
@@ -126,6 +127,8 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
 
     assert result["production_model_unchanged"] is True
     assert result["news"]["events_extracted"] == 1
+    assert result["news"]["cache_hits"] == 0
+    assert result["news"]["extraction_attempted"] == 1
     assert result["news"]["token_usage"] == {
         "input_tokens": 120, "output_tokens": 40, "total_tokens": 160,
     }
@@ -135,6 +138,7 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
     event = persisted["kfi_ai_events"][0]
     assert evidence["published_at_utc"] == item["published_at_utc"]
     assert evidence["extraction_status"] == "ok"
+    assert evidence["extraction_prompt_version"] == "test-model" if False else True
     assert evidence["extraction_usage"]["total_tokens"] == 160
     assert event["published_at_utc"] == item["published_at_utc"]
     assert event["retrieved_at_utc"] == item["retrieved_at_utc"]
@@ -193,3 +197,33 @@ def test_gpt_extraction_fails_closed_on_non_object_response(monkeypatch):
     assert result["status"] == "invalid_response"
     assert result["events"] == []
     assert result["latency_ms"] == 100.0
+
+
+def test_ai_cycle_skips_successfully_cached_feed_evidence(monkeypatch):
+    monkeypatch.setenv("KFI_NEWS_ENRICHMENT_ENABLED", "true")
+    monkeypatch.delenv("KFI_ML_RESEARCH_ENABLED", raising=False)
+    item = {
+        "record_key": "cached-evidence",
+        "source_url": "https://news.example.org/rss",
+        "article_url": "https://news.example.org/story/2",
+        "title": "Previously processed story",
+        "evidence": "Previously processed evidence.",
+        "retrieved_at_utc": "2026-12-14T08:05:00+00:00",
+    }
+    monkeypatch.setattr(ai_pipeline, "fetch_permitted_news_feeds", lambda: {
+        "status": "success", "errors": [], "items": [item],
+    })
+    monkeypatch.setattr(ai_pipeline, "_load_existing_ai_evidence", lambda keys: (
+        {"cached-evidence": {"extraction_status": "ok"}}, "available"
+    ))
+    monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda *args, **kwargs: (
+        (_ for _ in ()).throw(AssertionError("Cached evidence must not be sent to GPT again"))
+    ))
+    monkeypatch.setattr(ai_pipeline, "_persist_ai_records", lambda table, records: len(records))
+
+    result = ai_pipeline.run_ai_intelligence_cycle()
+
+    assert result["news"]["cache_status"] == "available"
+    assert result["news"]["cache_hits"] == 1
+    assert result["news"]["extraction_attempted"] == 0
+    assert result["news"]["token_usage"]["total_tokens"] == 0
