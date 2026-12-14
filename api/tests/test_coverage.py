@@ -17,9 +17,15 @@ class FakeConnection:
             return self
         if self.calls == 4:
             return self
+        if self.calls == 5:
+            return self
+        if self.calls == 6:
+            return self
         return self
 
     def fetchone(self):
+        if self.calls == 5:
+            return {"table_name": "kfi_provider_runs"}
         return {
             "fixtures": 125,
             "countries": 4,
@@ -40,7 +46,14 @@ class FakeConnection:
                 {"country": "Kenya", "competition": "Premier League", "season": "2024-25", "fixtures": 25},
                 {"country": "Kenya", "competition": "Premier League", "season": "2025-26", "fixtures": 25},
             ]
-        return [{"source": "openfootball", "fixtures": 125}]
+        if self.calls == 5:
+            return [{"source": "openfootball", "fixtures": 125}]
+        return [{
+            "provider": "openfootball", "runs": 12, "successful_runs": 10,
+            "partial_runs": 1, "failed_runs": 1,
+            "last_finished_at": datetime(2026, 12, 14, tzinfo=timezone.utc),
+            "latest_status": "success", "latest_error": "Temporary upstream timeout",
+        }]
 
 
 def test_coverage_reports_only_stored_catalogue_dimensions():
@@ -52,5 +65,8 @@ def test_coverage_reports_only_stored_catalogue_dimensions():
     assert result["competitions"][0]["competition"] == "Premier League"
     assert result["sources"][0] == {"source": "openfootball", "fixtures": 125}
     assert [row["season"] for row in result["season_coverage"]] == ["2024-25", "2025-26"]
+    assert result["provider_health_available"] is True
+    assert result["provider_health"][0]["failed_runs"] == 1
+    assert result["provider_health"][0]["latest_status"] == "success"
     assert sum(row["fixtures"] for row in result["season_coverage"]) == 50
     assert "do not represent all competitions available worldwide" in result["coverage_note"]
