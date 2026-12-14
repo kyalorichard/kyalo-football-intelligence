@@ -145,7 +145,7 @@ def _merge_fixture_frames(old, incoming):
         if keyed_mask.any():
             provenance = {}
             for match_key, group in merged.loc[keyed_mask].groupby("match_key", sort=False):
-                sources, urls, retrievals = set(), set(), []
+                sources, urls, retrievals, source_provenance = set(), set(), [], {}
                 for _, row in group.iterrows():
                     for field in ("data_sources", "data_source"):
                         value = row.get(field)
@@ -155,6 +155,10 @@ def _merge_fixture_frames(old, incoming):
                         value = row.get(field)
                         if pd.notna(value):
                             urls.update(part for part in str(value).split(";") if part and part != "nan")
+                    for item in row.get("_kfi_source_provenance", []) or []:
+                        if isinstance(item, dict):
+                            key = (item.get("provider_id"), item.get("source_id"), item.get("source_payload_hash"))
+                            source_provenance[key] = item
                     retrieved = row.get("retrieved_at_utc")
                     if pd.notna(retrieved):
                         retrievals.append(str(retrieved))
@@ -214,6 +218,8 @@ def _merge_fixture_frames(old, incoming):
                 best["data_sources"] = provenance[match_key][0]
                 best["source_urls"] = provenance[match_key][1]
                 best["retrieved_at_utc"] = provenance[match_key][2]
+                if source_provenance:
+                    best["_kfi_source_provenance"] = list(source_provenance.values())
                 merged_rows.append(best)
             keyed = pd.DataFrame(merged_rows)
             merged = pd.concat(
