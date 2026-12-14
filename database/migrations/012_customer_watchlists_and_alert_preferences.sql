@@ -38,6 +38,6 @@ ALTER TABLE kfi_notifications DROP CONSTRAINT IF EXISTS kfi_notifications_notifi
 ALTER TABLE kfi_notifications ADD CONSTRAINT kfi_notifications_notification_type_check
     CHECK (notification_type IN (
       'payment_confirmed', 'subscription_expiry', 'subscription_renewal',
-      'support_reply', 'system', 'match_alert', 'prediction_alert',
+      'support_reply', 'system', 'match_alert', 'kickoff_alert', 'prediction_alert',
       'settlement_correction'
     ));
