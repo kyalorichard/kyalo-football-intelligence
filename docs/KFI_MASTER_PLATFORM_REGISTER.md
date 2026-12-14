@@ -15,7 +15,7 @@ This register describes repository evidence, not an assertion that every feature
 | API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
 | Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
-| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–019 present in repository; deployed migration state must be verified |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–020 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
 | Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
@@ -311,3 +311,12 @@ A module is complete only when:
 - [ ] Integrate model artifact activation and serving-traffic rollback; registry transitions alone do not alter serving traffic.
 - [ ] Apply migration 018 in staging/production and execute governance regression suites before operational use.
 - [ ] Run model governance and calibration regression suites in CI before operational use.
+
+
+## Model artifact and serving integration status
+
+- Migration 020 adds immutable ONNX artifact storage and serving audit records.
+- Super-admin API stages an artifact only when its SHA-256 matches the uploaded bytes, ONNX graph validation passes, and the artifact is linked to the completed experiment for the same candidate/approved registry model version and market.
+- Artifacts are capped at 20 MiB and are listed as metadata; the binary is never returned by the listing API.
+- Staging is not serving activation. Production forecast generation continues to use the existing `predict_match` engine. The next integration step is a market-specific ONNX inference adapter, explicit serving-pointer activation, and serving rollback with end-to-end inference tests.
+- Migration 020 must be applied to the target database before artifact endpoints are operational.
