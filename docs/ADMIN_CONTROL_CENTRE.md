@@ -65,7 +65,11 @@ Replace the placeholder with the UUID of the trusted staging account. Do not com
 
 ## Latest operational diagnostics
 
-The operations administrator can use two additional read-only API views:
+The operations administrator can use read-only football diagnostics in the Platform Operations Centre:
+
+- `GET /v1/admin/identity-review`: groups exact normalized fixture identity candidates, unresolved team/competition identity fields and provider score/status conflicts. Samples are capped at 40 per category. It is diagnostic only: no automatic merge, delete or correction action is performed.
+
+
 
 - `GET /v1/admin/football-integrity`: compares the fixture catalogue and prediction ledger. It reports upcoming fixtures without a forecast, completed fixtures whose forecasts remain unsettled, orphan predictions and duplicate prediction fixture IDs. A missing forecast is a review item, not automatically a model failure; insufficient history or missing provider data can legitimately prevent forecast generation.
 - `GET /v1/admin/capabilities`: returns the authenticated administrator's role and effective workspace capability list. API dependencies remain the security boundary; hiding a frontend tab is not authorization.
