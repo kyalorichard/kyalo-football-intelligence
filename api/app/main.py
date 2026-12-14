@@ -105,6 +105,22 @@ PUBLIC_MATCH_PREDICTION_FIELDS = (
 )
 
 
+def fixture_statistics(conn, fixture_id: str) -> list[dict]:
+    """Return persisted team-level match statistics when the optional table exists."""
+    table = conn.execute(
+        "SELECT to_regclass('kfi_team_match_stats') AS table_name"
+    ).fetchone()
+    if not table or not table.get("table_name"):
+        return []
+    rows = conn.execute(
+        """SELECT payload FROM kfi_team_match_stats
+           WHERE payload->>'fixture_id' = %s
+           ORDER BY payload->>'team_id'""",
+        (str(fixture_id),),
+    ).fetchall()
+    return [dict(row["payload"]) for row in rows]
+
+
 def public_prediction_summary(payload: dict) -> dict:
     """Project a ledger record onto the intentionally limited public prediction feed."""
     probabilities = {
@@ -553,6 +569,7 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
         "fixture": fixture_row["payload"],
         "prediction": prediction,
         "historical_intelligence": historical_intelligence,
+        "match_statistics": fixture_statistics(conn, fixture_id),
     }
 
 
@@ -580,6 +597,7 @@ def premium_match_detail(
     return {
         "fixture": fixture_row["payload"],
         "prediction": prediction_row["payload"] if prediction_row else None,
+        "match_statistics": fixture_statistics(conn, fixture_id),
         "subscriber_plan": user.plan,
     }
 
