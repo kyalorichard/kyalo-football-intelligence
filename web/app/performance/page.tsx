@@ -9,7 +9,7 @@ import AdSlot from "@/components/AdSlot";
 type Backtest = {
   available: boolean;
   message: string;
-  evaluation?: "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout";
+  evaluation?: "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout";
   status?: string;
   promotion_eligible?: boolean;
   fold_count?: number;
@@ -67,7 +67,7 @@ export default function PerformancePage() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestCompetition, setBacktestCompetition] = useState("");
   const [backtestWindow, setBacktestWindow] = useState("100");
-  const [backtestEvaluation, setBacktestEvaluation] = useState<"walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout">("walk_forward");
+  const [backtestEvaluation, setBacktestEvaluation] = useState<"walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout">("walk_forward");
   const [holdoutSeason, setHoldoutSeason] = useState("");
 
   useEffect(() => {
@@ -189,11 +189,11 @@ export default function PerformancePage() {
           <p className="sectionLead">Compare chronological walk-forward evaluation with a strict unseen-season holdout. Season holdout trains only on earlier seasons within each competition; no fixture from the held-out season enters training.</p>
           <div className="backtestControls">
             <label>Evaluation method
-              <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout")}>
+              <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout")}>
                 <option value="walk_forward">Walk-forward</option>
                 <option value="season_holdout">Deterministic season holdout</option>
                 <option value="market_expanding">Advanced ML — expanding windows</option>
-                <option value="market_season_holdout">Advanced ML — season holdout</option>
+                <option value="market_season_holdout">Advanced ML — season holdout</option>\n                <option value="market_calibrated_holdout">Advanced ML — calibrated final test</option>
               </select>
             </label>
             {backtestEvaluation === "season_holdout" && <label>Holdout season (optional)
@@ -216,7 +216,20 @@ export default function PerformancePage() {
           </div>
           {backtestError && <p className="error">{backtestError}</p>}
           {backtest && (!backtest.available ? <div className="empty"><h3>Backtest not available yet</h3><p>{backtest.message}</p><small>{backtest.usable_completed_fixtures ?? 0} usable completed fixtures in the catalogue.</small></div> :
-            (backtest.evaluation === "market_expanding" || backtest.evaluation === "market_season_holdout") ? <>
+            backtest.evaluation === "market_calibrated_holdout" ? <>
+              <div className="backtestSummary">
+                <div><small>Training rows</small><strong>{backtest.train_rows ?? 0}</strong></div>
+                <div><small>Calibration rows</small><strong>{backtest.calibration_rows ?? 0}</strong></div>
+                <div><small>Untouched test rows</small><strong>{backtest.test_rows ?? 0}</strong></div>
+                <div><small>Promotion status</small><strong>Not eligible</strong></div>
+              </div>
+              <p>{backtest.message}</p>
+              {backtest.windows && <p className="fine">Training: {backtest.windows.train_start?.slice(0,10)} – {backtest.windows.train_end?.slice(0,10)} · Calibration: {backtest.windows.calibration_start?.slice(0,10)} – {backtest.windows.calibration_end?.slice(0,10)} · Final test: {backtest.windows.test_start?.slice(0,10)} – {backtest.windows.test_end?.slice(0,10)}</p>}
+              <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Market</th><th>Raw Brier</th><th>Calibrated Brier</th><th>Raw log loss</th><th>Calibrated log loss</th><th>Raw ECE</th><th>Calibrated ECE</th><th>Status</th></tr></thead><tbody>
+                {Object.entries(backtest.markets ?? {}).map(([key, market]) => <tr key={key}><td>{market.label ?? key.replaceAll("_", " ")}</td><td>{market.raw?.brier_score?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.brier_score?.toFixed(3) ?? "—"}</td><td>{market.raw?.log_loss?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.log_loss?.toFixed(3) ?? "—"}</td><td>{market.raw?.ece?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.ece?.toFixed(3) ?? "—"}</td><td>{market.status ?? "—"}</td></tr>)}
+              </tbody></table></div>
+              <p className="fine">Platt calibration is fitted only on the middle window. Metrics are computed on the later untouched test window; calibration is experimental and does not alter production predictions.</p>
+            </> : (backtest.evaluation === "market_expanding" || backtest.evaluation === "market_season_holdout") ? <>
               <div className="backtestSummary">
                 <div><small>Valid research folds</small><strong>{backtest.fold_count ?? 0}</strong></div>
                 <div><small>Evaluation mode</small><strong>{backtest.evaluation === "market_expanding" ? "Expanding window" : "Season holdout"}</strong></div>
