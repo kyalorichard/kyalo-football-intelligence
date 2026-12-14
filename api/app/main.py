@@ -2801,10 +2801,16 @@ def update_alert_preferences(
     for key in ("quiet_hours_start", "quiet_hours_end"):
         value = changes.get(key)
         if value is not None:
-            try:
-                datetime.strptime(value, "%H:%M")
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=f"{key} must use HH:MM format.") from exc
+            parsed_time = None
+            for time_format in ("%H:%M", "%H:%M:%S"):
+                try:
+                    parsed_time = datetime.strptime(value, time_format)
+                    break
+                except ValueError:
+                    continue
+            if parsed_time is None:
+                raise HTTPException(status_code=422, detail=f"{key} must use HH:MM or HH:MM:SS format.")
+            changes[key] = parsed_time.strftime("%H:%M")
     if "timezone" in changes and (not changes["timezone"] or len(changes["timezone"]) > 80):
         raise HTTPException(status_code=422, detail="timezone must contain 1 to 80 characters.")
     columns = [
