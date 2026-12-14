@@ -249,8 +249,12 @@ def _load_fixture_team_identities() -> tuple[dict[str, set[tuple[str, str | None
         for row in rows:
             name = str(row["team_name"]).strip()
             known.setdefault(_normalize_team_name(name), set()).add((name, row.get("identity_key")))
+        alias_table = conn.execute(
+            "SELECT to_regclass(%s) IS NOT NULL AS available",
+            ("public.kfi_ai_team_aliases",),
+        ).fetchone()
         alias_status = "available"
-        try:
+        if alias_table and alias_table["available"]:
             alias_rows = conn.execute(
                 "SELECT alias_key, canonical_team_name, team_identity_key FROM kfi_ai_team_aliases"
             ).fetchall()
@@ -258,7 +262,7 @@ def _load_fixture_team_identities() -> tuple[dict[str, set[tuple[str, str | None
                 known.setdefault(str(alias["alias_key"]), set()).add(
                     (str(alias["canonical_team_name"]), str(alias["team_identity_key"]))
                 )
-        except Exception:
+        else:
             alias_status = "available_without_alias_registry"
         return known, alias_status
     except Exception as exc:
