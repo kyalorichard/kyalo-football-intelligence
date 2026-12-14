@@ -264,6 +264,7 @@ A module is complete only when:
 
 ### AI pipeline follow-on implementation
 - Added `src/kfi/ai_pipeline.py`: opt-in RSS/Atom ingestion from explicit HTTPS hostname allowlists, bounded feed size/item counts, no redirects, public-address validation, source URL/hash provenance, GPT extraction, and idempotent PostgreSQL persistence.
+- Extended the AI evidence pipeline with publisher publication timestamps, retrieval/extraction timestamps, prompt/model versioning, token/latency diagnostics, successful-result caching, exact canonical team identity matching and an administrator-visible ambiguous/unresolved entity count. Unknown or unkeyed teams remain excluded from Match Centre evidence.
 - Added chronological shared-holdout model research for 1X2, Over 2.5 and BTTS Yes. The daily scheduler runs this stage only when `KFI_ML_RESEARCH_ENABLED=true`; permitted news enrichment requires `KFI_NEWS_ENRICHMENT_ENABLED=true` plus explicit feed URL and hostname configuration.
 - Added persistence tables created lazily: `kfi_ai_news_evidence`, `kfi_ai_events`, `kfi_ml_experiment_runs`. The admin endpoint/panel reports their counts and latest experiment metrics.
 - The market classifier is research-only and cannot change the production forecast. Corners/cards are deferred pending reliable historical-statistics coverage. Sportmonks is catalogued as a potential licensed provider but its connector is not implemented.
@@ -283,6 +284,8 @@ A module is complete only when:
 - [ ] WP2 — Deliver versioned feature store, market-specific model experiments and ensemble evaluation.
   - [x] Generate versioned point-in-time team-form feature snapshots and stable fixture-dataset hashes in memory; persistence is gated on staging migration verification.
 - [ ] WP3 — Deliver evidence-grounded GPT news intelligence, prediction explanations and KFI research assistant.
+  - [x] Implement opt-in allowlisted RSS/Atom ingestion, strict evidence-bounded GPT extraction, source publication/retrieval lineage, prompt/model versioning, token/latency/source-link observability, successful extraction caching and exact canonical team identity matching.
+  - [ ] Complete human alias/conflict review actions, the GPT evaluation set and the KFI research assistant; configure approved feed credentials and verify scheduled runs in staging.
 - [ ] WP4 — Deliver model registry, calibration/drift gates, candidate retraining, admin approvals, audit and rollback.
 - [ ] WP5 — Complete integrated staging acceptance and operational readiness.
 - **Safety:** development branch only; existing production baseline remains active; candidate models cannot self-promote; no paid provider activation, production deployment, main-branch merge or payment changes without explicit approval.
