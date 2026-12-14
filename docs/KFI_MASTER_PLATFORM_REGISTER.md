@@ -275,6 +275,7 @@ A module is complete only when:
   - [x] Preserve source provenance through cross-provider merge and JSONB fixture deduplication.
   - [ ] Apply migration 016 on staging, backfill embedded provenance idempotently and verify source-level coverage.
 - [ ] WP2 — Deliver versioned feature store, market-specific model experiments and ensemble evaluation.
+  - [x] Generate versioned point-in-time team-form feature snapshots and stable fixture-dataset hashes in memory; persistence is gated on staging migration verification.
 - [ ] WP3 — Deliver evidence-grounded GPT news intelligence, prediction explanations and KFI research assistant.
 - [ ] WP4 — Deliver model registry, calibration/drift gates, candidate retraining, admin approvals, audit and rollback.
 - [ ] WP5 — Complete integrated staging acceptance and operational readiness.
