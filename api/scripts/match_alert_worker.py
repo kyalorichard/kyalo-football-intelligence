@@ -285,7 +285,7 @@ def process_settlement_corrections(conn) -> int:
         return 0
     events = conn.execute(
         """SELECT payload FROM kfi_settlement_history
-           WHERE payload->>'event_type'='corrected'
+           WHERE payload->>'event_type' IN ('settled','corrected')
            ORDER BY updated_at DESC LIMIT 5000"""
     ).fetchall()
     sent = 0
@@ -304,11 +304,14 @@ def process_settlement_corrections(conn) -> int:
         for user in _subscribers(conn, fixture):
             if not user.get("settlement_updates", True):
                 continue
-            key = f"settlement-correction:{user['user_id']}:{event.get('event_key')}"
+            corrected = event.get("event_type") == "corrected"
+            kind = "settlement_correction" if corrected else "settlement_update"
+            title = "Match result corrected" if corrected else "Prediction settled"
+            verb = "was corrected to" if corrected else "was settled as"
+            key = f"{kind}:{user['user_id']}:{event.get('event_key')}"
             sent += int(_notify(
-                conn, user, kind="settlement_correction",
-                title="Match result corrected",
-                message=f"The recorded result for {label} was corrected to "
+                conn, user, kind=kind, title=title,
+                message=f"The recorded result for {label} {verb} "
                         f"{current.get('actual_home_goals', '?')}-{current.get('actual_away_goals', '?')}.",
                 event_key=key, href=f"/matches/{fixture_id}",
             ))
@@ -325,6 +328,7 @@ def process_pending_alerts(conn) -> int:
                       WHEN 'match_alert' THEN COALESCE(p.match_status, TRUE)
                       WHEN 'kickoff_alert' THEN COALESCE(p.match_kickoff, TRUE)
                       WHEN 'prediction_alert' THEN COALESCE(p.prediction_updates, TRUE)
+                      WHEN 'settlement_update' THEN COALESCE(p.settlement_updates, TRUE)
                       WHEN 'settlement_correction' THEN COALESCE(p.settlement_updates, TRUE)
                       ELSE TRUE END) AS in_app_enabled,
                   (q.email_enabled AND COALESCE(p.email_enabled, FALSE)
