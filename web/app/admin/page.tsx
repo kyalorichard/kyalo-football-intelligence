@@ -670,7 +670,7 @@ export default function AdminPage() {
           <h4>AI &amp; Machine Learning Intelligence</h4>
           {!aiIntelligence ? <p className="empty">AI configuration diagnostics are unavailable. Confirm the API is updated and the operations administrator role is active.</p> : <>
             <div className="adminMetricGrid">
-              <article className="adminMetric"><small>OpenAI enrichment</small><strong>{aiIntelligence.openai?.configured ? "Configured" : "Not configured"}</strong><small>{aiIntelligence.openai?.model || "gpt-4.1-mini"}</small></article>
+              <article className="adminMetric"><small>OpenAI enrichment</small><strong>{aiIntelligence.openai?.configured ? "Configured" : "Not configured"}</strong><small>{aiIntelligence.openai?.model || "gpt-4.1-mini"} · {aiIntelligence.openai?.prompt_version || "Prompt version not recorded"}</small></article>
               <article className="adminMetric"><small>Experimental 1X2 model</small><strong>Research only</strong><small>HistGradientBoosting</small></article>
               <article className="adminMetric"><small>Production fallback</small><strong>Active baseline</strong><small>{aiIntelligence.production_fallback}</small></article>
               <article className="adminMetric"><small>News evidence stored</small><strong>{Number(aiIntelligence.persistence?.news_evidence_records ?? 0).toLocaleString()}</strong><small>Source-linked records</small></article>
