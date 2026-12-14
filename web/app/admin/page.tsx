@@ -734,7 +734,7 @@ export default function AdminPage() {
                   <td>{item.published_at_utc ? new Date(item.published_at_utc).toLocaleString() : "Not supplied"}</td>
                   <td><select aria-label={`Canonical team for ${item.team ?? "unresolved mention"}`} value={aiAliasSelections[item.team] ?? ""} onChange={(event) => setAiAliasSelections((current) => ({ ...current, [item.team]: event.target.value }))}>
                     <option value="">Select canonical team…</option>
-                    {aiEntityReviewCanonicalTeams.map((team:any)=><option key={team.team_identity_key} value={team.team_identity_key}>{team.team_name}</option>)}
+                    {aiEntityReviewCanonicalTeams.map((team:any)=><option key={team.team_identity_key} value={team.team_identity_key}>{team.team_name} · {String(team.team_identity_key).slice(0, 10)}</option>)}
                   </select></td>
                   <td><button type="button" className="adminActionButton" disabled={!item.team || !aiAliasSelections[item.team] || saving} onClick={() => void resolveAiAlias(item.team)}>Resolve alias</button></td>
                 </tr>)}
