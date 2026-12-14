@@ -3666,10 +3666,10 @@ async def pesapal_ipn(
         conn.execute(
             """INSERT INTO kfi_subscriptions
                (user_id, provider, provider_customer_id, plan, status, currency, amount_minor,
-                current_period_start, current_period_end, created_at, updated_at)
-               VALUES (%s, 'pesapal', %s, %s, 'active', %s, %s, %s, %s, NOW(), NOW())""",
-            (order["user_id"], None,
-             order["plan"], order["currency"], order["amount_minor"], now, period_end),
+                payment_order_id, current_period_start, current_period_end, created_at, updated_at)
+               VALUES (%s, 'pesapal', %s, %s, 'active', %s, %s, %s, %s, %s, NOW(), NOW())""",
+            (order["user_id"], None, order["plan"], order["currency"],
+             order["amount_minor"], order["id"], now, period_end),
         )
         qualified_referral = conn.execute(
             """UPDATE kfi_referral_redemptions SET status='qualified'
@@ -3690,8 +3690,9 @@ async def pesapal_ipn(
         )
         conn.execute(
             """UPDATE kfi_subscriptions SET status = 'inactive', updated_at = NOW()
-               WHERE user_id = %s AND provider = 'pesapal' AND status = 'active'""",
-            (order["user_id"],),
+               WHERE user_id = %s AND provider = 'pesapal'
+                 AND payment_order_id = %s AND status = 'active'""",
+            (order["user_id"], order["id"]),
         )
         reversed_referral = conn.execute(
             """UPDATE kfi_referral_redemptions SET status='rejected'
