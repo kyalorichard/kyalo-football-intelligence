@@ -1,4 +1,7 @@
-from fastapi import HTTPException\nimport pytest\n\nfrom app.main import AITeamAliasCreate, UserContext, admin_ai_entity_review, admin_create_ai_team_alias
+from fastapi import HTTPException
+import pytest
+
+from app.main import AITeamAliasCreate, UserContext, admin_ai_entity_review, admin_create_ai_team_alias
 
 
 class AIEntityReviewConnection:
