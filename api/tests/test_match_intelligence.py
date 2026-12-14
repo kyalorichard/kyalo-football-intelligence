@@ -104,6 +104,8 @@ def test_match_intelligence_returns_only_matching_source_linked_events():
          "source_url": "https://news.example.org/b"},
         {"event_type": "suspension", "team": "Team B", "evidence": "Second source report.",
          "source_url": "http://unsafe.example.org/c"},
+        {"event_type": "injury", "team": "Team A", "evidence": "Unresolved entity must not be shown.",
+         "source_url": "https://news.example.org/d", "entity_resolution_status": "needs_review"},
     ])
     result = public_match_intelligence("fixture-1", conn)
     assert result["status"] == "available"
