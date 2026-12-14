@@ -216,7 +216,7 @@ def test_ai_cycle_skips_successfully_cached_feed_evidence(monkeypatch):
         "status": "success", "errors": [], "items": [item],
     })
     monkeypatch.setattr(ai_pipeline, "_load_existing_ai_evidence", lambda keys: (
-        {"cached-evidence": {"extraction_status": "ok"}}, "available"
+        {"cached-evidence": {"extraction_status": "ok", "extraction_prompt_version": "kfi-match-context-v1", "extraction_model": "gpt-4.1-mini"}}, "available"
     ))
     monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda *args, **kwargs: (
         (_ for _ in ()).throw(AssertionError("Cached evidence must not be sent to GPT again"))
