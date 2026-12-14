@@ -353,6 +353,31 @@ export default function AdminPage() {
     finally { setSaving(false); }
   }
 
+  async function rollbackModelVersion(item: any) {
+    const incumbent = registeredModels.find(x=>x.market===item.market && x.state==="production");
+    if (!incumbent) { setError("No current production registry entry exists for this market."); return; }
+    const comparison = modelComparisons.find(x=>
+      x.market===item.market && x.champion_experiment_id===incumbent.experiment_id &&
+      x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" &&
+      x.evidence?.cohort_match===true && Number(x.evidence?.n_test)>=100
+    );
+    if (!comparison) { setError("A passing matched-cohort comparison against the current production model is required."); return; }
+    const reason = window.prompt(`Document rollback to ${item.model_name} ${item.model_version}:`)?.trim();
+    if (!reason) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await request(`/v1/admin/models/${encodeURIComponent(item.market)}/rollback`, {
+        method: "POST", body: JSON.stringify({
+          target_model_name: item.model_name, target_model_version: item.model_version,
+          comparison_id: comparison.comparison_id, reason,
+        }),
+      });
+      setNotice(`Registry rollback recorded: ${result.target}. Serving traffic was not changed.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Model registry rollback failed."); }
+    finally { setSaving(false); }
+  }
+
   async function loadModelHistory(item: any) {
     const key = `${item.model_name}:${item.model_version}:${item.market}`;
     try {
@@ -794,7 +819,7 @@ export default function AdminPage() {
             <td>{item.experiment_metrics?Object.entries(item.experiment_metrics).filter(([k,v])=>typeof v==="number" && ["brier_score","log_loss","accuracy","ece"].includes(k)).map(([k,v])=><small key={k}>{k}: {Number(v).toFixed(4)} </small>):"No persisted metrics"}</td>
             <td><div className="adminActions">
               {summary?.role==="super_admin" && item.state==="candidate" && <><button disabled={saving || !modelComparisons.some(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)} onClick={()=>void transitionModel(item,"approved")}>Approve</button><button disabled={saving} onClick={()=>void transitionModel(item,"rejected")}>Reject</button></>}
-              {summary?.role==="super_admin" && item.state==="approved" && <button disabled={saving || !modelComparisons.some(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)} onClick={()=>void transitionModel(item,"production")}>Set production</button>}
+              {summary?.role==="super_admin" && item.state==="approved" && <><button disabled={saving || !modelComparisons.some(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)} onClick={()=>void transitionModel(item,"production")}>Set production</button>{registeredModels.some(x=>x.market===item.market && x.state==="production")&&<button disabled={saving} onClick={()=>void rollbackModelVersion(item)}>Rollback to this version</button>}</>}
               {summary?.role==="super_admin" && ["candidate","approved","production"].includes(item.state) && <button disabled={saving} onClick={()=>void transitionModel(item,"retired")}>Retire</button>}
               <button disabled={saving} onClick={()=>void loadModelHistory(item)}>View history</button>
             </div>
