@@ -295,6 +295,25 @@ def predict_match(fixture: dict, history: pd.DataFrame,
          "probability": probability}
         for home, away, probability in score_candidates
     ]
+    valid_history = history.dropna(subset=["home_goals", "away_goals"]).copy() if {"home_goals", "away_goals"}.issubset(history.columns) else pd.DataFrame()
+    home_sample = int(((valid_history.get("home_id") == home_id) | (valid_history.get("away_id") == home_id)).sum()) if not valid_history.empty else 0
+    away_sample = int(((valid_history.get("home_id") == away_id) | (valid_history.get("away_id") == away_id)).sum()) if not valid_history.empty else 0
+    if len(valid_history) >= 150 and min(home_sample, away_sample) >= 12:
+        evidence_level = "strong"
+    elif len(valid_history) >= 60 and min(home_sample, away_sample) >= 6:
+        evidence_level = "moderate"
+    else:
+        evidence_level = "limited"
+    evidence = {
+        "level": evidence_level,
+        "competition_matches": int(len(valid_history)),
+        "home_team_matches": home_sample,
+        "away_team_matches": away_sample,
+        "minimum_team_sample": int(min(home_sample, away_sample)),
+        "interpretation": (
+            "Evidence coverage only; this is not a calibrated probability of being correct."
+        ),
+    }
     result = {
         **fixture, "home_xg_model": round(home_rate, 3), "away_xg_model": round(away_rate, 3),
         "home_win": home_win, "draw": draw, "away_win": away_win,
@@ -306,7 +325,7 @@ def predict_match(fixture: dict, history: pd.DataFrame,
         "top_scores": ", ".join(f"{i}-{j} ({p:.1%})" for i,j,p in score_candidates),
         "top_score": f"{score_candidates[0][0]}-{score_candidates[0][1]}",
         "top_score_candidates": top_score_details,
-        "score_matrix": matrix.tolist(), "history_n": int(len(history)),
+        "score_matrix": matrix.tolist(), "history_n": int(len(history)), "evidence_quality": evidence,
         "model_version": MODEL_VERSION,
         "model_family": (
             "time-decayed team strengths"
@@ -321,7 +340,7 @@ def predict_match(fixture: dict, history: pd.DataFrame,
             else None
         ),
         "dixon_coles_rho": float(dixon_coles_rho),
-        "model_status": ("Time-decayed team strengths" + (" + Elo" if use_elo else "") + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson") + "; parameters provisional; not calibrated"),
+        "model_status": ("Evidence: " + evidence_level + "; time-decayed venue-aware team strengths" + (" + Elo" if use_elo else "") + (" + Dixon-Coles" if dixon_coles_rho else " + independent Poisson") + "; parameters provisional; not calibrated"),
     }
     corners, yellows, reds = (_count_markets(stat_history, name)
                                for name in ("corners", "yellow_cards", "red_cards"))
