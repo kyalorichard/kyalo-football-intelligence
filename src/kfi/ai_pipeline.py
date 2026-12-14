@@ -179,12 +179,33 @@ def run_ai_intelligence_cycle() -> dict:
         report["news"] = {key: feed_report.get(key) for key in ("status", "errors")}
         report["news"]["items_seen"] = len(feed_report.get("items", []))
         evidence_rows, event_rows = [], []
+        extraction_status_counts: dict[str, int] = {}
+        token_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+        latency_values = []
         for item in feed_report.get("items", []):
-            evidence_rows.append({**item, "record_key": item["record_key"]})
             extracted = extract_match_context(
                 item["evidence"], {"source_url": item["article_url"], "title": item["title"]}
             )
-            if extracted.get("status") == "ok":
+            extraction_status = str(extracted.get("status") or "unknown")
+            extraction_status_counts[extraction_status] = extraction_status_counts.get(extraction_status, 0) + 1
+            usage = extracted.get("usage") if isinstance(extracted.get("usage"), dict) else {}
+            for key in token_totals:
+                value = usage.get(key)
+                if isinstance(value, (int, float)) and value >= 0:
+                    token_totals[key] += int(value)
+            latency = extracted.get("latency_ms")
+            if isinstance(latency, (int, float)) and latency >= 0:
+                latency_values.append(float(latency))
+            evidence_rows.append({
+                **item,
+                "record_key": item["record_key"],
+                "extraction_status": extraction_status,
+                "extraction_model": extracted.get("model"),
+                "extraction_usage": usage,
+                "extraction_latency_ms": latency,
+                "extraction_reason": str(extracted.get("reason") or "")[:300] or None,
+            })
+            if extraction_status == "ok":
                 for index, event in enumerate(extracted.get("events", [])):
                     event_rows.append({
                         "record_key": hashlib.sha256(
@@ -197,10 +218,19 @@ def run_ai_intelligence_cycle() -> dict:
                         "published_at_utc": item.get("published_at_utc"),
                         "retrieved_at_utc": item["retrieved_at_utc"],
                         "extracted_at_utc": datetime.now(timezone.utc).isoformat(),
+                        "extraction_model": extracted.get("model"),
                     })
         report["news"]["evidence_persisted"] = _persist_ai_records("kfi_ai_news_evidence", evidence_rows)
         report["news"]["events_persisted"] = _persist_ai_records("kfi_ai_events", event_rows)
         report["news"]["events_extracted"] = len(event_rows)
+        report["news"]["extraction_status_counts"] = extraction_status_counts
+        report["news"]["token_usage"] = token_totals
+        report["news"]["latency_ms_total"] = round(sum(latency_values), 2)
+        report["news"]["latency_ms_average"] = round(sum(latency_values) / len(latency_values), 2) if latency_values else None
+        report["news"]["source_link_coverage_pct"] = (
+            round(100 * sum(bool(item.get("source_url") and item.get("evidence_key")) for item in event_rows) / len(event_rows), 1)
+            if event_rows else None
+        )
     if os.getenv("KFI_ML_RESEARCH_ENABLED", "").strip().lower() in {"1", "true", "yes"}:
         fixtures = load_fixtures()
         if fixtures.empty:
