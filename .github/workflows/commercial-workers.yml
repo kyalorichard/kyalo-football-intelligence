@@ -34,6 +34,24 @@ jobs:
           EMAIL_FROM: ${{ secrets.KFI_EMAIL_FROM }}
         run: PYTHONPATH=api python api/scripts/email_outbox_worker.py
 
+
+  match-alerts:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/5 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: pip install "psycopg[binary]>=3.2,<4"
+      - name: Dispatch saved-team and saved-competition alerts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KFI_WEB_BASE_URL: ${{ vars.KFI_WEB_BASE_URL }}
+        run: PYTHONPATH=api python api/scripts/match_alert_worker.py
+
   subscription-lifecycle:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '15 1 * * *'
     runs-on: ubuntu-latest
