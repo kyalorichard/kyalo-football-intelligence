@@ -456,8 +456,8 @@ export default function AdminPage() {
               <article className="adminMetric"><small>Research runs</small><strong>{Number(aiIntelligence.persistence?.model_experiment_runs ?? 0).toLocaleString()}</strong><small>Historical evaluations</small></article>
             </div>
             <h5>Data-source registry</h5>
-            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Source</th><th>Data domain</th><th>Access / license</th><th>Configured</th><th>Enabled</th></tr></thead><tbody>
-              {(aiIntelligence.sources ?? []).map((source:any)=><tr key={source.key}><td>{source.key}</td><td>{source.category}</td><td>{source.access} · {source.license}</td><td>{source.configured ? "Yes" : "No"}</td><td>{source.enabled ? "Yes" : "No"}</td></tr>)}
+            <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Source</th><th>Data domain</th><th>Access / license</th><th>Configured</th><th>Enabled</th><th>Freshness SLA</th><th>Quota limits</th></tr></thead><tbody>
+              {(aiIntelligence.sources ?? []).map((source:any)=><tr key={source.key}><td>{source.key}<small>{source.connector_status}</small></td><td>{source.category}</td><td>{source.access} · {source.license}</td><td>{source.configured ? "Yes" : "No"}</td><td>{source.enabled ? "Yes" : "No"}</td><td>{source.freshness_sla_hours == null ? "Not configured" : `${source.freshness_sla_hours} h`}</td><td>{source.quota?.configured ? JSON.stringify(source.quota.limits) : "Not configured"}</td></tr>)}
             </tbody></table></div>
             {aiIntelligence.latest_model_run && <>
             <h5>Latest market-model research</h5>
