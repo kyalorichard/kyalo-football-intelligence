@@ -200,7 +200,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Customer watchlist API and account preferences page implemented for saved teams/competitions.
 - [x] Subscriber saved-prediction history implemented with owner-scoped API endpoints and save/remove controls in the Premium Prediction Centre.
 - [x] Persisted alert preferences implemented, including match, prediction, settlement, channel and quiet-hour settings.
-- [x] Scheduled worker implemented for watchlist-scoped match status, prediction refresh and settlement-correction notifications; migration and scheduled-run validation pending.
+- [x] Scheduled worker implemented for watchlist-scoped match status, prediction refresh and initial-settlement and settlement-correction notifications; migration and scheduled-run validation pending.
 - [ ] Complete account and subscription workflows.
 - [ ] Integrate all administrator panels and server-side permissions.
 - [ ] Complete advertiser campaign, placement, impression, invoice and analytics workflows.
