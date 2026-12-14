@@ -13,6 +13,7 @@ const links = [
   { href: "/coverage", label: "Coverage" },
   { href: "/dashboard", label: "Workspace" },
   { href: "/account", label: "Account" },
+  { href: "/account/preferences", label: "My alerts" },
 ];
 
 export default function WorkspaceNav() {
