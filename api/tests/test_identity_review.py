@@ -1,4 +1,8 @@
-from app.main import (UserContext, admin_identity_review, create_fixture_adjudication,\n                      withdraw_fixture_adjudication, FixtureAdjudicationRequest,\n                      FixtureAdjudicationWithdrawal)\nfrom fastapi import HTTPException\nimport uuid
+from app.main import (UserContext, admin_identity_review, create_fixture_adjudication,
+                      withdraw_fixture_adjudication, FixtureAdjudicationRequest,
+                      FixtureAdjudicationWithdrawal)
+from fastapi import HTTPException
+import uuid
 
 
 class FakeIdentityReviewConnection:
