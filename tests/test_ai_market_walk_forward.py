@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kfi.ai_intelligence import (
     evaluate_market_season_holdout,
     evaluate_market_walk_forward,
+    evaluate_market_three_way_calibration,
+    FEATURE_COLUMNS,
 )
 
 
@@ -75,6 +77,48 @@ class MarketWalkForwardTests(unittest.TestCase):
     def test_invalid_walk_forward_parameters_are_rejected(self):
         with self.assertRaises(ValueError):
             evaluate_market_walk_forward(self.fixtures, test_window=1)
+
+
+    def test_three_way_calibration_uses_disjoint_chronological_windows(self):
+        import numpy as np
+        rows = []
+        rng = np.random.default_rng(17)
+        for day in range(60):
+            for match in range(3):
+                row = {name: float(rng.normal()) for name in FEATURE_COLUMNS}
+                row.update({
+                    "date": pd.Timestamp("2024-01-01T12:00:00Z") + pd.Timedelta(days=day),
+                    "target_1x2": (day + match) % 3,
+                    "target_over_2_5": (day + match) % 2,
+                    "target_btts_yes": (day + match + 1) % 2,
+                })
+                rows.append(row)
+        research_frame = pd.DataFrame(rows)
+        with patch("kfi.ai_intelligence._build_market_research_frame", return_value=research_frame):
+            result = evaluate_market_three_way_calibration(
+                self.fixtures, minimum_train_rows=40,
+                minimum_calibration_rows=40, minimum_test_rows=40,
+            )
+        self.assertEqual(result["evaluation"], "train_calibrate_test")
+        self.assertEqual(result["status"], "research_only")
+        windows = result["windows"]
+        self.assertLess(windows["train_end"], windows["calibration_start"])
+        self.assertLess(windows["calibration_end"], windows["test_start"])
+        self.assertFalse(result["promotion_eligible"])
+        for market in result["markets"].values():
+            if market["status"] == "research_only":
+                self.assertIn("raw", market)
+                self.assertIn("calibrated", market)
+                self.assertFalse(market["promotion_eligible"])
+
+    def test_three_way_calibration_fails_closed_when_middle_window_too_small(self):
+        result = evaluate_market_three_way_calibration(
+            self.fixtures, minimum_train_rows=20,
+            minimum_calibration_rows=1000, minimum_test_rows=2,
+        )
+        self.assertEqual(result["status"], "insufficient_data")
+        self.assertEqual(result["reason"], "insufficient_calibration_rows")
+        self.assertFalse(result["promotion_eligible"])
 
 
 if __name__ == "__main__":
