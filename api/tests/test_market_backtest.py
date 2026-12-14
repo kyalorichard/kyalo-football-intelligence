@@ -199,7 +199,7 @@ def test_specialist_market_endpoint_exposes_competition_evidence_gates():
     assert result["available"] is True
     assert result["evaluation"] == "market_specialist_walk_forward"
     assert result["promotion_eligible"] is False
-    assert "Correct Score" in {item["market"] for item in result["markets"]}
-    assert all(item["evidence_gate"] == "insufficient_sample" for item in result["markets"])
+    assert "Correct Score" in {item["market"] for item in result["specialist_markets"]}
+    assert all(item["evidence_gate"] == "insufficient_sample" for item in result["specialist_markets"])
     assert result["sample_forecasts"]
     assert "not a calibration" in result["message"]
