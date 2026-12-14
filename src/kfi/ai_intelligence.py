@@ -871,7 +871,7 @@ def evaluate_market_three_way_calibration(
                 calibrator = LogisticRegression(solver="lbfgs", random_state=42)
                 calibrator.fit(
                     np.log(np.clip(raw_cal[:, 1], 1e-6, 1 - 1e-6) /
-                           np.clip(1 - raw_cal[:, 1], 1e-6, 1)),
+                           np.clip(1 - raw_cal[:, 1], 1e-6, 1)).reshape(-1, 1),
                     y_cal,
                 )
                 calibrated_positive = calibrator.predict_proba(
