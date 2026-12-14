@@ -20,7 +20,7 @@ from urllib3.util.retry import Retry
 from .provider import APIFootballClient, normalize_fixture, extract_team_match_stats
 from .identity import (
     canonical_team_key, canonical_competition_key, fixture_identity_key,
-    stable_identity_id,
+    normalize_identity_name, stable_identity_id,
 )
 
 
@@ -64,7 +64,9 @@ def _match_key(day: str, home: str, away: str, country=None, competition=None) -
 
 
 def _canonical_competition_id(country: str | None, competition: str) -> int:
-    key = canonical_competition_key(country, competition)
+    # Preserve historical IDs for already-canonical labels; aliases converge
+    # onto the same ID without changing IDs for established exact-name records.
+    key = f"{normalize_identity_name(country or '')}|{canonical_competition_key(country, competition)}"
     return stable_identity_id("competition", key)
 
 
