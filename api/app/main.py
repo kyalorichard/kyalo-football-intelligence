@@ -812,6 +812,12 @@ def prediction_backtest(
     conn=Depends(db_connection),
 ):
     """Run bounded, membership-gated walk-forward or strict season-holdout evaluation."""
+    # Direct function calls in tests/tools receive FastAPI Query objects for
+    # omitted arguments; unwrap them while HTTP requests already supply values.
+    if not isinstance(evaluation, str):
+        evaluation = getattr(evaluation, "default", "walk_forward")
+    if not isinstance(holdout_season, (str, type(None))):
+        holdout_season = getattr(holdout_season, "default", None)
     if evaluation not in {"walk_forward", "season_holdout"}:
         raise HTTPException(status_code=422, detail="evaluation must be walk_forward or season_holdout.")
     rows = conn.execute(
