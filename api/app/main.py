@@ -105,7 +105,7 @@ PUBLIC_MATCH_PREDICTION_FIELDS = (
 )
 
 
-def fixture_statistics(conn, fixture_id: str) -> list[dict]:
+def fixture_statistics(conn, fixture_id: str, fixture: dict | None = None) -> list[dict]:
     """Return persisted team-level match statistics when the optional table exists."""
     table = conn.execute(
         "SELECT to_regclass('kfi_team_match_stats') AS table_name"
@@ -118,7 +118,15 @@ def fixture_statistics(conn, fixture_id: str) -> list[dict]:
            ORDER BY payload->>'team_id'""",
         (str(fixture_id),),
     ).fetchall()
-    return [dict(row["payload"]) for row in rows]
+    statistics = [dict(row["payload"]) for row in rows]
+    if fixture:
+        home_id = str(fixture.get("home_id") or "")
+        away_id = str(fixture.get("away_id") or "")
+        statistics.sort(key=lambda item: (
+            0 if str(item.get("team_id") or "") == home_id else
+            1 if str(item.get("team_id") or "") == away_id else 2
+        ))
+    return statistics
 
 
 def public_prediction_summary(payload: dict) -> dict:
@@ -569,7 +577,7 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
         "fixture": fixture_row["payload"],
         "prediction": prediction,
         "historical_intelligence": historical_intelligence,
-        "match_statistics": fixture_statistics(conn, fixture_id),
+        "match_statistics": fixture_statistics(conn, fixture_id, fixture_row["payload"]),
     }
 
 
