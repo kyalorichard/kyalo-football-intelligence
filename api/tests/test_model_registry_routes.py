@@ -33,3 +33,8 @@ def test_model_comparison_history_and_monitoring_routes_are_registered():
         frozenset({"GET"}),
     ) in routes
     assert ("/v1/admin/model-monitoring", frozenset({"GET"})) in routes
+
+
+def test_model_registry_rollback_route_is_registered():
+    routes = {(route.path, frozenset(route.methods or [])) for route in app.routes}
+    assert ("/v1/admin/models/{market}/rollback", frozenset({"POST"})) in routes
