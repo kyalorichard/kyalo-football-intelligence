@@ -175,3 +175,31 @@ def test_calibrated_market_endpoint_uses_separate_middle_window(monkeypatch):
     assert result["calibration_rows"] == 30
     assert result["test_rows"] == 35
     assert result["promotion_eligible"] is False
+
+
+def test_specialist_market_endpoint_exposes_competition_evidence_gates():
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    rows = [{
+        "payload": {
+            "fixture_id": str(i + 1),
+            "date": (start + timedelta(days=7 * i)).isoformat(),
+            "status": "FT", "league_id": "league-1",
+            "home_id": 10 if i % 2 == 0 else 20,
+            "away_id": 20 if i % 2 == 0 else 10,
+            "home_goals": 2 if i % 3 else 1,
+            "away_goals": 1 if i % 4 else 0,
+        }
+    } for i in range(90)]
+
+    result = prediction_backtest(
+        competition=None, evaluation="market_specialist_walk_forward",
+        holdout_season=None, max_test=35, minimum_train=30,
+        user=None, conn=FakeConnection(rows),
+    )
+    assert result["available"] is True
+    assert result["evaluation"] == "market_specialist_walk_forward"
+    assert result["promotion_eligible"] is False
+    assert "Correct Score" in {item["market"] for item in result["markets"]}
+    assert all(item["evidence_gate"] == "insufficient_sample" for item in result["markets"])
+    assert result["sample_forecasts"]
+    assert "not a calibration" in result["message"]
