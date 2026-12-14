@@ -140,5 +140,33 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
         self.assertEqual(current["actual_home_goals"], 1)
         self.assertEqual(current["actual_away_goals"], 1)
 
+
+    def test_reconciliation_preserves_optional_statistics_when_provider_omits_them(self):
+        ledger = pd.DataFrame([{
+            "prediction_id": "pred-stats", "fixture_id": 303,
+            "generated_at_utc": "2026-12-01T10:00:00Z",
+            "model_version": "test-model",
+            "actual_home_goals": 2, "actual_away_goals": 1,
+            "actual_total_goals": 3, "actual_1x2": "Home",
+            "actual_total_corners": 11, "settlement_status": "settled",
+            "settled_at_utc": "2026-12-02T10:00:00Z",
+        }])
+        written = {}
+        def fake_read(path, table):
+            return ledger.copy()
+        def fake_write(frame, path, table, key_columns, **kwargs):
+            written[table] = frame.copy()
+
+        refreshed = pd.DataFrame([{
+            "fixture_id": 303, "status": "FT",
+            "home_goals": 2, "away_goals": 1,
+        }])
+        with patch("kfi.storage._read_table", side_effect=fake_read), \
+             patch("kfi.storage._write_table", side_effect=fake_write):
+            self.assertEqual(reconcile_prediction_records(refreshed), 0)
+        saved = written["kfi_prediction_ledger"].iloc[0]
+        self.assertEqual(saved["actual_total_corners"], 11)
+        self.assertEqual(saved["settlement_status"], "settled")
+
 if __name__ == "__main__":
     unittest.main()
