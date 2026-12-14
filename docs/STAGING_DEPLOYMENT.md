@@ -12,7 +12,7 @@ Keep the existing Streamlit app independent. This staging deployment is the Next
 
 ## 1. Supabase staging project
 
-Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply these files in order:
+Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply all 24 migrations in this exact order:
 
 - `database/migrations/001_commercial_platform.sql`
 - `database/migrations/002_pesapal_payments.sql`
@@ -32,8 +32,14 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 - `database/migrations/016_integrated_intelligence_contracts.sql`
 - `database/migrations/017_payment_subscription_link.sql`
 - `database/migrations/018_historical_recovery_jobs.sql`
+- `database/migrations/019_historical_recovery_outcomes.sql`
+- `database/migrations/020_fixture_result_adjudications.sql`
+- `database/migrations/021_model_registry_governance.sql`
+- `database/migrations/022_model_comparison_evidence.sql`
+- `database/migrations/023_model_artifact_intake.sql`
+- `database/migrations/024_model_serving_pointers.sql`
 
-Verify all 18 migrations are applied in order and confirm `/ready` returns `status: ready`. Do not apply these migrations to production as part of this runbook.
+Verify all 24 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts. Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
 
@@ -122,3 +128,8 @@ Only after the staging API, database and authentication checks pass, configure a
 ### Migration 020 — fixture result adjudications
 
 Apply `database/migrations/020_fixture_result_adjudications.sql` before using the operations-admin score adjudication controls. Verify that `kfi_fixture_adjudications` exists and is included in the API readiness probe. Decisions are stored separately from provider fixture payloads and prediction history; each decision and withdrawal also creates an administrator audit-log entry. Do not backfill decisions automatically.
+
+
+### Model governance migrations 021–024
+
+Apply migrations 021–024 after migration 020, in order. They add model-registry lifecycle constraints, immutable champion/challenger comparison evidence, integrity-checked ONNX artifact intake and a per-market serving-pointer control-plane table. Artifact staging validates and stores model files; the serving pointer is not yet consumed by the live prediction inference path. Do not describe a staged artifact or registry transition as a production model deployment.
