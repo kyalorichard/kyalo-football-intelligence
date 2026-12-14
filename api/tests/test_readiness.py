@@ -66,5 +66,13 @@ def test_readiness_fails_when_required_tables_are_missing():
     assert "kfi_prediction_ledger" in exc.value.detail["missing_tables"]
 
 
+def test_readiness_fails_when_saved_prediction_migration_is_missing():
+    incomplete = REQUIRED_TABLES - {"kfi_user_saved_predictions"}
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection(incomplete))
+    assert exc.value.status_code == 503
+    assert exc.value.detail["missing_tables"] == ["kfi_user_saved_predictions"]
+
+
 def test_readiness_route_is_registered():
     assert any(route.path == "/ready" for route in app.routes)
