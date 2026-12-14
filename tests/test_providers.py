@@ -157,6 +157,11 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(client.last_report["missing_datasets"], 1)
         self.assertEqual(client.last_report["parse_failures"], 1)
         self.assertEqual(client.last_report["error_count"], 1)
+        outcomes = {item["competition_code"]: item for item in client.last_report["dataset_outcomes"]}
+        self.assertEqual(outcomes["en.1"]["status"], "loaded")
+        self.assertEqual(outcomes["en.1"]["fixtures"], 1)
+        self.assertEqual(outcomes["en.2"]["status"], "parse_failed")
+        self.assertEqual(outcomes["en.3"]["status"], "missing")
 
 
 if __name__ == "__main__":
