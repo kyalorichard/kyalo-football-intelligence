@@ -106,7 +106,7 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
     })
     monkeypatch.setattr(ai_pipeline, "_load_existing_ai_evidence", lambda keys: ({}, "not_configured"))
     monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda evidence, match: {
-        "status": "ok", "model": "test-model",
+        "status": "ok", "model": "test-model", "prompt_version": "kfi-match-context-v1",
         "usage": {"input_tokens": 120, "output_tokens": 40, "total_tokens": 160},
         "latency_ms": 250.0,
         "events": [{
@@ -138,7 +138,7 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
     event = persisted["kfi_ai_events"][0]
     assert evidence["published_at_utc"] == item["published_at_utc"]
     assert evidence["extraction_status"] == "ok"
-    assert evidence["extraction_prompt_version"] == "test-model" if False else True
+    assert evidence["extraction_prompt_version"] == "kfi-match-context-v1"
     assert evidence["extraction_usage"]["total_tokens"] == 160
     assert event["published_at_utc"] == item["published_at_utc"]
     assert event["retrieved_at_utc"] == item["retrieved_at_utc"]
