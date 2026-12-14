@@ -1,0 +1,240 @@
+"""Optional AI and machine-learning services for Kyalo Football Intelligence.
+
+The deterministic prediction engine remains the production fallback. This module
+provides auditable source metadata, leakage-safe feature construction, an
+experimental chronological classifier and evidence-bounded GPT enrichment.
+"""
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import requests
+
+from .models import prior_fixture_mask
+
+SOURCE_CATALOG = (
+    {"key": "openfootball", "category": "fixtures_results", "access": "public_dataset",
+     "license": "CC0-1.0", "enabled_by_default": True,
+     "purpose": "Historical fixtures, results and competition-season coverage",
+     "policy": "Respect upstream availability; retain dataset URL and retrieval timestamp."},
+    {"key": "football_data_org", "category": "fixtures_results", "access": "token_api",
+     "license": "Provider terms", "enabled_by_default": False,
+     "purpose": "Competition, season, match, team and standings data",
+     "policy": "Requires FOOTBALL_DATA_TOKEN; follow provider rate limits and terms."},
+    {"key": "api_football", "category": "fixtures_statistics_lineups", "access": "token_api",
+     "license": "Provider terms", "enabled_by_default": False,
+     "purpose": "Optional fixtures, statistics, lineups and player availability",
+     "policy": "Requires an active account and explicit operator configuration."},
+    {"key": "sportmonks", "category": "fixtures_statistics_odds", "access": "licensed_api",
+     "license": "Commercial provider terms", "enabled_by_default": False,
+     "purpose": "Optional licensed match, team, player and odds enrichment",
+     "policy": "Requires a valid subscription and permitted data-retention rights."},
+    {"key": "official_club_league", "category": "news_availability", "access": "permitted_public_sources",
+     "license": "Per-site terms", "enabled_by_default": False,
+     "purpose": "Official team news, suspensions, injuries and competition updates",
+     "policy": "Use only sources that permit automated access; obey robots, terms and rate limits."},
+)
+
+FEATURE_COLUMNS = (
+    "home_scored_avg", "home_conceded_avg", "home_games",
+    "away_scored_avg", "away_conceded_avg", "away_games",
+    "home_goal_difference_avg", "away_goal_difference_avg",
+    "league_home_goals_avg", "league_away_goals_avg",
+)
+
+
+def source_registry() -> list[dict[str, Any]]:
+    """Return source metadata and configuration state without exposing secrets."""
+    env_for = {
+        "openfootball": None,
+        "football_data_org": "FOOTBALL_DATA_TOKEN",
+        "api_football": "API_FOOTBALL_KEY",
+        "sportmonks": "SPORTMONKS_API_TOKEN",
+        "official_club_league": "KFI_ENABLE_PERMITTED_NEWS_SOURCES",
+    }
+    result = []
+    for source in SOURCE_CATALOG:
+        item = dict(source)
+        env_name = env_for[item["key"]]
+        item["configured"] = bool(os.getenv(env_name)) if env_name else True
+        item["enabled"] = (
+            item["enabled_by_default"] if env_name is None
+            else bool(os.getenv(env_name)) if item["key"] != "official_club_league"
+            else os.getenv(env_name, "").strip().lower() in {"1", "true", "yes"}
+        )
+        if item["key"] == "openfootball":
+            item["enabled"] = True
+        result.append(item)
+    return result
+
+
+def build_match_features(history: pd.DataFrame, fixture: dict) -> dict[str, float]:
+    """Build pre-kickoff team-form features; same-day date-only rows are excluded."""
+    empty = {column: 0.0 for column in FEATURE_COLUMNS}
+    if history is None or history.empty:
+        return empty
+    required = {"date", "home_id", "away_id", "home_goals", "away_goals"}
+    if not required.issubset(history.columns):
+        return empty
+    prior = history.loc[prior_fixture_mask(history, fixture)].copy()
+    if prior.empty:
+        return empty
+    for col in ("home_id", "away_id", "home_goals", "away_goals"):
+        prior[col] = pd.to_numeric(prior[col], errors="coerce")
+    prior = prior.dropna(subset=["home_id", "away_id", "home_goals", "away_goals"])
+    if prior.empty:
+        return empty
+
+    home_id, away_id = float(fixture["home_id"]), float(fixture["away_id"])
+    home_rows = prior.loc[(prior.home_id == home_id) | (prior.away_id == home_id)]
+    away_rows = prior.loc[(prior.home_id == away_id) | (prior.away_id == away_id)]
+
+    def team_summary(rows, team_id):
+        scored = np.where(rows.home_id.to_numpy() == team_id,
+                          rows.home_goals.to_numpy(float), rows.away_goals.to_numpy(float))
+        conceded = np.where(rows.home_id.to_numpy() == team_id,
+                            rows.away_goals.to_numpy(float), rows.home_goals.to_numpy(float))
+        return float(scored.mean()), float(conceded.mean()), int(len(rows))
+
+    hs, hc, hn = team_summary(home_rows, home_id)
+    aws, awc, awn = team_summary(away_rows, away_id)
+    return {
+        "home_scored_avg": hs, "home_conceded_avg": hc, "home_games": float(hn),
+        "away_scored_avg": aws, "away_conceded_avg": awc, "away_games": float(awn),
+        "home_goal_difference_avg": hs - hc, "away_goal_difference_avg": aws - awc,
+        "league_home_goals_avg": float(prior.home_goals.mean()),
+        "league_away_goals_avg": float(prior.away_goals.mean()),
+    }
+
+
+def build_training_frame(fixtures: pd.DataFrame, minimum_history: int = 8) -> pd.DataFrame:
+    """Create chronological 1X2 training rows using only strictly prior results."""
+    required = {"date", "home_id", "away_id", "home_goals", "away_goals"}
+    if fixtures is None or fixtures.empty or not required.issubset(fixtures.columns):
+        return pd.DataFrame(columns=[*FEATURE_COLUMNS, "target", "date"])
+    data = fixtures.copy()
+    data["date"] = pd.to_datetime(data["date"], errors="coerce", utc=True)
+    data = data.dropna(subset=["date", "home_id", "away_id", "home_goals", "away_goals"])
+    data = data.sort_values(["date"], kind="stable").reset_index(drop=True)
+    rows = []
+    for index, fixture in data.iterrows():
+        history = data.iloc[:index]
+        if len(history) < minimum_history:
+            continue
+        features = build_match_features(history, fixture.to_dict())
+        if features["home_games"] < 1 or features["away_games"] < 1:
+            continue
+        hg, ag = int(fixture.home_goals), int(fixture.away_goals)
+        target = 0 if hg > ag else 1 if hg == ag else 2
+        rows.append({**features, "target": target, "date": fixture.date})
+    return pd.DataFrame(rows, columns=[*FEATURE_COLUMNS, "target", "date"])
+
+
+def train_experimental_1x2(fixtures: pd.DataFrame, minimum_rows: int = 120) -> dict[str, Any]:
+    """Fit an experimental HistGradientBoosting classifier with chronological holdout."""
+    frame = build_training_frame(fixtures)
+    if len(frame) < minimum_rows:
+        return {"status": "insufficient_data", "rows": len(frame),
+                "minimum_rows": minimum_rows, "model": None}
+    try:
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        from sklearn.metrics import accuracy_score, log_loss
+    except ImportError:
+        return {"status": "dependency_missing", "rows": len(frame), "model": None}
+    split = max(1, int(len(frame) * 0.8))
+    if split >= len(frame) or frame.iloc[:split].target.nunique() < 2:
+        return {"status": "insufficient_class_diversity", "rows": len(frame), "model": None}
+    x_train = frame.iloc[:split][list(FEATURE_COLUMNS)]
+    y_train = frame.iloc[:split].target.astype(int)
+    x_test = frame.iloc[split:][list(FEATURE_COLUMNS)]
+    y_test = frame.iloc[split:].target.astype(int)
+    if y_test.nunique() < 2:
+        return {"status": "insufficient_holdout_class_diversity", "rows": len(frame), "model": None}
+    model = HistGradientBoostingClassifier(max_iter=120, learning_rate=0.06,
+                                           max_leaf_nodes=15, l2_regularization=1.0,
+                                           random_state=42)
+    model.fit(x_train, y_train)
+    probabilities = model.predict_proba(x_test)
+    return {
+        "status": "research_only", "rows": len(frame), "train_rows": len(x_train),
+        "holdout_rows": len(x_test), "accuracy": float(accuracy_score(y_test, model.predict(x_test))),
+        "log_loss": float(log_loss(y_test, probabilities, labels=[0, 1, 2])),
+        "model": model, "feature_columns": list(FEATURE_COLUMNS),
+        "model_version": "kfi-hist-gradient-1x2-exp-v1",
+        "promotion_eligible": False,
+        "note": "Chronological research holdout only; not calibrated or approved for production.",
+    }
+
+
+GPT_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "properties": {
+        "summary": {"type": "string"},
+        "events": {"type": "array", "items": {"type": "object",
+            "additionalProperties": False, "properties": {
+                "event_type": {"type": "string", "enum": ["injury", "suspension", "manager_change", "team_news", "other"]},
+                "team": {"type": ["string", "null"]},
+                "person": {"type": ["string", "null"]},
+                "effective_date": {"type": ["string", "null"]},
+                "evidence": {"type": "string"},
+                "source_url": {"type": ["string", "null"]},
+                "confidence": {"type": "number"},
+            }, "required": ["event_type", "team", "person", "effective_date", "evidence", "source_url", "confidence"]}},
+        "limitations": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["summary", "events", "limitations"],
+}
+
+
+def extract_match_context(evidence: str, match: dict | None = None) -> dict[str, Any]:
+    """Extract structured facts from supplied evidence; never scrape or invent sources."""
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return {"status": "disabled", "reason": "OPENAI_API_KEY is not configured.", "events": []}
+    evidence = str(evidence or "").strip()
+    if not evidence:
+        return {"status": "no_evidence", "events": []}
+    if len(evidence) > 24000:
+        evidence = evidence[:24000]
+    model = os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini").strip()
+    payload = {
+        "model": model,
+        "input": [
+            {"role": "system", "content": [{"type": "input_text", "text":
+                "Extract only facts explicitly supported by the supplied source text. "
+                "Do not infer injuries, suspensions, dates, teams or source URLs. "
+                "If evidence is ambiguous, state the limitation and omit the event. "
+                "This is research enrichment, not a prediction."}]},
+            {"role": "user", "content": [{"type": "input_text", "text":
+                "Match context: " + json.dumps(match or {}, ensure_ascii=False)
+                + "\nSource evidence:\n" + evidence}]},
+        ],
+        "text": {"format": {"type": "json_schema", "name": "kfi_match_context",
+                            "strict": True, "schema": GPT_SCHEMA}},
+        "max_output_tokens": 1200,
+    }
+    try:
+        response = requests.post(
+            "https://api.openai.com/v1/responses",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload, timeout=(5, 35),
+        )
+        response.raise_for_status()
+        body = response.json()
+        output_text = body.get("output_text")
+        if not output_text:
+            for item in body.get("output", []):
+                for part in item.get("content", []):
+                    if part.get("type") == "output_text":
+                        output_text = part.get("text")
+                        break
+        if not output_text:
+            return {"status": "invalid_response", "events": []}
+        result = json.loads(output_text)
+        return {"status": "ok", "model": model, **result}
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        return {"status": "unavailable", "reason": str(exc)[:300], "events": []}
