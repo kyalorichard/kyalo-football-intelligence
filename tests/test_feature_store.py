@@ -6,6 +6,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kfi.feature_store import build_fixture_feature_snapshot, persist_feature_snapshot
+from kfi.prediction_pipeline import _prediction_feature_evidence
 
 
 class FeatureStoreTests(unittest.TestCase):
@@ -54,6 +55,22 @@ class FeatureStoreTests(unittest.TestCase):
         extra["league_id"] = 99
         snapshot = build_fixture_feature_snapshot(self.fixture, pd.concat([self.history, extra]))
         self.assertEqual(snapshot["feature_values"]["competition_history_matches"], 8)
+
+
+    def test_prediction_evidence_carries_reproducible_team_strength_snapshot(self):
+        evidence = _prediction_feature_evidence(self.fixture, self.history)
+        self.assertEqual(evidence["status"], "available")
+        self.assertEqual(evidence["feature_set"], "kfi_match_context")
+        self.assertEqual(evidence["feature_set_version"], "1.0.0")
+        self.assertEqual(len(evidence["snapshot_hash"]), 64)
+        self.assertIn("home_elo", evidence["values"])
+        self.assertIn("away_elo", evidence["values"])
+        self.assertLessEqual(pd.Timestamp(evidence["as_of"]), pd.Timestamp(evidence["kickoff_at"]))
+
+    def test_incomplete_fixture_evidence_fails_closed_without_raising(self):
+        evidence = _prediction_feature_evidence({"fixture_id": 1}, self.history)
+        self.assertEqual(evidence["status"], "unavailable")
+        self.assertIn("reason", evidence)
 
     def test_persist_uses_idempotent_snapshot_hash(self):
         class Cursor:
