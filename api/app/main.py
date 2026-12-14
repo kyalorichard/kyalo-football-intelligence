@@ -1096,10 +1096,10 @@ def prediction_backtest(
         evaluation = getattr(evaluation, "default", "walk_forward")
     if not isinstance(holdout_season, (str, type(None))):
         holdout_season = getattr(holdout_season, "default", None)
-    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward", "market_expanding", "market_season_holdout"}:
+    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward", "market_expanding", "market_season_holdout", "market_calibrated_holdout"}:
         raise HTTPException(
             status_code=422,
-            detail="evaluation must be walk_forward, season_holdout, market_walk_forward, market_expanding or market_season_holdout."
+            detail="evaluation must be walk_forward, season_holdout, market_walk_forward, market_expanding, market_season_holdout or market_calibrated_holdout."
         )
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
@@ -1144,7 +1144,7 @@ def prediction_backtest(
             season_holdout_backtest, walk_forward_market_backtest,
         )
         from src.kfi.ai_intelligence import (
-            evaluate_market_walk_forward, evaluate_market_season_holdout,
+            evaluate_market_walk_forward, evaluate_market_season_holdout,\n            evaluate_market_three_way_calibration,
         )
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
