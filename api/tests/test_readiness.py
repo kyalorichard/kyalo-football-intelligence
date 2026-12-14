@@ -5,7 +5,7 @@ from app.main import app, readiness, settings
 
 
 REQUIRED_TABLES = {
-    "kfi_fixtures", "kfi_prediction_ledger",
+    "kfi_fixtures", "kfi_prediction_ledger", "kfi_fixture_adjudications",
     "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
     "kfi_payment_reconciliations", "kfi_api_keys",
     "kfi_subscription_cancellation_requests", "kfi_refund_requests",
