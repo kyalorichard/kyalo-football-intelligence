@@ -47,6 +47,30 @@ class HistoricalRecoveryPlanTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     plan_historical_recovery([url])
 
+    def test_classifies_each_structured_provider_outcome(self):
+        from kfi.recovery import classify_recovery_outcome
+        url = dataset_urls()[0]
+        cases = {
+            "loaded": "completed", "missing": "missing", "empty": "empty",
+            "download_failed": "download_failed", "parse_failed": "parse_failed",
+        }
+        for provider_status, expected in cases.items():
+            with self.subTest(provider_status=provider_status):
+                result = classify_recovery_outcome(
+                    [{"dataset_url": url, "status": provider_status, "fixtures": 3,
+                      "error_type": "ValueError"}], url
+                )
+                self.assertEqual(result["status"], expected)
+        self.assertEqual(classify_recovery_outcome([], url)["status"], "failed")
+
+    def test_rejects_ambiguous_or_unknown_dataset_outcomes(self):
+        from kfi.recovery import classify_recovery_outcome
+        url = dataset_urls()[0]
+        duplicate = [{"dataset_url": url, "status": "loaded"}] * 2
+        self.assertEqual(classify_recovery_outcome(duplicate, url)["error_type"], "OutcomeUnavailable")
+        unknown = [{"dataset_url": url, "status": "unknown"}]
+        self.assertEqual(classify_recovery_outcome(unknown, url)["error_type"], "UnknownDatasetOutcome")
+
 
 if __name__ == "__main__":
     unittest.main()
