@@ -51,7 +51,18 @@ Configure:
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon/publishable key only |
 
-Set the API's `ALLOWED_ORIGINS` to the exact web origin. Configure Supabase Auth Site URL, redirect URLs and password-recovery redirect URLs to the deployed web domain.
+Set the API's `ALLOWED_ORIGINS` to the exact web origin, with no trailing slash. For the current production frontend use `https://football.richardkyalo.com` (not the API hostname). Configure Supabase Auth Site URL, redirect URLs and password-recovery redirect URLs to the deployed web domain.
+
+For a direct preflight check after redeploying the API:
+
+```bash
+curl -i -X OPTIONS "https://kyalo-football-intelligence-1.onrender.com/v1/account/requests" \
+  -H "Origin: https://football.richardkyalo.com" \
+  -H "Access-Control-Request-Method: GET" \
+  -H "Access-Control-Request-Headers: authorization,content-type"
+```
+
+The response should include `access-control-allow-origin: https://football.richardkyalo.com` and an allowed-methods header. If it does not, correct `ALLOWED_ORIGINS` in the Render API service and redeploy; do not add a wildcard when credentialed requests are enabled.
 
 ## Database migration order
 
