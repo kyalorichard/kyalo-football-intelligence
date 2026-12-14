@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import WorkspaceNav from "@/components/WorkspaceNav";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 import AdSlot from "@/components/AdSlot";
 
@@ -85,7 +85,9 @@ export default function DashboardPage() {
       <div><div className="eyebrow">PERSONAL INTELLIGENCE WORKSPACE</div><h1>Your football command centre.</h1><p>{account?.email ? `Welcome back, ${account.email}.` : "Your fixtures, predictions and model intelligence in one place."}</p></div>
       <div className="workspacePlan"><span>YOUR MEMBERSHIP</span><strong>{plan}</strong><small>{subscriptionStatus ? `Status: ${subscriptionStatus}` : "Manage your access and preferences"}</small><Link href="/account">Manage account →</Link></div>
     </section>
-    {error && <div className="error" role="alert">{error}</div>}
+    <div className="workspaceStatusBar"><span>{lastUpdated ? `Last refreshed ${new Date(lastUpdated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Workspace data updates when you refresh."}</span><button type="button" className="workspaceRefresh" onClick={() => void loadWorkspace(true)} disabled={loading || refreshing}>{refreshing ? "Refreshing…" : "Refresh data"}</button></div>
+    {error && <div className="error" role="status">{error}</div>}
+    {accountError && <div className="error" role="status">{accountError} Your match and prediction data can still be viewed.</div>}
     <section className="workspaceMetricGrid" aria-label="Platform overview">
       {metrics.map(metric => <Link className="workspaceMetric" href={metric.href} key={metric.label}><span className="workspaceMetricIcon">{metric.icon}</span><small>{metric.label}</small><strong>{typeof metric.value === "number" ? metric.value.toLocaleString() : "—"}</strong><span className="workspaceMetricLink">Explore →</span></Link>)}
     </section>
