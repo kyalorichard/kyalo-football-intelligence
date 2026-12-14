@@ -154,6 +154,19 @@ class ModelTests(unittest.TestCase):
         self.assertIn("Dixon-Coles", result["model_status"])
 
 
+    def test_market_walk_forward_evaluates_each_goal_and_btts_market(self):
+        summary, forecasts, error = walk_forward_market_backtest(
+            self.history, max_test=15, minimum_train=30
+        )
+        self.assertIsNone(error)
+        self.assertEqual(set(summary["market"]), {
+            "Over 1.5 goals", "Over 2.5 goals", "Over 3.5 goals", "BTTS Yes"
+        })
+        self.assertEqual(forecasts["market"].nunique(), 4)
+        self.assertTrue(forecasts["brier"].between(0, 1).all())
+        self.assertTrue(forecasts["log_loss"].ge(0).all())
+        self.assertTrue((summary["n_test"] == 15).all())
+
     def test_model_comparison_runs_three_variants(self):
         summary, forecasts, error = walk_forward_model_comparison(
             self.history, max_test=20, minimum_train=20
