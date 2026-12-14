@@ -173,7 +173,7 @@ def process_kickoff_reminders(conn, *, window_minutes: int = 15) -> int:
                 continue
             key = f"match-kickoff:{user['user_id']}:{fixture_id}:{kickoff.isoformat()}"
             sent += int(_notify(
-                conn, user, kind="match_alert", title="Kickoff reminder",
+                conn, user, kind="kickoff_alert", title="Kickoff reminder",
                 message=f"{label} is scheduled to kick off in about {max(1, round(minutes))} minutes.",
                 event_key=key, href=f"/matches/{fixture_id}",
             ))
@@ -318,12 +318,27 @@ def process_settlement_corrections(conn) -> int:
 
 def process_pending_alerts(conn) -> int:
     rows = conn.execute(
-        """SELECT id, user_id, notification_type, title, message, href,
-                  event_key, in_app_enabled, email_enabled
-           FROM kfi_pending_alerts
-           WHERE deliver_after <= NOW()
-           ORDER BY deliver_after, created_at
-           LIMIT 200 FOR UPDATE SKIP LOCKED"""
+        """SELECT q.id, q.user_id, q.notification_type, q.title, q.message, q.href,
+                  q.event_key,
+                  (q.in_app_enabled AND COALESCE(p.in_app_enabled, TRUE)
+                    AND CASE q.notification_type
+                      WHEN 'match_alert' THEN COALESCE(p.match_status, TRUE)
+                      WHEN 'kickoff_alert' THEN COALESCE(p.match_kickoff, TRUE)
+                      WHEN 'prediction_alert' THEN COALESCE(p.prediction_updates, TRUE)
+                      WHEN 'settlement_correction' THEN COALESCE(p.settlement_updates, TRUE)
+                      ELSE TRUE END) AS in_app_enabled,
+                  (q.email_enabled AND COALESCE(p.email_enabled, FALSE)
+                    AND CASE q.notification_type
+                      WHEN 'match_alert' THEN COALESCE(p.match_status, TRUE)
+                      WHEN 'kickoff_alert' THEN COALESCE(p.match_kickoff, TRUE)
+                      WHEN 'prediction_alert' THEN COALESCE(p.prediction_updates, TRUE)
+                      WHEN 'settlement_correction' THEN COALESCE(p.settlement_updates, TRUE)
+                      ELSE TRUE END) AS email_enabled
+           FROM kfi_pending_alerts q
+           LEFT JOIN kfi_user_alert_preferences p ON p.user_id=q.user_id
+           WHERE q.deliver_after <= NOW()
+           ORDER BY q.deliver_after, q.created_at
+           LIMIT 200 FOR UPDATE OF q SKIP LOCKED"""
     ).fetchall()
     delivered = 0
     for row in rows:
