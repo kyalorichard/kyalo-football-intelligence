@@ -158,7 +158,8 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 
 - `development` is the sole active working branch.
 - `main` remains the release branch and must not be changed without an explicit release decision.
-- Open PR #3 (development → main) and PR #5 (commercial foundation → main) require content/ancestry reconciliation before merge or closure.
+- PR #3 (development → main) remains an open draft validation PR; its checks must pass and release scope must be reviewed before any merge.
+- PR #5 (commercial foundation → main) was closed unmerged on 2026-12-14 as superseded: its feature branch is 226 commits behind development and has no commits ahead. No merge to `main` was performed.
 - Feature branches are not to be used for new work.
 - Do not delete existing feature branches until their unique commits are proven integrated or intentionally discarded.
 - Protect release quality with passing checks and a documented release acceptance decision.
