@@ -2020,6 +2020,8 @@ def public_match_intelligence(fixture_id: str, conn=Depends(db_connection)):
             "evidence": evidence[:600],
             "source_url": source_url,
             "confidence": event.get("confidence"),
+            "published_at_source": event.get("published_at_source"),
+            "published_at_utc": event.get("published_at_utc"),
             "retrieved_at_utc": event.get("retrieved_at_utc"),
             "extracted_at_utc": event.get("extracted_at_utc"),
             "evidence_key": event.get("evidence_key"),
