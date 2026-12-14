@@ -2009,7 +2009,11 @@ def public_match_intelligence(fixture_id: str, conn=Depends(db_connection)):
             continue
         source_url = str(event.get("source_url") or "").strip()
         parsed = urlparse(source_url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        try:
+            safe_port = parsed.port in (None, 443)
+        except ValueError:
+            safe_port = False
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or not safe_port:
             source_url = None
         evidence = str(event.get("evidence") or "").strip()
         if not evidence:
