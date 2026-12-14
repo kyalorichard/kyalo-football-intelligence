@@ -10,10 +10,12 @@ class AIEntityReviewConnection:
         self.rows = rows or []
         self.query = ""
         self.params = None
+        self.calls = []
 
     def execute(self, query, params=None):
         self.query = query
         self.params = params
+        self.calls.append((query, params))
         return self
 
     def fetchone(self):
@@ -53,7 +55,7 @@ def test_admin_ai_entity_review_returns_only_unresolved_events_and_safe_links():
         conn=conn,
     )
 
-    assert conn.params == (25,)
+    assert any("LIMIT %s" in query and params == (25,) for query, params in conn.calls)
     assert result["configured"] is True
     assert result["count"] == 3
     assert result["items"][0]["source_url"] == "https://news.example.org/story/1"
