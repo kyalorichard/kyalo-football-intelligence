@@ -5,7 +5,8 @@ Scheduled GitHub Actions usage:
 Long-running scheduler usage:
     python -m kfi.scheduler
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import argparse
 import logging
 import os
@@ -20,6 +21,18 @@ from .operations import tracked_operation
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 LOG = logging.getLogger("kfi.scheduler")
+
+
+def _pipeline_today(timezone_name: str, now: datetime | None = None) -> date:
+    """Resolve the calendar date in the configured operating timezone."""
+    try:
+        zone = ZoneInfo(timezone_name)
+    except Exception as exc:
+        raise ValueError(f"Invalid DEFAULT_TIMEZONE: {timezone_name}") from exc
+    instant = now or datetime.now(timezone.utc)
+    if instant.tzinfo is None:
+        raise ValueError("The scheduler clock must be timezone-aware.")
+    return instant.astimezone(zone).date()
 
 
 @tracked_operation("prediction_cycle")
@@ -46,6 +59,7 @@ def run_prediction_stage():
 def daily_pipeline():
     """Refresh current-season catalogue, near-term fixtures and recent team history."""
     timezone = os.getenv("DEFAULT_TIMEZONE", "Africa/Nairobi")
+    pipeline_date = _pipeline_today(timezone)
     catalogue_succeeded = False
     date_sync_succeeded = False
     refresh_full_catalogue = os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"}
@@ -66,7 +80,7 @@ def daily_pipeline():
     days_ahead = max(0, int(os.getenv("SYNC_DAYS_AHEAD", "3")))
     total = 0
     for offset in range(days_ahead + 1):
-        target = (date.today() + timedelta(days=offset)).isoformat()
+        target = (pipeline_date + timedelta(days=offset)).isoformat()
         try:
             # The full catalogue refresh above already imported OpenFootball.
             # Avoid downloading every season file again for each date in this loop.
