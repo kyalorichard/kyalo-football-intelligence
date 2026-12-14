@@ -63,3 +63,16 @@ The API also exposes two research-only modes using the experimental HistGradient
 Each fold reports market-level 1X2, Over 2.5 goals and BTTS Yes metrics where class diversity permits: sample counts, accuracy, Brier score, log loss and descriptive probability bins. Markets with insufficient class diversity are explicitly marked unavailable for that fold. Every response sets `promotion_eligible=false`; these experiments do not update the production prediction engine, calibrators or prediction ledger.
 
 The modes are selected through `GET /v1/backtest?evaluation=market_expanding` and `GET /v1/backtest?evaluation=market_season_holdout`. Both remain behind the existing `research_backtesting` access requirement. They are not a substitute for market-specific calibration on a separate chronological calibration sample and a later untouched test sample.
+
+
+## Three-window market calibration research
+
+The Performance Workbench also exposes `market_calibrated_holdout`. This protocol creates three disjoint chronological partitions at complete kickoff-date boundaries:
+
+1. **Training:** fit the experimental market classifier using the earliest eligible observations.
+2. **Calibration:** generate out-of-training predictions for a later, separate window and fit a sigmoid (Platt) transform. Binary markets use one sigmoid; 1X2 uses one-vs-rest sigmoid transforms followed by probability renormalization.
+3. **Final test:** evaluate raw and calibrated probabilities on the latest untouched window. No final-test labels or probabilities are used to fit either the classifier or calibrator.
+
+The response reports Brier score, log loss, expected calibration error (ECE), reliability bins and sample counts for raw and calibrated test probabilities. ECE is the sample-weighted absolute gap between mean predicted confidence and observed frequency across five equal-width bins. For 1X2, confidence is the top-class probability and the observed event is whether the top class was correct; for binary markets, confidence is the positive-class probability and the observed event is the positive outcome.
+
+The evaluator fails closed when a window is too small, chronological boundaries overlap, required classes are absent, dependencies are missing, or calibration fitting fails. Minimum row counts are engineering safeguards, not guarantees of statistical power. A lower test Brier/log loss/ECE after calibration is descriptive evidence only; it does not prove generalization or justify release. All results remain `research_only`, and `promotion_eligible` is always false. Production forecasts, ledger records and model selection are unchanged.
