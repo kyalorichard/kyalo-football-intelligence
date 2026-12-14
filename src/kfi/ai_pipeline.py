@@ -170,6 +170,25 @@ def _persist_ai_records(table: str, records: list[dict]) -> int:
     return saved
 
 
+def _load_existing_ai_evidence(record_keys: list[str]) -> tuple[dict[str, dict], str]:
+    """Read prior successful extractions so recurring feeds do not incur duplicate GPT calls."""
+    database_url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
+    if not database_url or not record_keys:
+        return {}, "not_configured"
+    try:
+        import psycopg
+        with psycopg.connect(database_url, connect_timeout=8) as conn:
+            rows = conn.execute(
+                "SELECT record_key, payload FROM kfi_ai_news_evidence WHERE record_key = ANY(%s)",
+                (record_keys,),
+            ).fetchall()
+        return {str(row["record_key"]): (row["payload"] or {}) for row in rows}, "available"
+    except Exception as exc:
+        # A missing table on first run or a transient cache-read failure must not
+        # block the explicitly enabled enrichment stage. The diagnostic is type-only.
+        return {}, f"unavailable:{type(exc).__name__}"
+
+
 def run_ai_intelligence_cycle() -> dict:
     """Run explicitly enabled AI enrichment and research; never changes production forecasts."""
     report = {"news": {"status": "disabled", "items_seen": 0, "events_extracted": 0},
@@ -182,7 +201,16 @@ def run_ai_intelligence_cycle() -> dict:
         extraction_status_counts: dict[str, int] = {}
         token_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
         latency_values = []
-        for item in feed_report.get("items", []):
+        feed_items = feed_report.get("items", [])
+        existing_evidence, cache_status = _load_existing_ai_evidence(
+            [str(item.get("record_key")) for item in feed_items if item.get("record_key")]
+        )
+        cache_hits = 0
+        for item in feed_items:
+            prior = existing_evidence.get(str(item.get("record_key")))
+            if prior and prior.get("extraction_status") == "ok":
+                cache_hits += 1
+                continue
             extracted = extract_match_context(
                 item["evidence"], {"source_url": item["article_url"], "title": item["title"]}
             )
@@ -201,6 +229,7 @@ def run_ai_intelligence_cycle() -> dict:
                 "record_key": item["record_key"],
                 "extraction_status": extraction_status,
                 "extraction_model": extracted.get("model"),
+                "extraction_prompt_version": extracted.get("prompt_version"),
                 "extraction_usage": usage,
                 "extraction_latency_ms": latency,
                 "extraction_reason": str(extracted.get("reason") or "")[:300] or None,
@@ -219,10 +248,14 @@ def run_ai_intelligence_cycle() -> dict:
                         "retrieved_at_utc": item["retrieved_at_utc"],
                         "extracted_at_utc": datetime.now(timezone.utc).isoformat(),
                         "extraction_model": extracted.get("model"),
+                        "extraction_prompt_version": extracted.get("prompt_version"),
                     })
         report["news"]["evidence_persisted"] = _persist_ai_records("kfi_ai_news_evidence", evidence_rows)
         report["news"]["events_persisted"] = _persist_ai_records("kfi_ai_events", event_rows)
         report["news"]["events_extracted"] = len(event_rows)
+        report["news"]["cache_status"] = cache_status
+        report["news"]["cache_hits"] = cache_hits
+        report["news"]["extraction_attempted"] = sum(extraction_status_counts.values())
         report["news"]["extraction_status_counts"] = extraction_status_counts
         report["news"]["token_usage"] = token_totals
         report["news"]["latency_ms_total"] = round(sum(latency_values), 2)
