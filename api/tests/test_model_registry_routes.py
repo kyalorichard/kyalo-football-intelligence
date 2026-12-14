@@ -1,0 +1,23 @@
+from app.main import app
+
+
+def test_persistent_model_registry_routes_are_registered():
+    routes = {(route.path, frozenset(route.methods or [])) for route in app.routes}
+    assert ("/v1/admin/models", frozenset({"GET"})) in routes
+    assert ("/v1/admin/models", frozenset({"POST"})) in routes
+    assert (
+        "/v1/admin/models/{model_name}/{model_version}/{market}/transition",
+        frozenset({"POST"}),
+    ) in routes
+
+
+def test_model_registry_transition_is_not_a_public_prediction_route():
+    route = next(
+        route for route in app.routes
+        if route.path == "/v1/admin/models/{model_name}/{model_version}/{market}/transition"
+    )
+    dependency_names = {
+        getattr(dependency.call, "__name__", "")
+        for dependency in route.dependant.dependencies
+    }
+    assert "dependency" in dependency_names
