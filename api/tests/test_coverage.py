@@ -95,3 +95,14 @@ def test_coverage_reports_only_stored_catalogue_dimensions(monkeypatch):
     assert dataset_coverage["en.1"]["status"] == "no_fixture_records"
     assert sum(row["fixtures"] for row in result["season_coverage"]) == 50
     assert "do not represent all competitions available worldwide" in result["coverage_note"]
+
+
+def test_coverage_survives_invalid_catalogue_configuration(monkeypatch):
+    monkeypatch.setenv("OPENFOOTBALL_DATASETS", "{not-valid-json")
+    result = coverage(conn=FakeConnection())
+
+    assert result["catalogue_configuration_status"] == "invalid"
+    assert "catalogue configuration is invalid" in result["catalogue_configuration_error"]
+    assert result["catalogue_coverage"] == []
+    assert result["catalogue_coverage_summary"]["expected_datasets"] == 0
+    assert result["catalogue_coverage_summary"]["representation_pct"] is None
