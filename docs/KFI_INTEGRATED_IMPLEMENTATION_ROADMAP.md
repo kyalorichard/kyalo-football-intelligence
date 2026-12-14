@@ -238,7 +238,7 @@ These cannot be marked complete from repository code alone:
 - Add prompt/version controls, rate/cost limits, caching, injection protection and graceful failure. GPT must not override statistical probabilities or invent match facts.
 
 ### Workstream D — Model artifact serving and governance
-- Complete ONNX artifact validation and immutable artifact storage introduced in migration 020.
+- Complete ONNX artifact validation and immutable artifact storage introduced in migration 023.
 - Add market-specific inference adapters and feature-schema compatibility checks.
 - Add explicit super-admin activation, serving-pointer history and audited serving rollback.
 - Require matched-cohort challenger evidence, independent calibration gates, artifact integrity and smoke tests before activation.
@@ -280,7 +280,7 @@ M6 is complete only when all seven workstreams are integrated, critical end-to-e
 
 ### Current starting point and explicit carry-forward
 - Model comparison evidence, registry history, drift monitoring and controlled registry rollback exist.
-- Migration 020 and ONNX artifact staging/validation are in the repository; serving activation and actual inference integration remain outstanding.
+- Migration 023 and ONNX artifact staging/validation are in the repository; serving activation and actual inference integration remain outstanding.
 - Historical completeness, provider reconciliation, full feature availability auditing, market-wide evaluation and GPT evidence integration remain acceptance work.
 - Existing production forecast generation remains unchanged until the M6 activation gates are met.
 
@@ -307,3 +307,13 @@ The fixture discovery path now supports the following code-side capabilities on 
 - API regression tests cover the season predicate, parameter ordering, pagination metadata, sorted season facets and invalid date ranges.
 
 This closes the repository implementation portion of the fixture discovery/filtering milestone. Live data coverage, deployed API compatibility and browser acceptance still require verification against the target environment; the feature is not evidence that additional seasons have been imported.
+
+
+## M6 delivery update — 2026-12-14: prediction market and frontend contract alignment
+
+- The Performance Workbench now exposes the API's market-specific chronological goals/BTTS evaluation mode alongside specialist-market, expanding-window, season-holdout and calibrated research modes. The UI renders market sample counts, accuracy, Brier score, log loss, mean predicted probability and observed rate; outputs remain research-only.
+- The public prediction feed remains intentionally limited to its public 1X2, Over 2.5 and BTTS Yes contract. Advanced market probabilities, scoreline candidates, corners/cards and model-training details remain behind the subscriber prediction endpoint; the public API does not leak premium ledger fields.
+- The public prediction page links to the separate Advanced Prediction Centre. The subscriber centre retains market grouping for 1X2, goals, BTTS, double chance, correct score, corners and cards, while unsupported event markets remain absent when the underlying event data is insufficient.
+- Regression coverage was added for the public prediction allowlist and privacy boundary. The season-aware fixture API and UI changes are separately covered by fixture-search and competition-facet tests.
+
+Repository code and CI acceptance are distinct from live catalogue volume, entitlement verification and browser journeys. No additional historical data is claimed to have been imported and no new market is represented as production-calibrated.
