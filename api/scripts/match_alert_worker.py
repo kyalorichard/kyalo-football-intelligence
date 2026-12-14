@@ -376,6 +376,17 @@ def main() -> int:
         print("DATABASE_URL is required.", file=sys.stderr)
         return 2
     with psycopg.connect(database_url, connect_timeout=15, row_factory=dict_row) as conn:
+        schema = conn.execute(
+            """SELECT to_regclass('kfi_user_watchlist') AS watchlist,
+                      to_regclass('kfi_user_alert_preferences') AS preferences,
+                      to_regclass('kfi_fixture_alert_state') AS fixture_state,
+                      to_regclass('kfi_user_prediction_alert_state') AS prediction_state,
+                      to_regclass('kfi_pending_alerts') AS pending_alerts,
+                      to_regclass('kfi_user_kickoff_alert_state') AS kickoff_state"""
+        ).fetchone()
+        if not schema or not all(schema.values()):
+            print("Customer alert migrations are not fully applied; skipping this scheduled run.")
+            return 0
         pending_count = process_pending_alerts(conn)
         kickoff_count = process_kickoff_reminders(conn)
         status_count = process_match_statuses(conn)
