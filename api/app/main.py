@@ -4403,7 +4403,7 @@ def readiness(conn=Depends(db_connection)):
     conn.execute("SELECT 1").fetchone()
     required_tables = [
         # Core football data and prediction services.
-        "kfi_fixtures", "kfi_prediction_ledger",
+        "kfi_fixtures", "kfi_prediction_ledger", "kfi_fixture_adjudications",
         # Membership, checkout, payment verification and reconciliation.
         "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
         "kfi_payment_reconciliations", "kfi_api_keys",
