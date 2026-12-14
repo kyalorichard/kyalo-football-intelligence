@@ -278,6 +278,7 @@ def fixtures(
     date_to: date | None = Query(default=None),
     competition: str | None = Query(default=None, max_length=120),
     country: str | None = Query(default=None, max_length=100),
+    season: str | None = Query(default=None, max_length=20),
     status: str | None = Query(default=None, max_length=20),
     q: str | None = Query(default=None, max_length=100),
     conn=Depends(db_connection),
@@ -303,14 +304,16 @@ def fixtures(
         AND COALESCE(payload->>'date', payload->>'fixture_date', '') <= %s
         AND (%s::text IS NULL OR COALESCE(payload->>'league', payload->>'competition', '') ILIKE %s)
         AND (%s::text IS NULL OR COALESCE(payload->>'country', '') ILIKE %s)
+        AND (%s::text IS NULL OR COALESCE(payload->>'season', '') ILIKE %s)
         AND (%s::text IS NULL OR UPPER(COALESCE(payload->>'status', '')) = ANY(%s))
         AND (%s::text IS NULL OR
              COALESCE(payload->>'home_team', '') ILIKE %s OR
              COALESCE(payload->>'away_team', '') ILIKE %s)
     """
+    season_pattern = f"%{season.strip()}%" if season and season.strip() else None
     params = (start_date, end_date, competition_pattern, competition_pattern,
-              country_pattern, country_pattern, status_value, status_values,
-              pattern, pattern, pattern)
+              country_pattern, country_pattern, season_pattern, season_pattern,
+              status_value, status_values, pattern, pattern, pattern)
     count_row = conn.execute(f"SELECT COUNT(*) AS total FROM kfi_fixtures WHERE {where}", params).fetchone()
     rows = conn.execute(
         f"""SELECT payload FROM kfi_fixtures WHERE {where}
