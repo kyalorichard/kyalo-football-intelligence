@@ -20,6 +20,8 @@ REQUIRED_TABLES = {
     "kfi_fixture_alert_state", "kfi_user_prediction_alert_state",
     "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
     "kfi_user_saved_predictions", "kfi_referral_redemptions",
+    "kfi_data_provenance", "kfi_feature_snapshots", "kfi_model_experiments",
+    "kfi_model_registry", "kfi_model_registry_audit",
 }
 
 
