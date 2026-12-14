@@ -238,3 +238,27 @@ def test_chronological_holdout_never_splits_a_single_prediction_batch():
     assert chronological["development_count"] == 10
     assert chronological["holdout_count"] == 0
     assert chronological["holdout"]["evaluated"] == 0
+
+def test_probability_market_calibration_gate_requires_minimum_evidence(monkeypatch):
+    monkeypatch.setenv("KFI_CALIBRATION_MIN_SAMPLE", "50")
+    rows = [forecast(i % 28 + 1) for i in range(20)]
+    result = prediction_performance(conn=FakeConnection(rows))
+    assert result["calibration_gate_1x2"]["status"] == "insufficient_evidence"
+    assert result["markets"]["over_2_5"]["calibration_gate"]["status"] == "insufficient_evidence"
+
+
+def test_probability_market_calibration_gate_marks_good_large_sample_for_review(monkeypatch):
+    monkeypatch.setenv("KFI_CALIBRATION_MIN_SAMPLE", "50")
+    monkeypatch.setenv("KFI_CALIBRATION_MAX_ECE", "0.10")
+    monkeypatch.setenv("KFI_CALIBRATION_MAX_BRIER", "0.25")
+    rows = []
+    for i in range(100):
+        item = forecast(i % 28 + 1, actual="Home")
+        item.update({
+            "p_home": 0.95, "p_draw": 0.03, "p_away": 0.02,
+            "actual_over_2_5": True, "p_over_2_5": 0.95,
+        })
+        rows.append(item)
+    result = prediction_performance(conn=FakeConnection(rows))
+    assert result["calibration_gate_1x2"]["status"] == "candidate_for_review"
+    assert result["markets"]["over_2_5"]["calibration_gate"]["status"] == "candidate_for_review"
