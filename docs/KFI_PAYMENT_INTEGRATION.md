@@ -41,7 +41,7 @@ Disclose KFI's actual football analytics and prediction product, including any b
 - `GET /v1/plans`: public plan catalogue with server-controlled KES prices.
 - `POST /v1/payments/checkout`: authenticated Pesapal hosted order creation.
 - `GET /v1/payments/{tx_ref}`: authenticated owner-only payment status.
-- `GET /v1/webhooks/pesapal`: IPN handler that independently queries Pesapal transaction status.
+- `GET /v1/webhooks/pesapal`: IPN handler that accepts registered GET or JSON POST notifications and independently queries Pesapal transaction status.
 
 ## Database migrations
 Apply in order:
@@ -68,7 +68,7 @@ Backend only:
 Never commit merchant credentials. Never expose secrets in `NEXT_PUBLIC_*` variables.
 
 ## IPN registration
-Run `python api/scripts/register_pesapal_ipn.py` with Pesapal credentials and the public `PESAPAL_IPN_URL` configured. Copy the returned `ipn_id` into `PESAPAL_IPN_ID`. Register once per environment (sandbox and production separately).
+Run `python api/scripts/register_pesapal_ipn.py` with Pesapal credentials and the public `PESAPAL_IPN_URL` configured. The API endpoint accepts both GET query-string IPNs and JSON POST IPNs; keep `PESAPAL_IPN_NOTIFICATION_TYPE` aligned with the method selected during registration. Copy the returned `ipn_id` into `PESAPAL_IPN_ID`. Register once per environment (sandbox and production separately).
 
 ## Launch gates
 - Pesapal merchant account approved for KFI's actual product category.
