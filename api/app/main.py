@@ -2257,8 +2257,8 @@ def admin_create_ai_team_alias(
     if alias_key == canonical_key:
         raise HTTPException(status_code=422, detail="Alias already matches the canonical team name.")
 
-    conflicts = conn.execute(
-        """SELECT DISTINCT identity_key FROM (
+    all_team_rows = conn.execute(
+        """SELECT DISTINCT team_name, identity_key FROM (
              SELECT payload->>'home_team' AS team_name,
                     NULLIF(payload->>'home_identity_key','') AS identity_key
              FROM kfi_fixtures
@@ -2267,10 +2267,13 @@ def admin_create_ai_team_alias(
                     NULLIF(payload->>'away_identity_key','') AS identity_key
              FROM kfi_fixtures
            ) teams
-           WHERE btrim(lower(regexp_replace(COALESCE(team_name,''),'[^[:alnum:]]+',' ','g')))= %s
-             AND identity_key IS NOT NULL AND identity_key <> %s""",
-        (alias_key, identity_key),
+           WHERE NULLIF(team_name,'') IS NOT NULL AND identity_key IS NOT NULL"""
     ).fetchall()
+    conflicts = [
+        row for row in all_team_rows
+        if _normalise_ai_team_alias(str(row["team_name"])) == alias_key
+        and str(row["identity_key"]) != identity_key
+    ]
     if conflicts:
         raise HTTPException(status_code=409, detail="This alias is already a canonical name for another team.")
 
@@ -2295,21 +2298,29 @@ def admin_create_ai_team_alias(
     ).fetchone()
     resolved = []
     if event_table and event_table["available"]:
-        resolved = conn.execute(
-        """UPDATE kfi_ai_events
-           SET payload = jsonb_set(
-               jsonb_set(
-                 jsonb_set(
-                   jsonb_set(payload, '{team}', to_jsonb(%s::text), true),
-                   '{canonical_team_name}', to_jsonb(%s::text), true),
-                 '{canonical_team_identity_key}', to_jsonb(%s::text), true),
-               '{entity_resolution_status}', to_jsonb('exact_name_match'::text), true),
-               updated_at=NOW()
-           WHERE btrim(lower(regexp_replace(COALESCE(payload->>'team',''),'[^[:alnum:]]+',' ','g'))) = %s
-             AND payload->>'entity_resolution_status' IN ('ambiguous','needs_review')
-           RETURNING record_key""",
-        (canonical_name, canonical_name, identity_key, alias_key),
+        unresolved_rows = conn.execute(
+            """SELECT record_key, payload FROM kfi_ai_events
+               WHERE payload->>'entity_resolution_status' IN ('ambiguous','needs_review')"""
         ).fetchall()
+        for event_row in unresolved_rows:
+            event_payload = event_row["payload"] or {}
+            if _normalise_ai_team_alias(str(event_payload.get("team") or "")) != alias_key:
+                continue
+            updated = conn.execute(
+                """UPDATE kfi_ai_events
+                   SET payload = jsonb_set(
+                       jsonb_set(
+                         jsonb_set(
+                           jsonb_set(payload, '{team}', to_jsonb(%s::text), true),
+                           '{canonical_team_name}', to_jsonb(%s::text), true),
+                         '{canonical_team_identity_key}', to_jsonb(%s::text), true),
+                       '{entity_resolution_status}', to_jsonb('exact_name_match'::text), true),
+                       updated_at=NOW()
+                   WHERE record_key=%s RETURNING record_key""",
+                (canonical_name, canonical_name, identity_key, event_row["record_key"]),
+            ).fetchone()
+            if updated:
+                resolved.append(updated)
     _admin_audit(
         conn, admin, "ai.team_alias_created", "ai_team_alias", alias_key,
         {"canonical_team_name": canonical_name, "team_identity_key": identity_key,
