@@ -47,7 +47,7 @@ Rewarded decisions require a fulfilment reference and are written to the adminis
 - Signed-in customers manage saved teams and competitions through `GET/POST/DELETE /v1/account/watchlist` and alert settings through `GET/PATCH /v1/account/alert-preferences`.
 - The Next.js page is `/account/preferences`; the workspace navigation and dashboard link to it.
 - Run `PYTHONPATH=api python api/scripts/match_alert_worker.py` every five minutes. It dispatches saved-entity match-status, new-prediction and settlement-correction notifications, using idempotent event keys. Email delivery is handed to the existing outbox worker.
-- Quiet-hour settings are persisted for later enforcement; the current alert worker does not yet defer delivery during quiet hours. Do not advertise quiet-hour suppression until that control is implemented and tested.
+- Quiet-hour settings are enforced by the scheduled worker using the saved IANA timezone and a durable pending-alert queue. Do not advertise quiet-hour suppression until that control is implemented and tested.
 
 ## Prediction evaluation and calibration gates
 - `GET /v1/performance` reports market-specific accuracy, Brier score, log loss, reliability bins, expected calibration error and 95% Wilson intervals for accuracy where applicable.
