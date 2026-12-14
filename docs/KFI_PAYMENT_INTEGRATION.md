@@ -47,6 +47,7 @@ Disclose KFI's actual football analytics and prediction product, including any b
 Apply in order:
 1. `database/migrations/001_commercial_platform.sql`
 2. `database/migrations/002_pesapal_payments.sql`
+3. Apply `database/migrations/016_payment_subscription_link.sql` after the intervening migrations through 015; it adds the originating payment-order reference to each new subscription term.
 
 The payment order table stores the KFI merchant reference, Pesapal order tracking ID, amount, currency, verified payment method and provider confirmation code. IPN events are idempotent through the payment-event table. Existing fixture and prediction ledgers are unchanged.
 
