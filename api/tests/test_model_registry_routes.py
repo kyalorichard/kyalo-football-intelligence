@@ -21,3 +21,15 @@ def test_model_registry_transition_is_not_a_public_prediction_route():
         for dependency in route.dependant.dependencies
     }
     assert "dependency" in dependency_names
+
+
+
+def test_model_comparison_history_and_monitoring_routes_are_registered():
+    routes = {(route.path, frozenset(route.methods or [])) for route in app.routes}
+    assert ("/v1/admin/models/compare", frozenset({"POST"})) in routes
+    assert ("/v1/admin/model-comparisons", frozenset({"GET"})) in routes
+    assert (
+        "/v1/admin/models/{model_name}/{model_version}/{market}/history",
+        frozenset({"GET"}),
+    ) in routes
+    assert ("/v1/admin/model-monitoring", frozenset({"GET"})) in routes
