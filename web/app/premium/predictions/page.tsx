@@ -58,6 +58,9 @@ export default function PremiumPredictionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [plan, setPlan] = useState("");
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [savingPrediction, setSavingPrediction] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -75,9 +78,16 @@ export default function PremiumPredictionsPage() {
         const body = await response.json();
         if (response.status === 403) throw new Error("An active KFI membership is required to access the subscriber prediction centre.");
         if (!response.ok) throw new Error(body.detail ?? "Unable to load subscriber forecasts.");
+        const savedResponse = await fetch(`${base}/v1/account/saved-predictions?limit=500`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const savedBody = savedResponse.ok ? await savedResponse.json() : { items: [] };
         if (active) {
           setItems(Array.isArray(body.items) ? body.items : []);
           setPlan(String(body.subscriber_plan ?? ""));
+          setSavedIds(new Set((Array.isArray(savedBody.items) ? savedBody.items : [])
+            .map((item: Forecast) => String(item.saved_prediction_id ?? item.prediction_id ?? ""))
+            .filter(Boolean)));
         }
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : "Unable to load predictions.");
@@ -87,13 +97,48 @@ export default function PremiumPredictionsPage() {
     return () => { active = false; };
   }, []);
 
+  async function toggleSavedPrediction(p: Forecast) {
+    const predictionId = String(p.prediction_id ?? "");
+    const fixtureId = String(p.fixture_id ?? "");
+    if (!predictionId || !fixtureId || savingPrediction) return;
+    setSavingPrediction(predictionId); setError("");
+    try {
+      const { data } = await supabaseBrowser().auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Sign in is required.");
+      const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
+      if (!base) throw new Error("The KFI data API has not been configured.");
+      const isSaved = savedIds.has(predictionId);
+      const response = await fetch(
+        isSaved
+          ? `${base}/v1/account/saved-predictions/${encodeURIComponent(predictionId)}`
+          : `${base}/v1/account/saved-predictions`,
+        {
+          method: isSaved ? "DELETE" : "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          ...(isSaved ? {} : { body: JSON.stringify({ prediction_id: predictionId, fixture_id: fixtureId }) }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail ?? "Could not update saved prediction history.");
+      setSavedIds(current => {
+        const next = new Set(current);
+        if (isSaved) next.delete(predictionId); else next.add(predictionId);
+        return next;
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update saved prediction history.");
+    } finally { setSavingPrediction(""); }
+  }
+
   const matchingFixtures = useMemo(() => {
     const term = query.trim().toLowerCase();
     return items.filter((p) => {
       const identity = [p.home_team, p.away_team, p.competition].filter(Boolean).join(" ").toLowerCase();
-      return !term || identity.includes(term);
+      return (!term || identity.includes(term))
+        && (!savedOnly || savedIds.has(String(p.prediction_id ?? "")));
     });
-  }, [items, query]);
+  }, [items, query, savedOnly, savedIds]);
 
   const filtered = useMemo(() => {
     return matchingFixtures.filter((p) => {
@@ -116,6 +161,7 @@ export default function PremiumPredictionsPage() {
         <option value="btts">Both teams to score</option><option value="double">Double chance</option>
         <option value="score">Correct score</option><option value="corners">Corners</option><option value="cards">Cards</option>
       </select>
+      <label className="fine"><input type="checkbox" checked={savedOnly} onChange={e => setSavedOnly(e.target.checked)} /> Show saved predictions only ({savedIds.size})</label>
     </div>
     {loading ? <div className="empty"><h3>Loading subscriber forecasts…</h3></div> :
       error ? <div className="empty"><h3>Subscriber access unavailable</h3><p>{error}</p><a className="matchLink" href="/account">Review membership →</a></div> :
@@ -125,6 +171,12 @@ export default function PremiumPredictionsPage() {
         return <article className="matchPanel" key={String(p.prediction_id ?? p.fixture_id ?? i)}>
           <div className="matchPanelHead"><div><small>{String(p.competition ?? "Football")} · {String(p.fixture_date ?? p.date ?? "Date pending")}</small><h3>{String(p.home_team ?? "Home")} <span className="versus">vs</span> {String(p.away_team ?? "Away")}</h3></div>
             {p.fixture_id != null && <a className="matchLink" href={`/matches/${encodeURIComponent(String(p.fixture_id))}`}>Match centre →</a>}
+          </div>
+          <div className="premiumExtra">
+            <button className="matchLink" type="button" disabled={!p.prediction_id || savingPrediction === String(p.prediction_id)}
+              onClick={() => void toggleSavedPrediction(p)}>
+              {savingPrediction === String(p.prediction_id) ? "Saving…" : savedIds.has(String(p.prediction_id ?? "")) ? "Remove from saved history" : "Save prediction"}
+            </button>
           </div>
           {values.length > 0 && <div className="marketProbabilityGrid">{values.map((x) => <div className="marketProbability" key={x.label}><span>{x.label}</span><strong>{x.value}</strong></div>)}</div>}
           {(market === "all" || market === "score") && <div className="premiumExtra">
