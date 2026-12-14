@@ -378,6 +378,13 @@ export default function AdminPage() {
   async function transitionModel(item: any, nextState: string) {
     const reason = window.prompt(`Reason for ${nextState.replaceAll("_", " ")} transition:`)?.trim();
     if (!reason) return;
+    const calibrationStatus = nextState === "production"
+      ? window.prompt("Calibration status: enter passed or waived_with_audit. An audited waiver requires a documented reason.", item.calibration_status || "not_evaluated")?.trim()
+      : item.calibration_status;
+    if (nextState === "production" && !["passed", "waived_with_audit"].includes(calibrationStatus || "")) {
+      setError("Production requires passed calibration or an audited waiver.");
+      return;
+    }
     setSaving(true); setError(""); setNotice("");
     try {
       await request(`/v1/admin/models/${encodeURIComponent(item.model_name)}/${encodeURIComponent(item.model_version)}/${encodeURIComponent(item.market)}/transition`, {
@@ -385,7 +392,7 @@ export default function AdminPage() {
           next_state: nextState, reason,
           evidence_experiment_id: item.experiment_id || null,
           comparison_id: modelComparisons.find(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)?.comparison_id || null,
-          calibration_status: item.calibration_status,
+          calibration_status: calibrationStatus,
         }),
       });
       setNotice(`Model ${item.model_name} ${item.model_version} moved to ${nextState}.`);
