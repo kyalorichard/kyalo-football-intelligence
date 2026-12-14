@@ -173,6 +173,7 @@ export default function MatchDetailPage() {
           {headToHead ? <div className="historicalH2h">
             <h4>Head-to-head · latest 10 meetings</h4>
             <p className="fine">Scope: {text(historical.head_to_head_scope, "available competition history")} · {text(headToHead.matches_available, "0")} prior meetings.</p>
+            <p className="fine">Scope: {text(historical.head_to_head_scope, "available competition history")} · {text(headToHead.matches_available, "0")} prior meetings.</p>
             <div className="historicalH2hMetrics">
               <div><small>{text(fixture.home_team, "Home")} wins</small><strong>{text(headToHead.home_team_wins, "0")}</strong></div>
               <div><small>Draws</small><strong>{text(headToHead.draws, "0")}</strong></div>
@@ -211,6 +212,11 @@ export default function MatchDetailPage() {
                 <span className="distributionAway" style={{width:`${awayWidth}%`}}/>
               </div>
               <div className="distributionLegend"><span><i className="legendHome"/>Home</span><span><i className="legendDraw"/>Draw</span><span><i className="legendAway"/>Away</span></div>
+              {prediction.probability_uncertainty && <div className="modelDataLimits">
+                <div><strong>Probability distribution uncertainty: {text((prediction.probability_uncertainty as RecordData).level, "Not recorded")}</strong>
+                  <span>Normalized entropy: {text((prediction.probability_uncertainty as RecordData).normalized_entropy, "—")} · Top-outcome probability gap: {text((prediction.probability_uncertainty as RecordData).top_two_probability_gap, "—")}. This describes probability dispersion, not a confidence interval or calibrated certainty.</span>
+                </div>
+              </div>}
               {prediction.probability_uncertainty && <div className="modelDataLimits">
                 <div><strong>Probability distribution uncertainty: {text((prediction.probability_uncertainty as RecordData).level, "Not recorded")}</strong>
                   <span>Normalized entropy: {text((prediction.probability_uncertainty as RecordData).normalized_entropy, "—")} · Top-outcome probability gap: {text((prediction.probability_uncertainty as RecordData).top_two_probability_gap, "—")}. This describes probability dispersion, not a confidence interval or calibrated certainty.</span>
