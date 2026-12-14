@@ -8,7 +8,7 @@
 5. Health check: `http://localhost:8000/health`.
 
 ## Kenya payments
-Apply migrations `001_commercial_platform.sql` through `013_match_alert_worker_state.sql` in numeric order before enabling all customer watchlist and alert features. Test migrations on staging and back up the database before production application. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
+Apply migrations `001_commercial_platform.sql` through `015_user_saved_prediction_history.sql` in numeric order before enabling all customer watchlist and alert features. Test migrations on staging and back up the database before production application. Configure Pesapal sandbox credentials, register the public IPN endpoint using `python api/scripts/register_pesapal_ipn.py`, then set the returned `PESAPAL_IPN_ID`. Configure approved KES plan prices on the backend. See `docs/KFI_PAYMENT_INTEGRATION.md`.
 
 Checkout amounts are selected from backend configuration; the browser never supplies the amount. Payment completion is confirmed by querying Pesapal's transaction-status endpoint from the IPN handler. The first release grants a 30-day term; renewals are customer-initiated until recurring-card enrollment is explicitly enabled and tested with the merchant account.
 
@@ -45,7 +45,7 @@ Rewarded decisions require a fulfilment reference and are written to the adminis
 ## Customer watchlists and alerts
 - Apply migrations 012 and 013 after migrations 001-011.
 - Signed-in customers manage saved teams and competitions through `GET/POST/DELETE /v1/account/watchlist` and alert settings through `GET/PATCH /v1/account/alert-preferences`.
-- The Next.js page is `/account/preferences`; the workspace navigation and dashboard link to it.
+- The Next.js page is `/account/preferences`; the workspace navigation and dashboard link to it. Subscribers can save and remove forecast records in `/premium/predictions`; `GET /v1/account/saved-predictions` returns the user's saved forecast history, including older saved records.
 - Run `PYTHONPATH=api python api/scripts/match_alert_worker.py` every five minutes. It dispatches saved-entity match-status, new-prediction and settlement-correction notifications, using idempotent event keys. Email delivery is handed to the existing outbox worker.
 - Quiet-hour settings are enforced by the scheduled worker using the saved IANA timezone and a durable pending-alert queue. Do not advertise quiet-hour suppression until that control is implemented and tested.
 
