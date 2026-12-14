@@ -5252,6 +5252,7 @@ def model_serving_diagnostics(
                a.market AS artifact_market,
                a.experiment_id AS artifact_experiment_id,
                a.artifact_bytes,
+               a.artifact_format,
                a.validation_status,
                r.model_name AS registry_model_name,
                r.model_version AS registry_model_version,
