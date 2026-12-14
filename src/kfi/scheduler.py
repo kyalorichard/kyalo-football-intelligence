@@ -61,21 +61,46 @@ def daily_pipeline():
     timezone = os.getenv("DEFAULT_TIMEZONE", "Africa/Nairobi")
     pipeline_date = _pipeline_today(timezone)
     catalogue_succeeded = False
+    catalogue_error = None
+    catalogue_report = {}
     date_sync_succeeded = False
     refresh_full_catalogue = os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"}
     if refresh_full_catalogue:
         try:
             count = sync_fixture_catalog()
-            catalogue_succeeded = count > 0
-            report = get_last_catalog_report()
+            catalogue_report = get_last_catalog_report()
+            provider_reports = catalogue_report.get("providers", [])
+            failed_providers = [
+                item.get("provider", "unknown")
+                for item in provider_reports if item.get("status") == "failed"
+            ]
+            catalogue_succeeded = count > 0 and not failed_providers
             LOG.info(
-                "Catalogue refresh completed: %s fixtures retrieved; providers=%s",
-                count, report.get("successful_sources", [])
+                "Historical catalogue refresh: fixtures=%s saved_or_merged=%s providers=%s",
+                count,
+                catalogue_report.get("fixtures_saved_or_merged", "not reported"),
+                catalogue_report.get("successful_sources", []),
             )
-        except Exception:
-            LOG.exception("Current-season catalogue refresh failed; continuing with date-level updates")
+            for item in provider_reports:
+                LOG.info(
+                    "Catalogue provider=%s status=%s seasons=%s datasets=%s/%s missing=%s rows=%s",
+                    item.get("provider"), item.get("status"),
+                    ",".join(item.get("seasons_requested", [])) or "not reported",
+                    item.get("datasets_loaded", "—"), item.get("datasets_requested", "—"),
+                    item.get("datasets_missing", "—"),
+                    item.get("catalogue_fixture_rows", item.get("fixtures_returned", "—")),
+                )
+            if failed_providers:
+                catalogue_error = "Catalogue providers failed: " + ", ".join(failed_providers)
+            elif not catalogue_succeeded:
+                catalogue_error = f"Catalogue refresh returned no usable fixtures (reported count: {count})."
+            if any(item.get("status") == "partial" for item in provider_reports):
+                LOG.warning("Historical catalogue import is partial; inspect provider dataset diagnostics.")
+        except Exception as exc:
+            catalogue_error = f"{type(exc).__name__}: {exc}"
+            LOG.exception("Historical catalogue refresh failed; near-term updates will still be attempted")
     else:
-        LOG.info("Skipping full-season catalogue download; running near-term fixture and result refresh only")
+        LOG.info("Skipping full historical catalogue download; running near-term fixture and result refresh only")
 
     days_ahead = max(0, int(os.getenv("SYNC_DAYS_AHEAD", "3")))
     total = 0
@@ -92,9 +117,15 @@ def daily_pipeline():
         except Exception:
             LOG.exception("Fixture sync failed for %s", target)
 
-    if not catalogue_succeeded and not date_sync_succeeded:
+    if refresh_full_catalogue and not catalogue_succeeded:
         raise RuntimeError(
-            "Automated fixture refresh failed: catalogue import and all date-level provider syncs failed. "
+            "Historical catalogue refresh did not complete successfully. "
+            + (catalogue_error or "No usable catalogue import was recorded.")
+            + " Near-term date syncs were attempted, but this run must be treated as a failed historical backfill."
+        )
+    if not refresh_full_catalogue and not date_sync_succeeded:
+        raise RuntimeError(
+            "Automated fixture refresh failed: all date-level provider syncs failed. "
             "Review the preceding provider errors in the GitHub Actions log."
         )
 
@@ -131,6 +162,19 @@ def daily_pipeline():
         raise RuntimeError("Fixture refresh completed, but prediction generation failed.") from exc
 
     LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
+    return {
+        "records_processed": int(total),
+        "historical_catalogue": {
+            "enabled": refresh_full_catalogue,
+            "status": "success" if catalogue_succeeded else ("failed" if refresh_full_catalogue else "skipped"),
+            "fixtures_retrieved": catalogue_report.get("fixtures_retrieved", 0),
+            "fixtures_saved_or_merged": catalogue_report.get("fixtures_saved_or_merged", 0),
+            "providers": catalogue_report.get("providers", []),
+            "error": catalogue_error,
+        },
+        "date_sync": {"fixtures_retrieved": int(total), "days_attempted": days_ahead + 1},
+        "prediction_cycle": "completed",
+    }
 
 
 def main():
