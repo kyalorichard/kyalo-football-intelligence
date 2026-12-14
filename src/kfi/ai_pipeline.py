@@ -10,6 +10,7 @@ import socket
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import requests
@@ -48,6 +49,31 @@ def _plain_text(value: str, limit: int = 4000) -> str:
     value = re.sub(r"<[^>]*>", " ", str(value or ""))
     value = re.sub(r"\s+", " ", value).strip()
     return value[:limit]
+
+
+def _entry_value(entry, names: set[str]) -> str | None:
+    for node in entry.iter():
+        local_name = str(node.tag).rsplit("}", 1)[-1].lower()
+        if local_name in names and (node.text or "").strip():
+            return (node.text or "").strip()
+    return None
+
+
+def _publication_timestamp(raw_value: str | None) -> str | None:
+    """Normalize an explicitly supplied feed timestamp; never infer one from retrieval time."""
+    if not raw_value:
+        return None
+    parsed = None
+    try:
+        parsed = parsedate_to_datetime(raw_value)
+    except (TypeError, ValueError, OverflowError):
+        try:
+            parsed = datetime.fromisoformat(raw_value.strip().replace("Z", "+00:00"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc).isoformat()
 
 
 def fetch_permitted_news_feeds(session=None, maximum_feeds: int = 5, maximum_items: int = 20) -> dict:
@@ -95,10 +121,13 @@ def fetch_permitted_news_feeds(session=None, maximum_feeds: int = 5, maximum_ite
                 if not title and not summary:
                     continue
                 evidence = (title + "\n" + summary).strip()
+                published_raw = _entry_value(entry, {"pubdate", "published", "updated", "date"})
                 digest = hashlib.sha256((feed_url + "|" + link + "|" + evidence).encode()).hexdigest()
                 items.append({
                     "record_key": digest, "source_url": feed_url, "article_url": link,
                     "title": title, "evidence": evidence[:4000],
+                    "published_at_source": published_raw,
+                    "published_at_utc": _publication_timestamp(published_raw),
                     "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
                 })
             time.sleep(0.25)
@@ -164,6 +193,8 @@ def run_ai_intelligence_cycle() -> dict:
                         **event, "source_url": item["article_url"],
                         "source_feed_url": item["source_url"],
                         "evidence_key": item["record_key"],
+                        "published_at_source": item.get("published_at_source"),
+                        "published_at_utc": item.get("published_at_utc"),
                         "retrieved_at_utc": item["retrieved_at_utc"],
                         "extracted_at_utc": datetime.now(timezone.utc).isoformat(),
                     })
