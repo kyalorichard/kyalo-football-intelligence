@@ -170,6 +170,7 @@ def test_gpt_extraction_returns_token_usage_latency_and_strict_schema(monkeypatc
 
     assert result["status"] == "ok"
     assert result["model"] == "test-model"
+    assert result["prompt_version"] == "kfi-match-context-v1"
     assert result["usage"]["total_tokens"] == 125
     assert result["latency_ms"] == 250.0
     request = calls[0][1]
@@ -195,6 +196,7 @@ def test_gpt_extraction_fails_closed_on_non_object_response(monkeypatch):
     result = ai_intelligence.extract_match_context("Evidence text")
 
     assert result["status"] == "invalid_response"
+    assert result["prompt_version"] == "kfi-match-context-v1"
     assert result["events"] == []
     assert result["latency_ms"] == 100.0
 
