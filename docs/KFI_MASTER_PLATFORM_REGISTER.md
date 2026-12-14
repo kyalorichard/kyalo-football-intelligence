@@ -284,3 +284,13 @@ A module is complete only when:
 - [ ] WP4 — Deliver model registry, calibration/drift gates, candidate retraining, admin approvals, audit and rollback.
 - [ ] WP5 — Complete integrated staging acceptance and operational readiness.
 - **Safety:** development branch only; existing production baseline remains active; candidate models cannot self-promote; no paid provider activation, production deployment, main-branch merge or payment changes without explicit approval.
+
+
+### Advanced market calibration research (December 2026)
+
+- [x] Three-window chronological market evaluation: model training, disjoint calibration and untouched final test.
+- [x] Sigmoid/Platt calibration for binary markets and one-vs-rest 1X2 probabilities, with normalization.
+- [x] Raw-versus-calibrated Brier score, log loss, ECE and reliability diagnostics in the Performance Workbench.
+- [x] Fail-closed sample/class checks and explicit research-only, no-promotion status.
+- [ ] Execute Python/API/TypeScript test suites in CI and validate the endpoint against a sufficiently populated staging fixture catalogue.
+- [ ] Governance review and independent approval before any production calibration or model promotion.
