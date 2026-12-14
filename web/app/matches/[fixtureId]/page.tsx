@@ -95,6 +95,21 @@ export default function MatchDetailPage() {
   const homeWidth = probabilityNumber(homeProbability) ?? 0;
   const drawWidth = probabilityNumber(drawProbability) ?? 0;
   const awayWidth = probabilityNumber(awayProbability) ?? 0;
+  const groupedMarkets = [
+    { title: "Goals", rows: marketRows.filter(([label]) => /goals/i.test(label)) },
+    { title: "Both teams to score", rows: marketRows.filter(([label]) => /BTTS/i.test(label)) },
+    { title: "Double chance", rows: marketRows.filter(([label]) => /Home or Draw|Away or Draw|Home or Away/i.test(label)) },
+    { title: "Corners", rows: marketRows.filter(([label]) => /Corners/i.test(label)) },
+    { title: "Cards", rows: marketRows.filter(([label]) => /cards/i.test(label)) },
+  ].filter((group) => group.rows.length > 0);
+  const scoreCandidates = Array.isArray(prediction?.top_score_candidates)
+    ? (prediction.top_score_candidates as Array<Record<string, unknown>>).slice(0, 5)
+    : [];
+  const homeXg = typeof prediction?.home_xg_model === "number" ? prediction.home_xg_model : null;
+  const awayXg = typeof prediction?.away_xg_model === "number" ? prediction.away_xg_model : null;
+  const premiumHomeXg = typeof premiumPrediction?.home_xg_model === "number" ? premiumPrediction.home_xg_model : homeXg;
+  const premiumAwayXg = typeof premiumPrediction?.away_xg_model === "number" ? premiumPrediction.away_xg_model : awayXg;
+  const hasXg = premiumHomeXg !== null || premiumAwayXg !== null;
 
   return <main className="section pageSection matchPage">
     <WorkspaceNav />
@@ -132,40 +147,84 @@ export default function MatchDetailPage() {
               </div>
               {prediction.model_status ? <p className="fine">{text(prediction.model_status)}</p> : null}
             </section>
-            {premiumPrediction && <div className="matchPanel">
-              <div className="eyebrow">SUBSCRIBER ANALYSIS</div><h3>Advanced match markets</h3>
-              <div className="marketProbabilityGrid">
-                {([
-                  ["Over 1.5 goals", premiumPrediction.over_1_5],
-                  ["Over 3.5 goals", premiumPrediction.over_3_5],
-                  ["Under 2.5 goals", premiumPrediction.under_2_5],
-                  ["Under 3.5 goals", premiumPrediction.under_3_5],
-                  ["BTTS — No", premiumPrediction.btts_no],
-                  ["Home or Draw", premiumPrediction.home_or_draw],
-                  ["Away or Draw", premiumPrediction.away_or_draw],
-                  ["Home or Away", premiumPrediction.home_or_away],
-                  ["Corners Over 8.5", premiumPrediction.corners_over_8_5],
-                  ["Corners Over 9.5", premiumPrediction.corners_over_9_5],
-                  ["Corners Over 10.5", premiumPrediction.corners_over_10_5],
-                  ["Yellow cards Over 2.5", premiumPrediction.yellow_over_2_5],
-                  ["Yellow cards Over 3.5", premiumPrediction.yellow_over_3_5],
-                  ["Yellow cards Over 4.5", premiumPrediction.yellow_over_4_5],
-                ] as [string, unknown][]).filter(([, value]) => typeof value === "number").map(([label, value]) =>
-                  <div className="marketProbability" key={label}><span>{label}</span><strong>{pct(value)}</strong></div>)}
+            {premiumPrediction && <section className="matchPanel advancedAnalysis">
+              <div className="eyebrow">SUBSCRIBER ANALYSIS</div><h3>Advanced match analysis</h3>
+              {hasXg && <div className="xgPanel">
+                <div><small>Expected goals · Home</small><strong>{premiumHomeXg === null ? "—" : premiumHomeXg.toFixed(2)}</strong><span>{text(fixture.home_team, "Home")}</span></div>
+                <div><small>Expected goals · Away</small><strong>{premiumAwayXg === null ? "—" : premiumAwayXg.toFixed(2)}</strong><span>{text(fixture.away_team, "Away")}</span></div>
+              </div>}
+              {scoreCandidates.length > 0 ? <div className="scorelineSection">
+                <h4>Most likely correct scores</h4>
+                <div className="scorelineGrid">{scoreCandidates.map((item, index) => <div className="scorelineCard" key={String(item.score ?? index)}>
+                  <strong>{text(item.score, "Score unavailable")}</strong><span>{pct(item.probability)}</span>
+                </div>)}</div>
+              </div> : premiumPrediction.top_scores ? <div className="scorelineSection"><h4>Most likely scorelines</h4><p>{String(premiumPrediction.top_scores)}</p></div> : null}
+              <div className="advancedMarketGroup">
+                <h4>Goals and double chance</h4>
+                <div className="marketProbabilityGrid">
+                  {([
+                    ["Over 1.5 goals", premiumPrediction.p_over_1_5 ?? premiumPrediction.over_1_5],
+                    ["Over 3.5 goals", premiumPrediction.p_over_3_5 ?? premiumPrediction.over_3_5],
+                    ["Under 2.5 goals", premiumPrediction.p_under_2_5 ?? premiumPrediction.under_2_5],
+                    ["Under 3.5 goals", premiumPrediction.p_under_3_5 ?? premiumPrediction.under_3_5],
+                    ["BTTS — No", premiumPrediction.p_btts_no ?? premiumPrediction.btts_no],
+                    ["Home or Draw", premiumPrediction.p_home_or_draw ?? premiumPrediction.home_or_draw],
+                    ["Away or Draw", premiumPrediction.p_away_or_draw ?? premiumPrediction.away_or_draw],
+                    ["Home or Away", premiumPrediction.p_home_or_away ?? premiumPrediction.home_or_away],
+                  ] as [string, unknown][]).filter(([, value]) => typeof value === "number" && Number.isFinite(value)).map(([label, value]) =>
+                    <div className="marketProbability" key={label}><span>{label}</span><strong>{pct(value)}</strong></div>)}
+                </div>
               </div>
               <div className="premiumExtra">
-                {premiumPrediction.top_scores ? <p><b>Top scorelines:</b> {String(premiumPrediction.top_scores)}</p> : null}
                 {typeof premiumPrediction.expected_corners === "number" ? <span>Expected corners: {premiumPrediction.expected_corners.toFixed(2)}</span> : null}
                 {typeof premiumPrediction.expected_yellow_cards === "number" ? <span>Expected yellow cards: {premiumPrediction.expected_yellow_cards.toFixed(2)}</span> : null}
                 {typeof premiumPrediction.expected_red_cards === "number" ? <span>Expected red cards: {premiumPrediction.expected_red_cards.toFixed(2)}</span> : null}
               </div>
-            </div>}
+              <div className="advancedMarketGroup">
+                <h4>Additional event probabilities</h4>
+                <div className="marketProbabilityGrid">
+                  {([
+                    ["Corners Over 8.5", premiumPrediction.corners_over_8_5],
+                    ["Corners Over 9.5", premiumPrediction.corners_over_9_5],
+                    ["Corners Over 10.5", premiumPrediction.corners_over_10_5],
+                    ["Yellow cards Over 2.5", premiumPrediction.yellow_over_2_5],
+                    ["Yellow cards Over 3.5", premiumPrediction.yellow_over_3_5],
+                    ["Yellow cards Over 4.5", premiumPrediction.yellow_over_4_5],
+                  ] as [string, unknown][]).filter(([, value]) => typeof value === "number" && Number.isFinite(value)).map(([label, value]) =>
+                    <div className="marketProbability" key={label}><span>{label}</span><strong>{pct(value)}</strong></div>)}
+                </div>
+              </div>
+            </section>}
             <section className="matchPanel additionalMarkets">
               <div className="eyebrow">OTHER AVAILABLE MARKETS</div><h3>Additional probabilities</h3>
-              {marketRows.length ? <div className="marketProbabilityGrid">{marketRows.map(([label, value]) =>
-                <div className="marketProbability" key={label}><span>{label}</span><strong>{pct(value)}</strong></div>)}</div> :
-                <p className="sectionLead">No additional market probabilities were stored for this forecast.</p>}
-              {prediction.top_scores ? <p className="topScores"><b>Most likely scorelines:</b> {text(prediction.top_scores)}</p> : null}
+              {groupedMarkets.length ? groupedMarkets.map((group) => <div className="advancedMarketGroup" key={group.title}>
+                <h4>{group.title}</h4>
+                <div className="marketProbabilityGrid">{group.rows.map(([label, value]) =>
+                  <div className="marketProbability" key={label}><span>{label}</span><strong>{pct(value)}</strong></div>)}</div>
+              </div>) : <p className="sectionLead">No additional market probabilities were stored for this forecast.</p>}
+              {scoreCandidates.length > 0 ? <div className="scorelineSection">
+                <h4>Most likely correct scores</h4>
+                <div className="scorelineGrid">{scoreCandidates.map((item, index) => <div className="scorelineCard" key={String(item.score ?? index)}>
+                  <strong>{text(item.score, "Score unavailable")}</strong><span>{pct(item.probability)}</span>
+                </div>)}</div>
+              </div> : prediction.top_scores ? <p className="topScores"><b>Most likely scorelines:</b> {text(prediction.top_scores)}</p> : null}
+              {(homeXg !== null || awayXg !== null) && <div className="xgPanel">
+                <div><small>Expected goals · Home</small><strong>{homeXg === null ? "—" : homeXg.toFixed(2)}</strong></div>
+                <div><small>Expected goals · Away</small><strong>{awayXg === null ? "—" : awayXg.toFixed(2)}</strong></div>
+              </div>}
+              <p className="fine">Only markets returned by the prediction service are shown. Missing values are not treated as zero.</p>
+            </section>
+            <section className="matchPanel modelContextPanel">
+              <div className="eyebrow">MODEL TRANSPARENCY</div><h3>How to interpret this forecast</h3>
+              <p>These figures are model-estimated probabilities for this fixture. They describe relative likelihoods, not certainty or guaranteed outcomes.</p>
+              <div className="modelContextGrid">
+                <div><small>Model version</small><strong>{text(prediction.model_version, "Not recorded")}</strong></div>
+                <div><small>Historical training sample</small><strong>{text(prediction.history_n, "Not recorded")} matches</strong></div>
+                <div><small>Calibration status</small><strong>{text(prediction.calibration_status, "Not recorded")}</strong></div>
+                <div><small>Training data cutoff</small><strong>{text(prediction.training_cutoff, "Not recorded")}</strong></div>
+              </div>
+              <p className="fine">A larger outcome probability is not, by itself, evidence of a well-calibrated forecast. Review the settled-match evaluation and sample sizes before interpreting historical performance.</p>
+              <a className="matchLink" href="/performance">Review historical model performance →</a>
             </section>
           </>
         }
