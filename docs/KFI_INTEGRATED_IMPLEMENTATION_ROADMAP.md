@@ -199,3 +199,78 @@ These cannot be marked complete from repository code alone:
 ## Change log
 
 - 2026-12-14: Initial integrated WP0–WP5 plan recorded against the current `development` branch baseline. Repository audit confirms the existing foundations and separates code implementation from operational acceptance.
+
+
+## Major integrated milestone — M6: Production Intelligence and Platform Readiness
+
+**Delivery mode:** one coordinated milestone on `development`, with the workstreams integrated against shared contracts. The milestone is accepted as a whole; individual code commits may be made as needed, but implementation is not handed back as a sequence of small user approvals.
+
+**Objective:** connect reliable multi-season data, reproducible market-specific models, evidence-linked GPT intelligence, governed model artifacts, automated prediction operations and the customer/admin experience into one testable platform release candidate.
+
+### Workstream A — Data completeness and source intelligence
+- Reconcile historical fixture/result coverage by provider, country, competition, season and expected dataset.
+- Implement completeness states that distinguish missing, empty, unavailable, failed, stale and not-yet-expected data.
+- Complete canonical team/competition identity review and cross-provider fixture reconciliation with provenance.
+- Add data-quality rules, duplicate/conflict detection, freshness and provider-health dashboards, plus actionable operational alerts.
+- Preserve nulls for unavailable statistics; corners/cards stay unavailable unless source coverage and minimum samples justify them.
+
+### Workstream B — Feature store and predictive models
+- Complete deterministic, versioned feature snapshots with strict kickoff-time cutoffs and source/data lineage.
+- Integrate team-strength, Elo, recency-weighted attack/defence and form features into the common prediction pipeline.
+- Evaluate specialist 1X2, totals, BTTS, Double Chance and Correct Score candidates on identical chronological holdouts.
+- Add competition/season-level Brier, log loss, calibration, uncertainty, reliability and minimum-sample reporting.
+- Keep corners/cards conditional on validated source data; never fabricate or silently impute market probabilities.
+
+### Workstream C — GPT and match intelligence
+- Add approved-source ingestion with publisher, URL, publication/retrieval times and evidence retention.
+- Extract structured team/player/event information and resolve it against canonical KFI identities.
+- Surface conflicts and ambiguous entities for review.
+- Integrate evidence-linked match context and grounded explanations into Match Centre and research tools.
+- Add prompt/version controls, rate/cost limits, caching, injection protection and graceful failure. GPT must not override statistical probabilities or invent match facts.
+
+### Workstream D — Model artifact serving and governance
+- Complete ONNX artifact validation and immutable artifact storage introduced in migration 020.
+- Add market-specific inference adapters and feature-schema compatibility checks.
+- Add explicit super-admin activation, serving-pointer history and audited serving rollback.
+- Require matched-cohort challenger evidence, independent calibration gates, artifact integrity and smoke tests before activation.
+- Keep the existing production forecast engine as fallback until a candidate is explicitly activated and verified. Registry state alone must never silently change serving traffic.
+
+### Workstream E — Automated operations and monitoring
+- Connect fixture refresh, result settlement, feature generation, prediction generation and alert delivery into idempotent, observable scheduled workflows.
+- Add run IDs, checkpoints, retry limits, stale-data safeguards, last-success timestamps and failure alerts.
+- Extend model and data monitoring across supported markets; monitor prediction quality only where settled labels and adequate samples exist.
+- Retraining remains approval-controlled; drift signals must not silently retrain or promote a model.
+
+### Workstream F — Frontend and administrator integration
+- Complete the public fixtures, competition coverage, Match Centre, predictions, performance and subscriber journeys against canonical API contracts.
+- Expose data freshness, market availability, sample size, confidence/calibration state and evidence-linked explanations.
+- Integrate model artifact review, activation/rollback, monitoring, data-quality operations and audit history into the administrator workspace.
+- Verify subscriptions, saved teams, alerts, adverts, support, referrals and admin role boundaries as connected end-to-end workflows.
+- Preserve responsive, accessible UI states for loading, empty, unavailable, stale and failed data.
+
+### Workstream G — Integrated verification and release candidate
+- Run API, shared Python, frontend type/build, database migration and security checks against the exact candidate commit.
+- Add end-to-end tests from provider ingestion through fixture identity, feature snapshot, forecast generation, settlement and performance reporting.
+- Test artifact hash mismatch, invalid ONNX, wrong market/version, unauthorized activation, successful activation, failed inference fallback and serving rollback.
+- Test GPT attribution, ambiguity, contradiction, prompt injection and unavailable-evidence handling.
+- Verify staging migrations, scheduled jobs, secrets, provider credentials, backup/restore and readiness against the target environment.
+- Produce one acceptance report listing passed gates, unresolved defects, external dependencies and release recommendation.
+
+### Non-negotiable acceptance gates
+1. No leakage: all features and evaluation splits respect information availability and simultaneous kickoff cohorts.
+2. No invented data: missing source statistics remain unavailable; unsupported markets do not produce forecasts.
+3. No unapproved model switch: candidate artifacts cannot affect production until explicit activation gates pass.
+4. Reproducibility: every forecast can be traced to model version, feature snapshot, source cutoff and generation run.
+5. Safe fallback: invalid, missing or incompatible model artifacts fall back to the existing validated prediction engine.
+6. Security: customer entitlements and administrator roles are enforced server-side; sensitive actions are audited.
+7. Operational evidence: migrations, scheduled jobs, provider health and staging checks are verified, not inferred from repository files.
+8. Release control: work stays on `development`; no automatic merge to `main`, production deployment or enabling live payments.
+
+### Definition of done
+M6 is complete only when all seven workstreams are integrated, critical end-to-end journeys pass, required migrations are verified in staging, no critical/high security defects remain, and the acceptance report supports a deliberate release decision. A feature implemented in code but not verified in the target environment is recorded as implemented, not operationally accepted.
+
+### Current starting point and explicit carry-forward
+- Model comparison evidence, registry history, drift monitoring and controlled registry rollback exist.
+- Migration 020 and ONNX artifact staging/validation are in the repository; serving activation and actual inference integration remain outstanding.
+- Historical completeness, provider reconciliation, full feature availability auditing, market-wide evaluation and GPT evidence integration remain acceptance work.
+- Existing production forecast generation remains unchanged until the M6 activation gates are met.
