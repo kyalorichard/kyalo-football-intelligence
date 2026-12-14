@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
@@ -30,6 +30,28 @@ def _entity_keys(fixture: dict) -> tuple[set[str], set[str]]:
     return teams, competitions
 
 
+def _kickoff_datetime(fixture: dict) -> datetime | None:
+    raw = fixture.get("date") or fixture.get("fixture_date") or fixture.get("kickoff_utc")
+    if raw:
+        try:
+            parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                return parsed.astimezone(timezone.utc)
+        except ValueError:
+            pass
+    local_date = fixture.get("date") or fixture.get("fixture_date")
+    local_time = fixture.get("kickoff_time_local")
+    zone_name = fixture.get("kickoff_timezone") or fixture.get("timezone")
+    if local_date and local_time and zone_name:
+        try:
+            day = date.fromisoformat(str(local_date)[:10])
+            clock = time.fromisoformat(str(local_time))
+            return datetime.combine(day, clock, tzinfo=ZoneInfo(str(zone_name))).astimezone(timezone.utc)
+        except (ValueError, ZoneInfoNotFoundError):
+            return None
+    return None
+
+
 def _subscribers(conn, fixture: dict) -> list[dict]:
     teams, competitions = _entity_keys(fixture)
     rows = conn.execute(
@@ -37,6 +59,7 @@ def _subscribers(conn, fixture: dict) -> list[dict]:
                   COALESCE(p.in_app_enabled, TRUE) AS in_app_enabled,
                   COALESCE(p.email_enabled, FALSE) AS email_enabled,
                   COALESCE(p.match_status, TRUE) AS match_status,
+                  COALESCE(p.match_kickoff, TRUE) AS match_kickoff,
                   COALESCE(p.prediction_updates, TRUE) AS prediction_updates,
                   COALESCE(p.settlement_updates, TRUE) AS settlement_updates,
                   COALESCE(p.quiet_hours_enabled, FALSE) AS quiet_hours_enabled,
@@ -118,6 +141,44 @@ def _notify(conn, user: dict, *, kind: str, title: str, message: str,
              f"email:{event_key}"),
         )
     return inserted
+
+
+def process_kickoff_reminders(conn, *, window_minutes: int = 15) -> int:
+    now = datetime.now(timezone.utc)
+    fixtures = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE UPPER(COALESCE(payload->>'status','')) IN ('NS','TBD','SCHEDULED','TIMED')
+           ORDER BY updated_at DESC LIMIT 50000"""
+    ).fetchall()
+    sent = 0
+    for record in fixtures:
+        fixture = dict(record["payload"])
+        fixture_id = str(fixture.get("fixture_id") or "")
+        kickoff = _kickoff_datetime(fixture)
+        if not fixture_id or not kickoff:
+            continue
+        minutes = (kickoff - now).total_seconds() / 60
+        if minutes < 0 or minutes > window_minutes:
+            continue
+        label = f"{fixture.get('home_team', 'Home')} vs {fixture.get('away_team', 'Away')}"
+        for user in _subscribers(conn, fixture):
+            if not user.get("match_kickoff", True):
+                continue
+            state = conn.execute(
+                """INSERT INTO kfi_user_kickoff_alert_state(user_id,fixture_id,kickoff_at)
+                   VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING user_id""",
+                (user["user_id"], fixture_id, kickoff),
+            ).fetchone()
+            if not state:
+                continue
+            key = f"match-kickoff:{user['user_id']}:{fixture_id}:{kickoff.isoformat()}"
+            sent += int(_notify(
+                conn, user, kind="match_alert", title="Kickoff reminder",
+                message=f"{label} is scheduled to kick off in about {max(1, round(minutes))} minutes.",
+                event_key=key, href=f"/matches/{fixture_id}",
+            ))
+    conn.commit()
+    return sent
 
 
 def process_match_statuses(conn) -> int:
@@ -301,11 +362,13 @@ def main() -> int:
         return 2
     with psycopg.connect(database_url, connect_timeout=15, row_factory=dict_row) as conn:
         pending_count = process_pending_alerts(conn)
+        kickoff_count = process_kickoff_reminders(conn)
         status_count = process_match_statuses(conn)
         prediction_count = process_prediction_updates(conn)
         correction_count = process_settlement_corrections(conn)
     print({
         "pending_alerts_delivered": pending_count,
+        "kickoff_reminders": kickoff_count,
         "match_status_notifications": status_count,
         "prediction_notifications": prediction_count,
         "settlement_correction_notifications": correction_count,
