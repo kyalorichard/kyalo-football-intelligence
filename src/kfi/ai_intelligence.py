@@ -310,10 +310,10 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
     """Extract structured facts from supplied evidence; never scrape or invent sources."""
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
-        return {"status": "disabled", "reason": "OPENAI_API_KEY is not configured.", "events": []}
+        return {"status": "disabled", "reason": "OPENAI_API_KEY is not configured.", "events": [], "prompt_version": GPT_PROMPT_VERSION}
     evidence = str(evidence or "").strip()
     if not evidence:
-        return {"status": "no_evidence", "events": []}
+        return {"status": "no_evidence", "events": [], "prompt_version": GPT_PROMPT_VERSION}
     if len(evidence) > 24000:
         evidence = evidence[:24000]
     model = os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini").strip()
@@ -365,7 +365,7 @@ def extract_match_context(evidence: str, match: dict | None = None) -> dict[str,
         result = json.loads(output_text)
         if not isinstance(result, dict):
             return {"status": "invalid_response", "events": [], "model": model,
-                    "usage": usage, "latency_ms": elapsed_ms}
+                    "prompt_version": GPT_PROMPT_VERSION, "usage": usage, "latency_ms": elapsed_ms}
         return {"status": "ok", "model": model, "prompt_version": GPT_PROMPT_VERSION, "usage": usage,
                 "latency_ms": elapsed_ms, **result}
     except (requests.RequestException, ValueError, TypeError) as exc:
