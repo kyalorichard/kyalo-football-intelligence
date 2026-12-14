@@ -171,7 +171,8 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                  "error_count": getattr(client, "last_report", {}).get("error_count", len(getattr(client, "last_report", {}).get("errors", []))),
                  "errors": getattr(client, "last_report", {}).get("errors", [])[:25],
                  "seasons_requested": getattr(client, "last_report", {}).get("seasons_requested"),
-                 "fixture_rows": getattr(client, "last_report", {}).get("fixture_rows")}
+                 "fixture_rows": getattr(client, "last_report", {}).get("fixture_rows"),
+                 "dataset_outcomes": getattr(client, "last_report", {}).get("dataset_outcomes", [])}
             )
     if not combined:
         detail = "; ".join(errors) if errors else "Providers returned no fixture records."
