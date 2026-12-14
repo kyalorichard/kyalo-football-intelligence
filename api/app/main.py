@@ -425,6 +425,42 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
         (fixture_id,),
     ).fetchone()
     prediction = prediction_row["payload"] if prediction_row else None
+
+    # Historical context is limited to the same competition/season and prior results.
+    historical_intelligence = None
+    fixture = fixture_row["payload"]
+    home_team, away_team = fixture.get("home_team"), fixture.get("away_team")
+    league_id, season = fixture.get("league_id"), fixture.get("season")
+    if home_team and away_team and league_id is not None:
+        try:
+            import pandas as pd
+            from kfi.competition import build_historical_team_intelligence
+            from kfi.models import prior_fixture_mask
+
+            season_clause = "AND payload->>'season' = %s" if season is not None else ""
+            params = (str(league_id), str(season)) if season is not None else (str(league_id),)
+            history_rows = conn.execute(
+                """SELECT payload FROM kfi_fixtures
+                   WHERE payload->>'league_id' = %s """ + season_clause + """
+                   ORDER BY payload->>'date' ASC""",
+                params,
+            ).fetchall()
+            history_frame = pd.DataFrame([row["payload"] for row in history_rows])
+            if not history_frame.empty:
+                history_frame = history_frame.loc[prior_fixture_mask(history_frame, fixture)].copy()
+            historical_intelligence = build_historical_team_intelligence(
+                history_frame, str(home_team), str(away_team), windows=(5, 10, 15)
+            )
+            historical_intelligence["competition_scope"] = (
+                "competition_and_season" if season is not None else "competition_only"
+            )
+            historical_intelligence["season"] = season
+        except (ImportError, KeyError, TypeError, ValueError):
+            historical_intelligence = {
+                "source_matches": 0,
+                "data_limitations": ["Historical context is temporarily unavailable."],
+            }
+
     if prediction is not None:
         public_fields = (
             "prediction_id", "fixture_id", "generated_at_utc", "model_version",
@@ -435,7 +471,11 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
             "prediction_1x2",
         )
         prediction = {key: prediction[key] for key in public_fields if key in prediction}
-    return {"fixture": fixture_row["payload"], "prediction": prediction}
+    return {
+        "fixture": fixture_row["payload"],
+        "prediction": prediction,
+        "historical_intelligence": historical_intelligence,
+    }
 
 
 @app.get("/v1/premium/matches/{fixture_id}")
