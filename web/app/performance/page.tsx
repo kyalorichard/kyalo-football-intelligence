@@ -9,7 +9,11 @@ import AdSlot from "@/components/AdSlot";
 type Backtest = {
   available: boolean;
   message: string;
-  evaluation?: "walk_forward" | "season_holdout";
+  evaluation?: "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout";
+  status?: string;
+  promotion_eligible?: boolean;
+  fold_count?: number;
+  folds?: Array<{ fold?: number; season?: string; status?: string; train_rows?: number; holdout_rows?: number; train_start?: string; train_end?: string; holdout_start?: string; holdout_end?: string; promotion_eligible?: boolean; markets?: Record<string, { label?: string; status?: string; train_rows?: number; holdout_rows?: number; accuracy?: number; brier_score?: number; log_loss?: number; calibration_bins?: Array<{ lower: number; upper: number; n: number; mean_predicted: number; observed_rate: number }> }> }>;
   holdout_season?: string;
   training_seasons?: string[];
   n_test?: number;
@@ -63,7 +67,7 @@ export default function PerformancePage() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestCompetition, setBacktestCompetition] = useState("");
   const [backtestWindow, setBacktestWindow] = useState("100");
-  const [backtestEvaluation, setBacktestEvaluation] = useState<"walk_forward" | "season_holdout">("walk_forward");
+  const [backtestEvaluation, setBacktestEvaluation] = useState<"walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout">("walk_forward");
   const [holdoutSeason, setHoldoutSeason] = useState("");
 
   useEffect(() => {
@@ -185,9 +189,11 @@ export default function PerformancePage() {
           <p className="sectionLead">Compare chronological walk-forward evaluation with a strict unseen-season holdout. Season holdout trains only on earlier seasons within each competition; no fixture from the held-out season enters training.</p>
           <div className="backtestControls">
             <label>Evaluation method
-              <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout")}>
+              <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout")}>
                 <option value="walk_forward">Walk-forward</option>
-                <option value="season_holdout">Season holdout</option>
+                <option value="season_holdout">Deterministic season holdout</option>
+                <option value="market_expanding">Advanced ML — expanding windows</option>
+                <option value="market_season_holdout">Advanced ML — season holdout</option>
               </select>
             </label>
             {backtestEvaluation === "season_holdout" && <label>Holdout season (optional)
@@ -210,7 +216,23 @@ export default function PerformancePage() {
           </div>
           {backtestError && <p className="error">{backtestError}</p>}
           {backtest && (!backtest.available ? <div className="empty"><h3>Backtest not available yet</h3><p>{backtest.message}</p><small>{backtest.usable_completed_fixtures ?? 0} usable completed fixtures in the catalogue.</small></div> :
-            backtest.evaluation === "season_holdout" ? <>
+            (backtest.evaluation === "market_expanding" || backtest.evaluation === "market_season_holdout") ? <>
+              <div className="backtestSummary">
+                <div><small>Valid research folds</small><strong>{backtest.fold_count ?? 0}</strong></div>
+                <div><small>Evaluation mode</small><strong>{backtest.evaluation === "market_expanding" ? "Expanding window" : "Season holdout"}</strong></div>
+                <div><small>Promotion status</small><strong>Not eligible</strong></div>
+              </div>
+              <p>{backtest.message}</p>
+              {(backtest.folds ?? []).map((fold, index) => <section className="matchPanel" key={String(fold.season ?? fold.fold ?? index)}>
+                <h3>{fold.season ? "Season " + fold.season : "Evaluation fold " + String(fold.fold ?? index + 1)}</h3>
+                <p className="fine">Status: {fold.status ?? "research_only"} · Training rows: {fold.train_rows ?? 0} · Holdout rows: {fold.holdout_rows ?? 0}</p>
+                {fold.train_end && fold.holdout_start && <p className="fine">Training: {fold.train_start?.slice(0,10)} – {fold.train_end.slice(0,10)} · Holdout: {fold.holdout_start.slice(0,10)} – {fold.holdout_end?.slice(0,10)}</p>}
+                {fold.markets && <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Market</th><th>Training</th><th>Holdout</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Status</th></tr></thead><tbody>
+                  {Object.entries(fold.markets).map(([key, market]) => <tr key={key}><td>{market.label ?? key.replaceAll("_", " ")}</td><td>{market.train_rows ?? fold.train_rows ?? "—"}</td><td>{market.holdout_rows ?? fold.holdout_rows ?? "—"}</td><td>{pct(market.accuracy)}</td><td>{market.brier_score?.toFixed(3) ?? "—"}</td><td>{market.log_loss?.toFixed(3) ?? "—"}</td><td>{market.status ?? "—"}</td></tr>)}
+                </tbody></table></div>}
+              </section>)}
+              <p className="fine">Experimental HistGradientBoosting results are research diagnostics only. No calibrator or production model is changed by this evaluation.</p>
+            </> : backtest.evaluation === "season_holdout" ? <>
               <div className="backtestSummary">
                 <div><small>Held-out season</small><strong>{backtest.holdout_season}</strong></div>
                 <div><small>Test fixtures</small><strong>{backtest.n_test}</strong></div>
