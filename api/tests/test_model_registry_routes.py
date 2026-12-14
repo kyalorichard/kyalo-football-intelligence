@@ -109,6 +109,7 @@ def test_model_serving_diagnostics_checks_artifact_integrity_and_registry_contra
         "artifact_id": "artifact-1",
         "artifact_sha256": digest,
         "artifact_bytes": artifact,
+        "artifact_format": "onnx",
         "artifact_model_name": "kfi-model",
         "artifact_model_version": "v2",
         "artifact_market": "1x2",
@@ -140,6 +141,7 @@ def test_model_serving_diagnostics_rejects_hash_mismatch():
         "artifact_id": "artifact-1",
         "artifact_sha256": "0" * 64,
         "artifact_bytes": b"tampered",
+        "artifact_format": "onnx",
         "artifact_model_name": "kfi-model",
         "artifact_model_version": "v2",
         "artifact_market": "1x2",
@@ -156,5 +158,39 @@ def test_model_serving_diagnostics_rejects_hash_mismatch():
     result = assess_model_serving_pointer(pointer)
     assert result["control_plane_valid"] is False
     assert result["checks"]["artifact_sha256_matches"] is False
+    assert result["inference_adapter_enabled"] is False
+    assert result["traffic_changed"] is False
+
+
+
+def test_model_serving_diagnostics_rejects_uncalibrated_registry_model():
+    import hashlib
+    from app.main import assess_model_serving_pointer
+
+    artifact = b"model"
+    pointer = {
+        "pointer_market": "1x2",
+        "pointer_model_name": "kfi-model",
+        "pointer_model_version": "v2",
+        "artifact_id": "artifact-1",
+        "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+        "artifact_bytes": artifact,
+        "artifact_format": "onnx",
+        "artifact_model_name": "kfi-model",
+        "artifact_model_version": "v2",
+        "artifact_market": "1x2",
+        "artifact_experiment_id": "experiment-1",
+        "validation_status": "validated",
+        "registry_model_name": "kfi-model",
+        "registry_model_version": "v2",
+        "registry_market": "1x2",
+        "registry_experiment_id": "experiment-1",
+        "registry_state": "approved",
+        "calibration_status": "uncalibrated",
+        "experiment_status": "completed",
+    }
+    result = assess_model_serving_pointer(pointer)
+    assert result["control_plane_valid"] is False
+    assert result["checks"]["calibration_eligible"] is False
     assert result["inference_adapter_enabled"] is False
     assert result["traffic_changed"] is False
