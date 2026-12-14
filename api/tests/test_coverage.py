@@ -33,6 +33,9 @@ class FakeConnection:
             return {"fixtures": 125, "missing_season": 5, "missing_country": 2,
                     "missing_competition": 1, "missing_home_team": 0,
                     "missing_away_team": 0, "missing_date": 0, "missing_source": 10}
+        if self.calls == 10:
+            return {"fixtures": 125, "multi_source_fixtures": 30,
+                    "reconciled_multi_source": 28, "score_conflicts": 2}
         return {
             "fixtures": 125,
             "countries": 4,
@@ -89,6 +92,13 @@ def test_coverage_reports_only_stored_catalogue_dimensions(monkeypatch):
     assert result["provider_health"][0]["alert_status"] in {"healthy", "warning"}
     assert "freshness_sla_hours" in result["provider_health"][0]
     assert result["missing_data"]["missing_season"] == 5
+    assert result["historical_completeness"]["summary"]["expected_datasets"] == 2
+    assert result["historical_completeness"]["summary"]["represented_datasets"] == 1
+    assert result["reconciliation_quality"] == {
+        "fixtures": 125, "multi_source_fixtures": 30,
+        "reconciled_multi_source": 28, "score_conflicts": 2,
+        "conflict_rate_pct": 6.67,
+    }
     assert result["catalogue_coverage_summary"] == {
         "provider": "openfootball",
         "expected_datasets": 2,
