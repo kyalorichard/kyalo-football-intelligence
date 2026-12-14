@@ -1,4 +1,4 @@
-from app.main import UserContext, admin_identity_review
+from app.main import (UserContext, admin_identity_review, create_fixture_adjudication,\n                      withdraw_fixture_adjudication, FixtureAdjudicationRequest,\n                      FixtureAdjudicationWithdrawal)\nfrom fastapi import HTTPException\nimport uuid
 
 
 class FakeIdentityReviewConnection:
@@ -66,3 +66,126 @@ def test_identity_review_returns_empty_queue_when_catalogue_is_consistent():
     assert result["status"] == "ok"
     assert result["duplicate_groups"] == []
     assert result["unresolved_samples"] == []
+
+
+class FakeAdjudicationConnection:
+    def __init__(self, fixture=None, existing=None, inserted=None, withdrawn=None):
+        self.fixture = fixture
+        self.existing = existing
+        self.inserted = inserted
+        self.withdrawn = withdrawn
+        self.calls = []
+        self.committed = False
+        self.fetch_index = 0
+
+    def execute(self, query, params=None):
+        self.calls.append((query, params))
+        return self
+
+    def fetchone(self):
+        self.fetch_index += 1
+        if self.fetch_index == 1:
+            return self.fixture
+        if self.fetch_index == 2:
+            return self.existing
+        if self.fetch_index == 3:
+            return self.inserted
+        if self.fetch_index == 4:
+            return self.withdrawn
+        return None
+
+    def commit(self):
+        self.committed = True
+
+
+def _adjudication_request(**overrides):
+    values = {"fixture_id": "fixture-42", "result_status": "FT",
+              "home_goals": 2, "away_goals": 1,
+              "rationale": "Official competition report and match sheet agree."}
+    values.update(overrides)
+    return FixtureAdjudicationRequest(**values)
+
+
+def test_adjudication_is_audited_and_does_not_update_provider_fixture():
+    adjudication_id = uuid.uuid4()
+    conn = FakeAdjudicationConnection(
+        fixture={"payload": {
+            "fixture_id": "fixture-42", "reconciliation_status": "score_conflict",
+            "_kfi_reconciliation_evidence": [
+                {"provider": "provider_a", "source_id": "a-42", "status": "FT",
+                 "home_goals": 2, "away_goals": 1, "source_url": "must-not-be-stored"}
+            ],
+        }},
+        inserted={"id": adjudication_id, "fixture_id": "fixture-42",
+                  "result_status": "FT", "home_goals": 2, "away_goals": 1,
+                  "rationale": "Official report verified.", "is_current": True},
+    )
+    result = create_fixture_adjudication(
+        _adjudication_request(), admin=UserContext(id="ops-1", plan="operations_admin"), conn=conn
+    )
+    assert result["fixture_id"] == "fixture-42"
+    assert conn.committed is True
+    sql = " ".join(query for query, _ in conn.calls)
+    assert "INSERT INTO kfi_fixture_adjudications" in sql
+    assert "INSERT INTO kfi_admin_audit_log" in sql
+    assert "UPDATE kfi_fixtures" not in sql
+    inserted_params = conn.calls[2][1]
+    assert "must-not-be-stored" not in inserted_params[5]
+
+
+def test_adjudication_rejects_fixture_without_score_conflict():
+    conn = FakeAdjudicationConnection(
+        fixture={"payload": {"fixture_id": "fixture-42", "reconciliation_status": "reconciled"}}
+    )
+    try:
+        create_fixture_adjudication(
+            _adjudication_request(), admin=UserContext(id="ops-1", plan="operations_admin"), conn=conn
+        )
+        assert False, "Expected conflict guard."
+    except HTTPException as exc:
+        assert exc.status_code == 409
+
+
+def test_adjudication_prevents_second_current_decision():
+    conn = FakeAdjudicationConnection(
+        fixture={"payload": {"fixture_id": "fixture-42", "reconciliation_status": "score_conflict"}},
+        existing={"id": "already-current"},
+    )
+    try:
+        create_fixture_adjudication(
+            _adjudication_request(), admin=UserContext(id="ops-1", plan="operations_admin"), conn=conn
+        )
+        assert False, "Expected current-adjudication guard."
+    except HTTPException as exc:
+        assert exc.status_code == 409
+
+
+def test_adjudication_requires_documented_rationale_and_valid_score():
+    for overrides in ({"rationale": " "}, {"home_goals": 31}, {"result_status": "NS"}):
+        try:
+            request = _adjudication_request(**overrides)
+            create_fixture_adjudication(
+                request, admin=UserContext(id="ops-1", plan="operations_admin"),
+                conn=FakeAdjudicationConnection()
+            )
+            assert False, "Expected validation guard."
+        except HTTPException as exc:
+            assert exc.status_code in {404, 422}
+
+
+def test_withdrawal_is_audited_and_retains_adjudication_record():
+    adjudication_id = uuid.uuid4()
+    conn = FakeAdjudicationConnection(
+        withdrawn={"id": adjudication_id, "fixture_id": "fixture-42",
+                   "result_status": "FT", "home_goals": 2, "away_goals": 1}
+    )
+    result = withdraw_fixture_adjudication(
+        adjudication_id,
+        FixtureAdjudicationWithdrawal(rationale="A later official ruling superseded this decision."),
+        admin=UserContext(id="ops-1", plan="operations_admin"), conn=conn
+    )
+    assert result["withdrawn"] is True
+    assert conn.committed is True
+    sql = " ".join(query for query, _ in conn.calls)
+    assert "UPDATE kfi_fixture_adjudications" in sql
+    assert "INSERT INTO kfi_admin_audit_log" in sql
