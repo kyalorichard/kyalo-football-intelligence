@@ -144,8 +144,8 @@ class MultiProviderNormalizationTests(unittest.TestCase):
                 raise ValueError("invalid match structure")
             return client._rows(data, url)
 
-        with patch.object(client, "dataset_urls", return_value=urls), \\
-             patch.object(client, "_load", side_effect=fake_load), \\
+        with patch.object(client, "dataset_urls", return_value=urls), \
+             patch.object(client, "_load", side_effect=fake_load), \
              patch.object(client, "_rows", side_effect=fake_rows):
             rows = client.all_fixtures()
 
