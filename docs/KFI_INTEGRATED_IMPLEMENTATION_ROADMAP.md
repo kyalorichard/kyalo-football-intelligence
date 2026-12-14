@@ -170,7 +170,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 ### WP5 acceptance
 
 - [ ] All critical journeys pass on staging using production-like configuration.
-- [ ] Database migrations 001–016 are applied and verified on staging.
+- [ ] Database migrations 001–024 are applied and verified on staging.
 - [ ] API health and readiness pass.
 - [ ] CI is green for the exact candidate commit.
 - [ ] Payment sandbox tests pass for success, pending, failure, duplicate IPN and reversal; live payments remain disabled until separately approved.
