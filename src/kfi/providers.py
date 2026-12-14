@@ -18,6 +18,10 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .provider import APIFootballClient, normalize_fixture, extract_team_match_stats
+from .identity import (
+    canonical_team_key, canonical_competition_key, fixture_identity_key,
+    stable_identity_id,
+)
 
 
 def _build_http_session(*, retries: int = 3, backoff_factor: float = 0.6):
@@ -55,13 +59,17 @@ def _name_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
 
 
-def _match_key(day: str, home: str, away: str) -> str:
-    raw = f"{day}|{_name_key(home)}|{_name_key(away)}"
-    return hashlib.sha256(raw.encode()).hexdigest()
+def _match_key(day: str, home: str, away: str, country=None, competition=None) -> str:
+    return fixture_identity_key(day, home, away, country, competition)
 
 
 def _canonical_competition_id(country: str | None, competition: str) -> int:
-    return _stable_id(f"competition|{_name_key(country or '')}|{_name_key(competition)}")
+    key = canonical_competition_key(country, competition)
+    return stable_identity_id("competition", key)
+
+
+def _canonical_team_id(team: str) -> int:
+    return stable_identity_id("team", canonical_team_key(team))
 
 
 _OPENFOOTBALL_COUNTRIES = {
@@ -161,6 +169,7 @@ class OpenFootballClient:
         code, season = url.rsplit("/", 1)[-1].replace(".json", ""), url.split("/")[-2]
         country = _OPENFOOTBALL_COUNTRIES.get(code.split(".", 1)[0])
         competition_id = _canonical_competition_id(country, competition)
+        competition_identity = canonical_competition_key(country, competition)
         rows = []
         for match in payload.get("matches", []):
             day, home, away = str(match.get("date") or "")[:10], match.get("team1"), match.get("team2")
@@ -171,15 +180,20 @@ class OpenFootballClient:
             identity = f"openfootball|{code}|{season}|{day}|{_name_key(home)}|{_name_key(away)}"
             rows.append({
                 "fixture_id": _stable_id(identity), "source_fixture_id": None,
-                "match_key": _match_key(day, home, away), "data_source": self.source_name,
+                "match_key": _match_key(day, home, away, country, competition),
+                "identity_version": "kfi-identity-v1",
+                "competition_identity_key": competition_identity,
+                "home_identity_key": canonical_team_key(home),
+                "away_identity_key": canonical_team_key(away),
+                "data_source": self.source_name,
                 "source_url": url, "date": day, "kickoff_time_local": match.get("time"),
                 "kickoff_timezone": None,
                 "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
                 "status": "FT" if hg is not None and ag is not None else "NS",
                 "league_id": competition_id, "source_league_id": code, "league": competition,
                 "country": country, "season": season,
-                "home_id": _stable_id(f"team|{_name_key(home)}"), "source_home_id": None, "home_team": home,
-                "away_id": _stable_id(f"team|{_name_key(away)}"), "source_away_id": None, "away_team": away,
+                "home_id": _canonical_team_id(home), "source_home_id": None, "home_team": home,
+                "away_id": _canonical_team_id(away), "source_away_id": None, "away_team": away,
                 "home_goals": hg, "away_goals": ag, "round": match.get("round"),
                 "venue": None, "home_logo": None, "away_logo": None,
                 "league_logo": None, "country_flag": None,
@@ -305,6 +319,7 @@ class FootballDataClient:
         code = comp.get("code") or str(comp.get("id") or "unknown")
         country = (comp.get("area") or {}).get("name")
         competition_name = comp.get("name") or code
+        competition_identity = canonical_competition_key(country, competition_name)
         season_meta = match.get("season") or {}
         season_start = str(season_meta.get("startDate") or "")[:4]
         season_end = str(season_meta.get("endDate") or "")[:4]
@@ -314,7 +329,12 @@ class FootballDataClient:
             season_label = season_start or None
         return {
             "fixture_id": _stable_id(f"football-data.org|{match.get('id')}|{code}"),
-            "source_fixture_id": match.get("id"), "match_key": _match_key(day, hn, an),
+            "source_fixture_id": match.get("id"),
+            "match_key": _match_key(day, hn, an, country, competition_name),
+            "identity_version": "kfi-identity-v1",
+            "competition_identity_key": competition_identity,
+            "home_identity_key": canonical_team_key(hn),
+            "away_identity_key": canonical_team_key(an),
             "data_source": "football-data.org",
             "source_url": f"https://www.football-data.org/match/{match.get('id')}",
             "date": match.get("utcDate"), "kickoff_precision": "datetime", "status": status,
@@ -322,8 +342,8 @@ class FootballDataClient:
             "source_league_id": comp.get("id"), "league": competition_name,
             "country": country,
             "season": season_label,
-            "home_id": _stable_id(f"team|{_name_key(hn)}"), "source_home_id": home.get("id"), "home_team": hn,
-            "away_id": _stable_id(f"team|{_name_key(an)}"), "source_away_id": away.get("id"), "away_team": an,
+            "home_id": _canonical_team_id(hn), "source_home_id": home.get("id"), "home_team": hn,
+            "away_id": _canonical_team_id(an), "source_away_id": away.get("id"), "away_team": an,
             "home_goals": score.get("home"), "away_goals": score.get("away"),
             "round": match.get("matchday"), "venue": match.get("venue"),
             "home_logo": home.get("crest"), "away_logo": away.get("crest"),
