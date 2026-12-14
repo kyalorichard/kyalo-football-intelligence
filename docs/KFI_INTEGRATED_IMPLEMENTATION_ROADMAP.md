@@ -57,7 +57,7 @@ The existing OpenFootball, football-data.org and opt-in API-Football adapters, s
 
 - Versioned source registry: provider, adapter, credentials required, licence/redistribution constraints, operator-confirmed rate limits/quota, coverage, configurable freshness SLA, supported data types and operational owner. Admin registry now exposes optional `KFI_SOURCE_QUOTAS_JSON` and `KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON` settings; these do not imply provider quotas are automatically discovered.
 - Standard provider adapter interface with consistent discovery, fetch, normalization, validation, retry/backoff and telemetry semantics.
-- Bounded OpenFootball historical recovery CLI with season/competition filters, dry-run preview, 250-dataset cap, explicit staging-only execution safeguards and idempotent upserts; persistent per-dataset resume checkpoints remain follow-on work.
+- Bounded OpenFootball historical recovery CLI with season/competition filters, dry-run preview, 250-dataset cap, explicit staging-only execution safeguards and idempotent upserts; persistent per-dataset resume checkpoints are implemented in migration 018 and the staging-gated recovery CLI.
 - Provenance lineage from raw provider response through normalized fixture/result, canonical identity, feature row and prediction.
 - Coverage monitoring for expected versus observed fixtures, missing seasons/datasets, empty datasets, failed imports, stale sources and conflicting provider records.
 - Visible actionable health states for provider failure, partial runs and stale data, with machine-readable alert reasons; external alert delivery and quota-exhaustion notifications remain follow-on work.
@@ -66,7 +66,7 @@ The existing OpenFootball, football-data.org and opt-in API-Football adapters, s
 ### WP1 acceptance
 
 - [x] Repeat imports use the existing idempotent fixture merge/upsert path; bounded recovery preview and staging-only execution are implemented.
-- [ ] Add persistent per-dataset checkpoints so interrupted large recovery campaigns resume from the last completed dataset.
+- [x] Add persistent per-dataset checkpoints so interrupted large recovery campaigns resume from the last completed dataset.
 - [ ] Raw/source provenance survives normalization and reconciliation.
 - [ ] Coverage metrics distinguish unavailable, missing, empty, failed and not-yet-expected datasets.
 - [x] Provider freshness thresholds are configurable per source and visible health alerts distinguish failed, partial, stale, healthy and unknown states.
