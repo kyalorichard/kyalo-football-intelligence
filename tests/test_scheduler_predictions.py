@@ -103,7 +103,7 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
                 "datasets_missing": 1, "catalogue_fixture_rows": 125,
             }],
         }
-        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "SYNC_DAYS_AHEAD": "0"}), \
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "true", "SYNC_DAYS_AHEAD": "0"}), \
              patch.object(scheduler, "_pipeline_today", return_value=date(2026, 12, 14)), \
              patch.object(scheduler, "sync_fixture_catalog", return_value=125), \
              patch.object(scheduler, "get_last_catalog_report", return_value=catalogue), \
