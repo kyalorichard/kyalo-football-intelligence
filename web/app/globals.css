@@ -521,3 +521,18 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
  .modelContextGrid{grid-template-columns:1fr}
  .xgPanel>div{padding:13px}
 }
+/* Evidence-grounded prediction intelligence explanation */
+.explanationSignalGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin-top:19px}
+.explanationSignalGrid>div{position:relative;min-width:0;padding:16px 15px 15px 48px;border:1px solid var(--line);border-radius:10px;background:#081923}
+.explanationSignalGrid .signalIcon{position:absolute;left:14px;top:15px;display:grid;place-items:center;width:23px;height:23px;border-radius:7px;background:#17372f;color:var(--green);font:800 9px Manrope}
+.explanationSignalGrid strong{display:block;font:700 13px Manrope;color:var(--text);margin:2px 0 7px}
+.explanationSignalGrid p{margin:0;color:var(--muted);font-size:11px;line-height:1.6}
+.modelEdgeNote{display:flex;flex-direction:column;gap:7px;margin-top:16px;padding:16px;border:1px solid #315343;border-radius:10px;background:#0b211d}
+.modelEdgeNote small{font-size:10px;color:var(--green);letter-spacing:.7px;text-transform:uppercase}
+.modelEdgeNote strong{font:700 14px Manrope;color:var(--text)}
+.modelEdgeNote span{font-size:11px;color:var(--muted);line-height:1.5}
+.modelDataLimits{margin-top:15px}
+.modelDataLimits>div{display:flex;flex-direction:column;gap:6px;padding:14px;border:1px dashed #52616a;border-radius:9px}
+.modelDataLimits strong{font-size:11px;color:#d7e1e4}
+.modelDataLimits span{font-size:11px;line-height:1.6;color:var(--muted)}
+@media(max-width:650px){.explanationSignalGrid{grid-template-columns:1fr}.explanationSignalGrid>div{padding:14px 13px 14px 45px}}
