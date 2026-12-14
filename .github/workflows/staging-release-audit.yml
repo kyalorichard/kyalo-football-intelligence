@@ -39,7 +39,7 @@ jobs:
             exit 1
           fi
       - name: Run read-only release acceptance audit
-        run: PYTHONPATH=api:. python api/scripts/audit_staging_release.py | tee staging-release-audit.json
+        shell: bash\n        run: |\n          set -o pipefail\n          PYTHONPATH=api:. python api/scripts/audit_staging_release.py | tee staging-release-audit.json
       - name: Retain release audit report
         if: always()
         uses: actions/upload-artifact@v4
