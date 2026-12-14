@@ -28,47 +28,78 @@ export default function DashboardPage() {
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [predictions, setPredictions] = useState<Prediction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [accountError, setAccountError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+
+  const loadWorkspace = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError("");
+    setAccountError("");
+    try {
+      const { data, error: authError } = await supabaseBrowser().auth.getSession();
+      if (authError) throw authError;
+      const token = data.session?.access_token;
+      if (!token) {
+        window.location.assign("/login");
+        return;
+      }
+      const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\\/$/, "");
+      if (!base) throw new Error("The KFI data API has not been configured.");
+
+      const responses = await Promise.allSettled([
+        fetch(`${base}/v1/account`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${base}/v1/overview`),
+        fetch(`${base}/v1/fixtures?days=14&limit=6`),
+        fetch(`${base}/v1/predictions?limit=4`),
+      ]);
+
+      const readPayload = async (
+        result: PromiseSettledResult<Response>,
+        label: string,
+        isAccount = false,
+      ): Promise<Record<string, unknown> | null> => {
+        if (result.status === "rejected" || !result.value.ok) {
+          if (isAccount) setAccountError("Your account details could not be refreshed.");
+          else setError((current) => current || `Some workspace data is temporarily unavailable (${label}).`);
+          return null;
+        }
+        try {
+          const body: unknown = await result.value.json();
+          if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid response");
+          return body as Record<string, unknown>;
+        } catch {
+          if (isAccount) setAccountError("Your account details could not be refreshed.");
+          else setError((current) => current || `The ${label} response could not be read.`);
+          return null;
+        }
+      };
+
+      const [accountData, overviewData, fixtureData, predictionData] = await Promise.all([
+        readPayload(responses[0], "account", true),
+        readPayload(responses[1], "overview metrics"),
+        readPayload(responses[2], "upcoming fixtures"),
+        readPayload(responses[3], "published forecasts"),
+      ]);
+
+      if (accountData) setAccount(accountData as Account);
+      if (overviewData) setOverview(overviewData as Overview);
+      if (fixtureData) setFixtures(Array.isArray(fixtureData.items) ? (fixtureData.items as Fixture[]).slice(0, 5) : []);
+      if (predictionData) setPredictions(Array.isArray(predictionData.items) ? (predictionData.items as Prediction[]).slice(0, 4) : []);
+      setLastUpdated(new Date().toISOString());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to load your workspace.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const { data, error: authError } = await supabaseBrowser().auth.getSession();
-        if (authError) throw authError;
-        const token = data.session?.access_token;
-        if (!token) { window.location.assign("/login"); return; }
-        const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
-        if (!base) throw new Error("The KFI data API has not been configured.");
-        const headers = { Authorization: `Bearer ${token}` };
-        const [accountResponse, overviewResponse, fixtureResponse, predictionResponse] = await Promise.all([
-          fetch(`${base}/v1/account`, { headers }),
-          fetch(`${base}/v1/overview`),
-          fetch(`${base}/v1/fixtures?days=14&limit=6`),
-          fetch(`${base}/v1/predictions?limit=4`),
-        ]);
-        if (!accountResponse.ok) throw new Error("Unable to load your KFI account.");
-        const [accountData, overviewData, fixtureData, predictionData] = await Promise.all([
-          accountResponse.json(),
-          overviewResponse.ok ? overviewResponse.json() : Promise.resolve(null),
-          fixtureResponse.ok ? fixtureResponse.json() : Promise.resolve({ items: [] }),
-          predictionResponse.ok ? predictionResponse.json() : Promise.resolve({ items: [] }),
-        ]);
-        if (active) {
-          setAccount(accountData);
-          setOverview(overviewData);
-          setFixtures(Array.isArray(fixtureData.items) ? fixtureData.items.slice(0, 5) : []);
-          setPredictions(Array.isArray(predictionData.items) ? predictionData.items.slice(0, 4) : []);
-        }
-      } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "Unable to load your workspace.");
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    void load();
-    return () => { active = false; };
-  }, []);
+    void loadWorkspace();
+  }, [loadWorkspace]);
 
   const metrics = [
     { label: "Upcoming fixtures", value: overview?.upcoming, href: "/fixtures", icon: "◷" },
