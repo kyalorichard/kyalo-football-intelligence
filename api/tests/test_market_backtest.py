@@ -52,3 +52,74 @@ def test_market_walk_forward_endpoint_returns_market_level_metrics():
     assert all(item["n_test"] > 0 for item in result["markets"])
     assert result["sample_forecasts"]
     assert "do not calibrate or promote" in result["message"]
+
+
+def test_expanding_market_research_endpoint_is_exposed_without_promotion(monkeypatch):
+    import src.kfi.ai_intelligence as intelligence
+
+    def fake_evaluate(frame, minimum_train_rows, test_window, step_size, max_folds):
+        assert minimum_train_rows == 30
+        assert test_window == 35
+        assert step_size == 35
+        assert max_folds == 3
+        return {
+            "status": "research_only",
+            "evaluation": "expanding_window",
+            "fold_count": 1,
+            "folds": [{
+                "fold": 1, "status": "research_only",
+                "train_rows": 40, "holdout_rows": 35,
+                "markets": {"target_1x2": {"status": "research_only"}},
+                "promotion_eligible": False,
+            }],
+            "promotion_eligible": False,
+            "note": "Research only; no promotion.",
+        }
+
+    monkeypatch.setattr(intelligence, "evaluate_market_walk_forward", fake_evaluate)
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    rows = [{
+        "payload": {
+            "fixture_id": str(i + 1),
+            "date": (start + timedelta(days=7 * i)).isoformat(),
+            "status": "FT", "league_id": "league-1",
+            "home_id": 10 if i % 2 == 0 else 20,
+            "away_id": 20 if i % 2 == 0 else 10,
+            "home_goals": 2 if i % 3 else 1,
+            "away_goals": 1 if i % 4 else 0,
+        }
+    } for i in range(75)]
+
+    result = prediction_backtest(
+        competition=None, evaluation="market_expanding",
+        holdout_season=None, max_test=35, minimum_train=30,
+        user=None, conn=FakeConnection(rows),
+    )
+    assert result["available"] is True
+    assert result["evaluation"] == "market_expanding"
+    assert result["promotion_eligible"] is False
+    assert result["fold_count"] == 1
+
+
+def test_market_season_holdout_endpoint_reports_missing_season_labels():
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    rows = [{
+        "payload": {
+            "fixture_id": str(i + 1),
+            "date": (start + timedelta(days=7 * i)).isoformat(),
+            "status": "FT", "league_id": "league-1",
+            "home_id": 10 if i % 2 == 0 else 20,
+            "away_id": 20 if i % 2 == 0 else 10,
+            "home_goals": 2 if i % 3 else 1,
+            "away_goals": 1 if i % 4 else 0,
+        }
+    } for i in range(75)]
+
+    result = prediction_backtest(
+        competition=None, evaluation="market_season_holdout",
+        holdout_season=None, max_test=35, minimum_train=30,
+        user=None, conn=FakeConnection(rows),
+    )
+    assert result["available"] is False
+    assert result["status"] == "season_column_missing"
+    assert result["promotion_eligible"] is False
