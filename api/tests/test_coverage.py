@@ -21,10 +21,12 @@ class FakeConnection:
             return self
         if self.calls == 6:
             return self
+        if self.calls == 7:
+            return self
         return self
 
     def fetchone(self):
-        if self.calls == 5:
+        if self.calls == 6:
             return {"table_name": "kfi_provider_runs"}
         return {
             "fixtures": 125,
