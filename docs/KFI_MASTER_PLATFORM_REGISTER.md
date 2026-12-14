@@ -182,7 +182,7 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 - [x] Strict season-holdout evaluation implemented in the model engine, membership-gated API and Performance workbench; CI and live multi-season validation pending.
 - [ ] Add uncertainty intervals, minimum evidence gates and calibration acceptance criteria.
 - [ ] Market-specific calibration and model release gates.
-- [ ] Settlement correction history and subscriber settlement display.
+- [x] Append-only settlement event history and subscriber settlement status/result display implemented; CI and storage-backend validation pending.
 - [ ] Validate count markets only where underlying match statistics exist.
 
 ### P2 — Frontend and administrator integration
