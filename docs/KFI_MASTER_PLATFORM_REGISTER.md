@@ -327,3 +327,9 @@ A module is complete only when:
 The integrated roadmap now groups the remaining major platform work into one acceptance milestone across seven workstreams: data completeness and source intelligence; feature store and predictive models; GPT and Match Centre intelligence; model artifact serving and governance; automated operations and monitoring; frontend and administrator integration; and integrated verification/release readiness.
 
 M6 is accepted as a whole, not as a series of small user approval batches. Implementation may use multiple code commits on the single `development` branch. Existing production forecasts remain unchanged until explicit artifact activation gates pass. No automatic merge to `main`, production deployment or enabling live payments is included. See `docs/KFI_INTEGRATED_IMPLEMENTATION_ROADMAP.md` for workstream deliverables, hard safety gates and definition of done.
+
+
+### M6 implementation update — 2026-12-14
+- Forecast generation now attaches the versioned `kfi_match_context` point-in-time snapshot hash, values and source references to its existing evidence-quality payload. The validated prediction engine and probability outputs are unchanged.
+- The public Match Centre API now projects only approved team-strength fields from that evidence; the Match Centre UI displays Elo, recent form, source count and cutoff while explicitly distinguishing these pre-match inputs from calibrated feature attribution.
+- Regression tests were added for snapshot lineage, fail-closed evidence handling and the public allowlist. CI execution is still pending; code commits are not treated as passed tests or operational acceptance.
