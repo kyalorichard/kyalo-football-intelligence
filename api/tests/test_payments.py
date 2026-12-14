@@ -49,3 +49,25 @@ def test_payment_confirmation_only_transitions_pending_orders():
     assert not _payment_can_be_confirmed(True, "failed")
     assert not _payment_can_be_confirmed(True, "cancelled")
     assert not _payment_can_be_confirmed(False, "pending")
+
+
+def test_pesapal_ipn_accepts_get_and_post_notifications():
+    from app.main import app
+
+    route = next(
+        route for route in app.routes
+        if getattr(route, "path", None) == "/v1/webhooks/pesapal"
+    )
+    assert {"GET", "POST"}.issubset(route.methods)
+
+
+def test_subscription_link_migration_uses_payment_order_foreign_key():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[2]
+        / "database/migrations/016_payment_subscription_link.sql"
+    ).read_text(encoding="utf-8")
+    assert "ADD COLUMN IF NOT EXISTS payment_order_id UUID" in migration
+    assert "REFERENCES kfi_payment_orders(id)" in migration
+    assert "uq_kfi_subscriptions_payment_order" in migration
