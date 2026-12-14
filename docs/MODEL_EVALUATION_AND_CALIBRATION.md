@@ -33,7 +33,7 @@ The API exposes `GET /v1/backtest` for an on-demand expanding-window comparison 
 
 Optional query parameters:
 
-- `evaluation`: `walk_forward` (paired 1X2 model comparison), `season_holdout` (strict earlier-season training), or `market_walk_forward` (market-specific goals and BTTS scoring).
+- `evaluation`: `walk_forward` (paired deterministic 1X2 model comparison), `season_holdout` (strict earlier-season deterministic training), `market_walk_forward` (market-specific goal/BTTS probability scoring), `market_expanding` (expanding-window HistGradientBoosting research folds), or `market_season_holdout` (one independent holdout per later season using earlier seasons only).
 - `competition`: partial competition-name filter.
 - `max_test`: number of most recent completed fixtures to consider (25–150; default 100).
 - `minimum_train`: minimum prior same-competition matches required per test fixture (10–200; default 30).
@@ -51,3 +51,15 @@ Each new forecast records normalized Shannon entropy for the 1X2 outcome distrib
 
 
 The `market_walk_forward` mode evaluates Over 1.5, Over 2.5, Over 3.5 and BTTS Yes probabilities separately. It reports sample size, Brier score, log loss, threshold accuracy, mean predicted probability and observed event rate for each market. Each fixture is scored using only strictly prior completed matches from its competition. These are research diagnostics; they do not fit a calibration transform or automatically promote the live model.
+
+
+## Advanced market-model research folds
+
+The API also exposes two research-only modes using the experimental HistGradientBoosting market evaluator:
+
+- `market_expanding`: chronological expanding-window folds. Training rows must precede the holdout boundary; all fixtures sharing a kickoff timestamp are kept together. The API bounds the run to at most three folds per request.
+- `market_season_holdout`: evaluates each later season independently using only earlier labelled seasons. A usable `season` field is mandatory; if it is absent, the endpoint returns an unavailable status rather than inferring season labels.
+
+Each fold reports market-level 1X2, Over 2.5 goals and BTTS Yes metrics where class diversity permits: sample counts, accuracy, Brier score, log loss and descriptive probability bins. Markets with insufficient class diversity are explicitly marked unavailable for that fold. Every response sets `promotion_eligible=false`; these experiments do not update the production prediction engine, calibrators or prediction ledger.
+
+The modes are selected through `GET /v1/backtest?evaluation=market_expanding` and `GET /v1/backtest?evaluation=market_season_holdout`. Both remain behind the existing `research_backtesting` access requirement. They are not a substitute for market-specific calibration on a separate chronological calibration sample and a later untouched test sample.
