@@ -54,3 +54,7 @@ Rewarded decisions require a fulfilment reference and are written to the adminis
 - Calibration gate defaults: `KFI_CALIBRATION_MIN_SAMPLE=100`, `KFI_CALIBRATION_MAX_ECE=0.10`, `KFI_CALIBRATION_MAX_BRIER=0.25`. Override only through reviewed backend environment configuration.
 - Gate statuses are `insufficient_evidence`, `review_required` or `candidate_for_review`. A candidate status is not model approval, calibration, or automatic deployment.
 - Match Centre exposes persisted provider team statistics when `kfi_team_match_stats` exists; missing metrics are not inferred.
+
+
+## Resumable historical recovery
+Apply migration `018_historical_recovery_jobs.sql` to the isolated staging database before running the historical recovery CLI. Preview remains read-only. For a bounded staging import, use `python api/scripts/plan_historical_recovery.py --execute --seasons 2023-24,2024-25 --competitions en.1,de.1 --max-datasets 40 --confirm-staging`. Save the returned job UUID. Resume interrupted or failed datasets with `python api/scripts/plan_historical_recovery.py --resume-job <JOB-UUID> --confirm-staging`. Execution requires the staging environment marker, both explicit backfill flags, and a verified staging database URL. Completed datasets are skipped on resume; failed and unfinished datasets are retried through the standard idempotent ingestion path.
