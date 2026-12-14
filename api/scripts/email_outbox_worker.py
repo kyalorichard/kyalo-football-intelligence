@@ -205,6 +205,12 @@ def main() -> int:
         print("Missing required environment variables: " + ", ".join(missing), file=sys.stderr)
         return 2
     with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10, row_factory=dict_row) as conn:
+        preferences_table = conn.execute(
+            "SELECT to_regclass('kfi_user_alert_preferences') AS table_name"
+        ).fetchone()
+        if not preferences_table or not preferences_table.get("table_name"):
+            print("Customer alert preference migration is not applied; skipping email delivery.")
+            return 0
         with httpx.Client(timeout=20) as client:
             result = deliver_batch(
                 conn, client, api_key=os.environ["RESEND_API_KEY"], sender=os.environ["EMAIL_FROM"],
