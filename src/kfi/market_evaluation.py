@@ -40,6 +40,8 @@ def _multiclass_record(base, market, probabilities, actual, labels):
         **base, "market": market, "market_type": "multiclass",
         "probability": float(probs[y]), "actual": y,
         "predicted": int(np.argmax(probs)),
+        "confidence": float(np.max(probs)),
+        "predicted_correct": int(np.argmax(probs) == y),
         "actual_label": labels[y], "predicted_label": labels[int(np.argmax(probs))],
         "brier": float(np.sum((probs - one_hot) ** 2)),
         "log_loss": float(-math.log(probs[y])),
@@ -48,10 +50,17 @@ def _multiclass_record(base, market, probabilities, actual, labels):
 
 
 def _reliability_error(frame: pd.DataFrame, bins: int = 10) -> float | None:
-    if frame.empty or "market_type" not in frame or frame.market_type.iloc[0] != "binary":
+    if frame.empty or "market_type" not in frame:
         return None
+    market_type = frame.market_type.iloc[0]
+    if market_type == "binary":
+        confidence = frame["probability"].astype(float)
+        observed = frame["actual"].astype(float)
+    else:
+        confidence = frame["confidence"].astype(float)
+        observed = frame["predicted_correct"].astype(float)
     grouped = pd.cut(
-        frame["probability"].astype(float), bins=np.linspace(0, 1, bins + 1),
+        confidence.clip(0, 1), bins=np.linspace(0, 1, bins + 1),
         include_lowest=True, duplicates="drop",
     )
     total = len(frame)
@@ -60,7 +69,7 @@ def _reliability_error(frame: pd.DataFrame, bins: int = 10) -> float | None:
         if rows.empty:
             continue
         ece += len(rows) / total * abs(
-            float(rows.probability.mean()) - float(rows.actual.mean())
+            float(confidence.loc[rows.index].mean()) - float(observed.loc[rows.index].mean())
         )
     return float(ece)
 
