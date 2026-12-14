@@ -25,6 +25,7 @@ export default function AdminPage() {
   const [token, setToken] = useState("");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [operations, setOperations] = useState<any>(null);
+  const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -90,6 +91,7 @@ export default function AdminPage() {
       if (["super_admin", "operations_admin"].includes(role)) {
         add("operations", "/v1/admin/operations");
         add("footballIntegrity", "/v1/admin/football-integrity");
+        add("modelIntelligence", "/v1/admin/model-intelligence");
       }
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
       if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
@@ -110,6 +112,7 @@ export default function AdminPage() {
       const results = await Promise.all(jobs);
       const mapped = Object.fromEntries(keys.map((key, index) => [key, results[index]]));
       setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
+      setModelIntelligence(mapped.modelIntelligence ?? null);
       setCustomers(mapped.customers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
@@ -145,8 +148,8 @@ export default function AdminPage() {
     let active = true;
     const refreshOperations = async () => {
       try {
-        const snapshot = await request("/v1/admin/operations");
-        if (active) setOperations(snapshot);
+        const [snapshot, intelligence] = await Promise.all([request("/v1/admin/operations"), request("/v1/admin/model-intelligence")]);
+        if (active) { setOperations(snapshot); setModelIntelligence(intelligence); }
       } catch {
         // Keep the last known snapshot visible; manual refresh surfaces errors.
       }
@@ -404,6 +407,26 @@ export default function AdminPage() {
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Severity</th><th>Source</th><th>Alert</th><th>Details</th></tr></thead><tbody>
             {[...(operations.provider_alerts ?? []).map((alert:any)=>({...alert,source:alert.provider})),...(operations.data_quality?.alerts ?? []).map((alert:any)=>({...alert,source:"Fixture catalogue"})),...(operations.freshness?.alerts ?? [])].map((alert:any,index:number)=><tr key={index}><td><span className="adminStatus">{alert.severity}</span></td><td>{alert.source}</td><td>{alert.message}</td><td>{alert.detail ?? alert.field ?? "—"}</td></tr>)}
           </tbody></table>{(operations.provider_alerts ?? []).length===0&&(operations.data_quality?.alerts ?? []).length===0&&(operations.freshness?.alerts ?? []).length===0&&<p className="empty">No provider, freshness or fixture metadata alerts are currently recorded.</p>}</div>
+          <h4>Historical season coverage and model intelligence</h4>
+          {!modelIntelligence ? <p className="empty">Historical coverage is not available yet.</p> : <>
+            <div className="adminMetrics">
+              <article className="adminMetric"><small>Distinct seasons in dataset</small><strong>{Number(modelIntelligence.summary?.seasons ?? 0).toLocaleString()}</strong><small>Across stored fixture records</small></article>
+              <article className="adminMetric"><small>Competitions covered</small><strong>{Number(modelIntelligence.summary?.competitions ?? 0).toLocaleString()}</strong></article>
+              <article className="adminMetric"><small>Single-season competitions</small><strong>{Number(modelIntelligence.summary?.single_season_competitions ?? 0).toLocaleString()}</strong><small>Limited historical depth</small></article>
+              <article className="adminMetric"><small>Multi-season competitions</small><strong>{Number(modelIntelligence.summary?.multi_season_competitions ?? 0).toLocaleString()}</strong></article>
+              <article className="adminMetric"><small>Missing season metadata</small><strong>{Number(modelIntelligence.summary?.missing_season_competitions ?? 0).toLocaleString()}</strong></article>
+            </div>
+            <p className="fine">Season counts are based on distinct season labels stored in the fixture catalogue. A season label does not guarantee complete coverage of every match in that season.</p>
+            <div className="adminTableWrap"><table><thead><tr><th>Competition</th><th>Country</th><th>Seasons</th><th>Season labels</th><th>Fixtures</th><th>Missing season</th><th>Coverage status</th></tr></thead><tbody>
+              {(modelIntelligence.competition_coverage ?? []).map((item:any,index:number)=><tr key={index}><td>{item.competition}</td><td>{item.country}</td><td>{Number(item.season_count ?? 0)}</td><td>{(item.seasons ?? []).join(", ") || "Not recorded"}</td><td>{Number(item.fixture_count ?? 0).toLocaleString()}</td><td>{Number(item.missing_season ?? 0).toLocaleString()}</td><td><span className="adminStatus">{item.coverage_status === "single_season" ? "Limited — one season" : item.coverage_status === "multi_season" ? "Multi-season" : "Season metadata missing"}</span></td></tr>)}
+            </tbody></table>{(modelIntelligence.competition_coverage ?? []).length === 0 && <p className="empty">No competition season records are available.</p>}</div>
+            <h4>Competition-level model diagnostics</h4>
+            <p className="fine">Chronological walk-forward evaluation; metrics are reported only where sufficient completed history and identifiers are available. No automatic model promotion is performed.</p>
+            {modelIntelligence.model_diagnostics_status !== "available" && <p className="empty">{modelIntelligence.model_diagnostics_status === "insufficient_history" ? "Insufficient completed historical fixtures to produce reliable competition-level diagnostics." : "Model diagnostics are temporarily unavailable. Historical season coverage remains available."}</p>}
+            {(modelIntelligence.model_diagnostics ?? []).length > 0 && <div className="adminTableWrap"><table><thead><tr><th>Competition</th><th>Model</th><th>Seasons</th><th>Test fixtures</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Sample status</th></tr></thead><tbody>
+              {modelIntelligence.model_diagnostics.map((item:any,index:number)=><tr key={index}><td>{item.competition}</td><td>{item.model}</td><td>{Number(item.seasons_in_dataset ?? 0)}</td><td>{Number(item.n_test ?? 0)}</td><td>{typeof item.accuracy === "number" ? (item.accuracy * 100).toFixed(1) + "%" : "—"}</td><td>{typeof item.brier === "number" ? item.brier.toFixed(4) : "—"}</td><td>{typeof item.log_loss === "number" ? item.log_loss.toFixed(4) : "—"}</td><td>{item.sample_status}</td></tr>)}
+            </tbody></table></div>}
+          </>}
           <h4>Competition and country coverage by provider</h4>
           <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Provider</th><th>Fixtures</th><th>Countries</th><th>Competitions</th><th>Seasons</th><th>Missing country</th><th>Missing competition</th><th>Missing season</th></tr></thead><tbody>
             {(operations.provider_coverage ?? []).map((item:any,index:number)=><tr key={index}><td>{item.provider}</td><td>{Number(item.fixtures ?? 0).toLocaleString()}</td><td>{item.countries}</td><td>{item.competitions}</td><td>{item.seasons}</td><td>{Number(item.missing_country ?? 0).toLocaleString()}</td><td>{Number(item.missing_competition ?? 0).toLocaleString()}</td><td>{Number(item.missing_season ?? 0).toLocaleString()}</td></tr>)}
