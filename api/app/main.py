@@ -98,20 +98,7 @@ def serialize_fixture_payload(payload: dict) -> dict:
 PUBLIC_PREDICTION_FIELDS = (
     "prediction_id", "fixture_id", "generated_at_utc", "model_version",
     "model_status", "history_n", "home_team", "away_team", "competition",
-    "country", "fixture_date", "market_availability",
-    "p_home", "p_draw", "p_away",
-    "p_over_1_5", "p_under_1_5", "p_over_2_5", "p_under_2_5",
-    "p_over_3_5", "p_under_3_5", "p_over_4_5", "p_under_4_5",
-    "p_over_5_5", "p_under_5_5", "p_btts_yes", "p_btts_no",
-    "p_home_or_draw", "p_away_or_draw", "p_home_or_away",
-    "top_score", "top_score_candidates",
-    "expected_corners", "corners_over_7_5", "corners_over_8_5",
-    "corners_over_9_5", "corners_over_10_5", "corners_over_11_5",
-    "corners_under_8_5", "corners_under_9_5",
-    "expected_yellow_cards", "yellow_over_1_5", "yellow_over_2_5",
-    "yellow_over_3_5", "yellow_over_4_5", "yellow_over_5_5",
-    "yellow_under_3_5", "yellow_under_4_5",
-    "expected_red_cards", "red_over_0_5", "red_over_1_5",
+    "fixture_date", "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
 )
 
 PUBLIC_MATCH_PREDICTION_FIELDS = (
