@@ -54,7 +54,7 @@ def source_registry() -> list[dict[str, Any]]:
         "football_data_org": "FOOTBALL_DATA_TOKEN",
         "api_football": "API_FOOTBALL_KEY",
         "sportmonks": "SPORTMONKS_API_TOKEN",
-        "official_club_league": "KFI_ENABLE_PERMITTED_NEWS_SOURCES",
+        "official_club_league": "KFI_NEWS_ENRICHMENT_ENABLED",
     }
     result = []
     for source in SOURCE_CATALOG:
