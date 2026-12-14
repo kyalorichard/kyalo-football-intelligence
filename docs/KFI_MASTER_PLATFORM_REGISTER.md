@@ -301,6 +301,8 @@ A module is complete only when:
 - [x] Same-cohort champion/challenger comparison with Brier, log-loss, and minimum-sample gates.
 - [x] Explicit model lifecycle transition policy and approval actor/timestamp validation.
 - [x] Production transition blocked unless calibration is passed or formally waived with audit.
-- [ ] Persist registry transitions and audit events atomically in the deployed database.
-- [ ] Add administrator review/approval screens and role-specific permissions.
+- [x] Add persistent candidate registration, filtered registry listing, super-admin lifecycle transitions, and transactional registry/admin audit writes; migration 018 enables the rejected terminal state.
+- [x] Enforce role-specific API permissions: operations admins can register/view; super-admins alone can approve, reject, retire, or move models to production.
+- [ ] Add administrator review/approval screens and role-specific UI affordances.
+- [ ] Apply migration 018 in staging/production and execute governance regression suites before operational use.
 - [ ] Run model governance and calibration regression suites in CI before operational use.
