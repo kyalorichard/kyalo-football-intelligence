@@ -22,7 +22,7 @@ type CatalogueCoverageSummary = { provider: string; expected_datasets: number; r
 type CatalogueStatusCounts = Record<"loaded" | "missing" | "empty" | "download_failed" | "parse_failed" | "represented" | "no_fixture_records", number>;
 type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_status: "fresh" | "stale" | "unknown" };
 type MissingData = { fixtures: number; missing_season: number; missing_country: number; missing_competition: number; missing_home_team: number; missing_away_team: number; missing_date: number; missing_source: number };
-type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_status_counts: CatalogueStatusCounts; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
+type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_status_counts?: CatalogueStatusCounts; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const number = (value: number) => value.toLocaleString();
@@ -35,6 +35,7 @@ export default function CoveragePage() {
   const [error, setError] = useState("");
   const [countryFilter, setCountryFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [catalogueQuery, setCatalogueQuery] = useState("");
   const [catalogueSeasonFilter, setCatalogueSeasonFilter] = useState("");
   const [catalogueStatusFilter, setCatalogueStatusFilter] = useState("");
 
@@ -61,7 +62,7 @@ export default function CoveragePage() {
   const catalogueRows = (data?.catalogue_coverage ?? []).filter((item) =>
     (!catalogueSeasonFilter || item.season === catalogueSeasonFilter) &&
     (!catalogueStatusFilter || item.status === catalogueStatusFilter) &&
-    (!query.trim() || `${item.season} ${item.competition_code}`.toLowerCase().includes(query.trim().toLowerCase()))
+    (!catalogueQuery.trim() || `${item.season} ${item.competition_code}`.toLowerCase().includes(catalogueQuery.trim().toLowerCase()))
   );
   const catalogueSeasons = [...new Set((data?.catalogue_coverage ?? []).map((item) => item.season))].sort();
   const countries = data?.countries ?? [];
@@ -150,7 +151,7 @@ export default function CoveragePage() {
         </div>
         <p className="coverageMuted">{data.catalogue_coverage_note}</p>
         <div className="coverageFilters">
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search season or dataset code…" aria-label="Search season or dataset code"/>
+          <input value={catalogueQuery} onChange={(event) => setCatalogueQuery(event.target.value)} placeholder="Search season or dataset code…" aria-label="Search season or dataset code"/>
           <select value={catalogueSeasonFilter} onChange={(event) => setCatalogueSeasonFilter(event.target.value)} aria-label="Filter catalogue by season">
             <option value="">All seasons</option>{catalogueSeasons.map((season) => <option key={season} value={season}>{season}</option>)}
           </select>
@@ -161,7 +162,7 @@ export default function CoveragePage() {
         </div>
         <div className="coverageFreshness">
           {(["loaded", "missing", "empty", "download_failed", "parse_failed"] as const).map((status) =>
-            <div key={status}><small>{status.replaceAll("_", " ")}</small><strong>{number(data.catalogue_status_counts[status] ?? 0)}</strong></div>
+            <div key={status}><small>{status.replaceAll("_", " ")}</small><strong>{number(data.catalogue_status_counts?.[status] ?? 0)}</strong></div>
           )}
         </div>
         {data.catalogue_coverage.length === 0 ? <p className="coverageMuted">No expected OpenFootball datasets are configured.</p> :
