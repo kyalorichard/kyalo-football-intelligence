@@ -13,11 +13,13 @@ def _plan_hash(datasets):
     return hashlib.sha256(json.dumps(datasets,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 def _connect():
-    try: import psycopg
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
     except ImportError as exc: raise RuntimeError("Install api/requirements.txt for persistent recovery jobs.") from exc
     url=os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL")
     if not url: raise RuntimeError("DATABASE_URL or SUPABASE_DB_URL is required.")
-    return psycopg.connect(url)
+    return psycopg.connect(url, row_factory=dict_row)
 
 def _require_staging(args):
     checks={"KFI_ENVIRONMENT":os.getenv("KFI_ENVIRONMENT","").lower()=="staging",
@@ -97,7 +99,7 @@ def _run_job(job_id):
     failed=sum(x["status"]=="failed" for x in rows)
     remaining=sum(x["status"] in {"pending","running"} for x in rows)
     completed=sum(x["status"] in {"completed","missing","empty"} for x in rows)
-    status="failed" if failed and not completed else "completed_with_gaps" if failed else "completed" if not remaining else "running"
+    status="failed" if failed else "completed" if not remaining else "running"
     _update_job(job_id,status,status!="running")
     return {"job_id":job_id,"status":status,"total_datasets":len(rows),"completed_datasets":completed,
       "failed_datasets":failed,"remaining_datasets":remaining,"attempts_this_run":attempts}
