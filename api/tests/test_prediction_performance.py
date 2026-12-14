@@ -227,3 +227,14 @@ def test_holdout_reports_expected_calibration_error_from_nonempty_bins():
     assert holdout["expected_calibration_error"] is not None
     assert 0 <= holdout["expected_calibration_error"] <= 1
     assert holdout["reliability"][3]["count"] == 3
+
+def test_chronological_holdout_never_splits_a_single_prediction_batch():
+    rows = [forecast(i) for i in range(1, 11)]
+    for item in rows:
+        item["generated_at_utc"] = "2026-01-01T12:00:00+00:00"
+    result = prediction_performance(conn=FakeConnection(rows))
+    chronological = result["chronological_evaluation"]
+
+    assert chronological["development_count"] == 10
+    assert chronological["holdout_count"] == 0
+    assert chronological["holdout"]["evaluated"] == 0
