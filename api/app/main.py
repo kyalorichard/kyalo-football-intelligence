@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+import os
 import hashlib
 import json
 import secrets
@@ -1437,6 +1438,16 @@ def admin_model_intelligence(
     return {
         "summary": summary,
         "competition_coverage": competitions,
+        "ingestion_configuration": {
+            "openfootball_seasons": [
+                item.strip() for item in os.getenv(
+                    "OPENFOOTBALL_SEASONS",
+                    "2022-23,2023-24,2024-25,2025-26,2026-27",
+                ).split(",") if item.strip()
+            ],
+            "custom_dataset_urls_configured": bool(os.getenv("OPENFOOTBALL_DATASETS", "").strip()),
+            "full_catalogue_refresh_enabled": os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"},
+        },
         "model_diagnostics": diagnostics,
         "model_diagnostics_status": diagnostics_status,
         "note": "Season counts describe stored fixture metadata, not necessarily complete season coverage. Model diagnostics require sufficient completed historical fixtures with team identifiers.",
