@@ -21,6 +21,9 @@ from psycopg.rows import dict_row
 
 # Resolve the repository root so the API can reuse the shared src/kfi model code.
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SHARED_SRC = str(PROJECT_ROOT / "src")
+if SHARED_SRC not in sys.path:
+    sys.path.insert(0, SHARED_SRC)
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -322,6 +325,26 @@ def competitions(conn=Depends(db_connection)):
                       for row in rows]}
 
 
+def _expected_openfootball_catalogue() -> list[dict]:
+    """Resolve the configured OpenFootball dataset inventory without making network calls."""
+    from kfi.providers import OpenFootballClient
+
+    expected = []
+    for url in OpenFootballClient.dataset_urls():
+        parts = urlsplit(url)
+        path_parts = [part for part in parts.path.split("/") if part]
+        if len(path_parts) < 2:
+            continue
+        season = path_parts[-2]
+        dataset_code = path_parts[-1].removesuffix(".json")
+        expected.append({
+            "season": season,
+            "competition_code": dataset_code,
+            "dataset_url": url,
+        })
+    return sorted(expected, key=lambda item: (item["season"], item["competition_code"]))
+
+
 @app.get("/v1/coverage")
 def coverage(conn=Depends(db_connection)):
     """Report only country, competition, season and source data present in KFI's catalogue."""
@@ -363,6 +386,36 @@ def coverage(conn=Depends(db_connection)):
            FROM kfi_fixtures
            GROUP BY 1, 2, 3 ORDER BY country, competition, season"""
     ).fetchall()
+
+    # Compare stored fixture provenance against every dataset configured for the
+    # OpenFootball catalogue. A zero count is deliberately labelled "no records":
+    # it can mean a 404, an empty upstream file, a failed import, or no matches.
+    expected_datasets = _expected_openfootball_catalogue()
+    source_dataset_rows = conn.execute(
+        """SELECT COALESCE(NULLIF(payload->>'source_urls', ''),
+                           NULLIF(payload->>'source_url', '')) AS source_urls,
+                  COUNT(*) AS fixtures
+           FROM kfi_fixtures
+           WHERE COALESCE(payload->>'data_sources', payload->>'data_source', '') ILIKE '%openfootball%'
+           GROUP BY 1"""
+    ).fetchall()
+    dataset_fixture_counts = {}
+    for row in source_dataset_rows:
+        for dataset_url in str(row["source_urls"] or "").split(";"):
+            dataset_url = dataset_url.strip()
+            if dataset_url:
+                dataset_fixture_counts[dataset_url] = (
+                    dataset_fixture_counts.get(dataset_url, 0) + int(row["fixtures"] or 0)
+                )
+    catalogue_coverage = [
+        {
+            **dataset,
+            "fixtures": dataset_fixture_counts.get(dataset["dataset_url"], 0),
+            "status": "represented" if dataset_fixture_counts.get(dataset["dataset_url"], 0) > 0 else "no_fixture_records",
+        }
+        for dataset in expected_datasets
+    ]
+    represented_datasets = sum(item["fixtures"] > 0 for item in catalogue_coverage)
     provider_table = conn.execute(
         "SELECT to_regclass('public.kfi_provider_runs') AS table_name"
     ).fetchone()
@@ -452,6 +505,21 @@ def coverage(conn=Depends(db_connection)):
              "season": row["season"], "fixtures": int(row["fixtures"])}
             for row in season_rows
         ],
+        "catalogue_coverage": catalogue_coverage,
+        "catalogue_coverage_summary": {
+            "provider": "openfootball",
+            "expected_datasets": len(catalogue_coverage),
+            "represented_datasets": represented_datasets,
+            "datasets_without_fixture_records": len(catalogue_coverage) - represented_datasets,
+            "representation_pct": round(100 * represented_datasets / len(catalogue_coverage), 1)
+                if catalogue_coverage else None,
+        },
+        "catalogue_coverage_note": (
+            "The expected inventory comes from the configured OpenFootball dataset URLs. "
+            "A dataset is represented when at least one stored fixture retains its source URL. "
+            "Zero records do not distinguish an upstream 404, an empty file, an import failure, "
+            "or a dataset that currently contains no fixture rows."
+        ),
         "provider_health": provider_health,
         "provider_health_available": bool(provider_table and provider_table.get("table_name")),
         "provider_freshness_threshold_hours": stale_after_hours,
