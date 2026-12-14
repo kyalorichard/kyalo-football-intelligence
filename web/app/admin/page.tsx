@@ -31,6 +31,7 @@ export default function AdminPage() {
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [registeredModels, setRegisteredModels] = useState<any[]>([]);
   const [modelComparisons, setModelComparisons] = useState<any[]>([]);
+  const [modelMonitoring, setModelMonitoring] = useState<any>(null);
   const [modelHistory, setModelHistory] = useState<Record<string, any[]>>({});
   const [championExperimentId, setChampionExperimentId] = useState("");
   const [challengerExperimentId, setChallengerExperimentId] = useState("");
@@ -111,6 +112,7 @@ export default function AdminPage() {
         add("modelIntelligence", "/v1/admin/model-intelligence");
         add("registeredModels", "/v1/admin/models");
         add("modelComparisons", "/v1/admin/model-comparisons");
+        add("modelMonitoring", "/v1/admin/model-monitoring?window_days=30&minimum_sample=30");
       }
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
       if (role === "super_admin") add("adminUsers", "/v1/admin/users");
@@ -144,6 +146,7 @@ export default function AdminPage() {
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setRegisteredModels(mapped.registeredModels?.items ?? []);
       setModelComparisons(mapped.modelComparisons?.items ?? []);
+      setModelMonitoring(mapped.modelMonitoring ?? null);
       setCustomers(mapped.customers?.items ?? []); setAdminUsers(mapped.adminUsers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
@@ -766,6 +769,16 @@ export default function AdminPage() {
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Market</th><th>Champion / challenger</th><th>Common sample</th><th>Brier improvement</th><th>Log-loss change</th><th>Decision</th></tr></thead><tbody>
           {modelComparisons.map((item:any)=><tr key={item.comparison_id}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.market}</td><td>{item.champion_experiment_id}<small>vs {item.challenger_experiment_id}</small></td><td>{item.evidence?.n_test ?? "—"}</td><td>{item.evidence?.brier_improvement==null?"—":Number(item.evidence.brier_improvement).toFixed(4)}</td><td>{item.evidence?.log_loss_regression==null?"—":Number(item.evidence.log_loss_regression).toFixed(4)}</td><td><span className="adminStatus">{item.status}</span></td></tr>)}
         </tbody></table>{modelComparisons.length===0&&<p className="empty">No persisted comparison evidence yet.</p>}</div>
+        <h4>Rolling model health and drift monitoring</h4>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Competition / model cohorts</small><strong>{modelMonitoring?.items?.length ?? "—"}</strong></article>
+          <article className="adminMetric"><small>Drift review signals</small><strong>{modelMonitoring?.drift_alerts ?? "—"}</strong></article>
+          <article className="adminMetric"><small>Monitoring window</small><strong>{modelMonitoring?.window_days ? `${modelMonitoring.window_days} days` : "Unavailable"}</strong></article>
+        </div>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Model version</th><th>Competition</th><th>Current / previous n</th><th>Accuracy change</th><th>Brier change</th><th>Confidence shift</th><th>Health status</th></tr></thead><tbody>
+          {(modelMonitoring?.items ?? []).map((item:any,index:number)=><tr key={`${item.model_version}:${item.competition}:${index}`}><td>{item.model_version}</td><td>{item.competition}</td><td>{item.current?.n ?? "—"} / {item.previous?.n ?? "—"}</td><td>{item.deltas?.accuracy==null?"—":(item.deltas.accuracy*100).toFixed(1)+" pp"}</td><td>{item.deltas?.brier==null?"—":item.deltas.brier.toFixed(4)}</td><td>{item.deltas?.confidence==null?"—":(item.deltas.confidence*100).toFixed(1)+" pp"}</td><td><span className="adminStatus">{item.status}</span>{item.alerts?.length>0&&<small>{item.alerts.join(", ")}</small>}</td></tr>)}
+        </tbody></table>{!modelMonitoring&&<p className="empty">Model monitoring is unavailable. Refresh the administrator data.</p>}{modelMonitoring?.items?.length===0&&<p className="empty">No settled 1X2 forecasts are available in the rolling monitoring windows.</p>}</div>
+        <p className="fine">Current 30-day results are compared with the preceding 30 days. Cohorts below 30 settled forecasts per window are not assigned drift status. Signals are descriptive and do not trigger retraining, model promotion or production changes.</p>
         <h4>Model versions and evaluation evidence</h4>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Model / version</th><th>Market</th><th>Lifecycle</th><th>Calibration</th><th>Experiment / holdout</th><th>Evidence metrics</th><th>Governance actions</th></tr></thead><tbody>
           {registeredModels.map((item:any,index:number)=><tr key={`${item.model_name}:${item.model_version}:${item.market}:${index}`}>
