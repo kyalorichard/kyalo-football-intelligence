@@ -69,7 +69,7 @@ Official references:
 - football-data.org API and limits: https://www.football-data.org/documentation/api
 - football-data.org Free tier: https://www.football-data.org/client/register
 
-## Deploy on Streamlit Community Cloud
+## Deploy the retained Streamlit research workspace
 
 Repository: `kyalorichard/kyalo-football-intelligence`  
 Branch: `main`  
@@ -127,9 +127,9 @@ Secrets: https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-
 
 ## Scientific safeguards and known limitations
 
-- Match prediction uses a baseline independent-Poisson goals model. It is not a trained XGBoost, Bayesian or Dixon–Coles model.
-- The current backtest is a simple chronological same-competition expanding-window evaluation. It does not yet implement nested hyperparameter selection, probability calibration, season holdouts or uncertainty intervals.
-- Corners/cards use pooled historical count distributions and are not yet team/opponent/competition-specific predictive models. They should not be promoted as validated markets.
-- KFI supports optional managed PostgreSQL persistence for fixtures, match statistics, model-performance records and the prediction ledger. Configure `DATABASE_URL` (or `SUPABASE_DB_URL`) in Streamlit Secrets and install the pinned `psycopg` dependency. Tables are created automatically on first use. Without a database URL, KFI retains its local CSV prototype store; Streamlit Community Cloud local files are ephemeral. Use a managed PostgreSQL service and an external scheduled worker for durable unattended ingestion. Keep database credentials private and use a restricted database role with access only to the KFI tables.
-- Avoid data leakage: only matches completed before the target kickoff should be used for its forecast.
-- Accuracy must be measured out of sample using proper scoring rules and calibration diagnostics, not selected by apparent hit rate on training data.
+- The active shared forecast implementation is versioned as `kfi-poisson-elo-dc-v1`. It combines time-decayed goal-rate estimates, team attack/defence shrinkage, Elo information and a Dixon–Coles low-score adjustment. It remains an `uncalibrated_research_baseline`; do not describe it as a production-calibrated or guaranteed prediction model.
+- Chronological walk-forward and market-specific evaluation utilities are present. Season-based holdout evaluation, robust competition/season coverage checks and model release thresholds remain required before production claims.
+- Corners/cards are conditional pooled count-distribution baselines, not yet validated team/opponent/competition-specific market models. They must remain unavailable when required statistics or sample sizes are insufficient.
+- The commercial platform uses the shared PostgreSQL/Supabase database through FastAPI. The legacy Streamlit workspace can use optional managed PostgreSQL persistence; without a database URL it retains a local CSV prototype store, and Streamlit Community Cloud local files are ephemeral.
+- Avoid data leakage: only matches completed before the target kickoff should be used for its forecast. Simultaneous kickoff timestamps must remain together when constructing chronological holdouts.
+- Accuracy must be measured out of sample using proper scoring rules, market-specific sample sizes and calibration diagnostics, not selected by apparent hit rate on training data.
