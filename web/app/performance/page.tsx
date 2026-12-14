@@ -16,7 +16,7 @@ type Backtest = {
   calibration_rows?: number;
   test_rows?: number;
   windows?: { train_start?: string; train_end?: string; calibration_start?: string; calibration_end?: string; test_start?: string; test_end?: string };
-  markets?: Record<string, { label?: string; status?: string; raw?: { brier_score?: number; log_loss?: number; ece?: number }; calibrated?: { brier_score?: number; log_loss?: number; ece?: number } }>;
+  markets?: Record<string, { label?: string; status?: string; raw?: { brier_score?: number; log_loss?: number; ece?: number }; calibrated?: { brier_score?: number; log_loss?: number; ece?: number } }> | Array<{ market?: string; n_test?: number; brier?: number; log_loss?: number; accuracy?: number; mean_probability?: number; observed_rate?: number; period_start?: string; period_end?: string }>;
   specialist_markets?: Array<{ market: string; market_type: string; league_id: string | number; n_test: number; brier: number; log_loss: number; accuracy: number; mean_probability: number; observed_rate?: number | null; calibration_error_ece?: number | null; accuracy_ci_low?: number; accuracy_ci_high?: number; evidence_gate: string; calibration_status: string; training_n_min: number; training_n_max: number; period_start: string; period_end: string }>;
   fold_count?: number;
   folds?: Array<{ fold?: number; season?: string; status?: string; train_rows?: number; holdout_rows?: number; train_start?: string; train_end?: string; holdout_start?: string; holdout_end?: string; promotion_eligible?: boolean; markets?: Record<string, { label?: string; status?: string; train_rows?: number; holdout_rows?: number; accuracy?: number; brier_score?: number; log_loss?: number; calibration_bins?: Array<{ lower: number; upper: number; n: number; mean_predicted: number; observed_rate: number }> }> }>;
@@ -195,9 +195,10 @@ export default function PerformancePage() {
           <p className="sectionLead">Compare chronological walk-forward evaluation with a strict unseen-season holdout. Season holdout trains only on earlier seasons within each competition; no fixture from the held-out season enters training.</p>
           <div className="backtestControls">
             <label>Evaluation method
-              <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout")}>
+              <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout" | "market_walk_forward" | "market_specialist_walk_forward" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout")}>
                 <option value="walk_forward">Walk-forward</option>
                 <option value="season_holdout">Deterministic season holdout</option>
+                <option value="market_walk_forward">Market-specific — goals and BTTS</option>
                 <option value="market_expanding">Advanced ML — expanding windows</option>
                 <option value="market_season_holdout">Advanced ML — season holdout</option>
                 <option value="market_specialist_walk_forward">Specialist markets — all core markets</option>\n                <option value="market_calibrated_holdout">Advanced ML — calibrated final test</option>
@@ -223,7 +224,25 @@ export default function PerformancePage() {
           </div>
           {backtestError && <p className="error">{backtestError}</p>}
           {backtest && (!backtest.available ? <div className="empty"><h3>Backtest not available yet</h3><p>{backtest.message}</p><small>{backtest.usable_completed_fixtures ?? 0} usable completed fixtures in the catalogue.</small></div> :
-            backtest.evaluation === "market_specialist_walk_forward" ? <>
+            backtest.evaluation === "market_walk_forward" ? <>
+              <div className="backtestSummary">
+                <div><small>Evaluated market groups</small><strong>{Array.isArray(backtest.markets) ? backtest.markets.length : 0}</strong></div>
+                <div><small>Completed catalogue rows</small><strong>{backtest.usable_completed_fixtures ?? 0}</strong></div>
+                <div><small>Test window</small><strong>{backtestWindow} fixtures</strong></div>
+                <div><small>Promotion status</small><strong>Not eligible</strong></div>
+              </div>
+              <p>{backtest.message}</p>
+              <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Market</th><th>Fixtures</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>Mean probability</th><th>Observed rate</th><th>Evaluation period</th></tr></thead><tbody>
+                {(Array.isArray(backtest.markets) ? backtest.markets : []).map((row, index) => <tr key={row.market ?? index}>
+                  <td>{row.market ?? "Market"}</td><td>{row.n_test ?? 0}</td><td>{pct(row.accuracy)}</td>
+                  <td>{typeof row.brier === "number" ? row.brier.toFixed(4) : "—"}</td>
+                  <td>{typeof row.log_loss === "number" ? row.log_loss.toFixed(4) : "—"}</td>
+                  <td>{pct(row.mean_probability)}</td><td>{pct(row.observed_rate)}</td>
+                  <td>{row.period_start?.slice(0,10) ?? "—"} – {row.period_end?.slice(0,10) ?? "—"}</td>
+                </tr>)}
+              </tbody></table></div>
+              <p className="fine">These chronological market-specific diagnostics cover goal totals and BTTS. They are not calibrated probabilities and do not change the production prediction engine.</p>
+            </> : backtest.evaluation === "market_specialist_walk_forward" ? <>
               <div className="backtestSummary">
                 <div><small>Evaluated market cohorts</small><strong>{backtest.specialist_markets?.length ?? 0}</strong></div>
                 <div><small>Test forecast rows</small><strong>{backtest.specialist_markets?.reduce((sum, row) => sum + row.n_test, 0) ?? 0}</strong></div>
@@ -251,7 +270,7 @@ export default function PerformancePage() {
               <p>{backtest.message}</p>
               {backtest.windows && <p className="fine">Training: {backtest.windows.train_start?.slice(0,10)} – {backtest.windows.train_end?.slice(0,10)} · Calibration: {backtest.windows.calibration_start?.slice(0,10)} – {backtest.windows.calibration_end?.slice(0,10)} · Final test: {backtest.windows.test_start?.slice(0,10)} – {backtest.windows.test_end?.slice(0,10)}</p>}
               <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Market</th><th>Raw Brier</th><th>Calibrated Brier</th><th>Raw log loss</th><th>Calibrated log loss</th><th>Raw ECE</th><th>Calibrated ECE</th><th>Status</th></tr></thead><tbody>
-                {Object.entries(backtest.markets ?? {}).map(([key, market]) => <tr key={key}><td>{market.label ?? key.replaceAll("_", " ")}</td><td>{market.raw?.brier_score?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.brier_score?.toFixed(3) ?? "—"}</td><td>{market.raw?.log_loss?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.log_loss?.toFixed(3) ?? "—"}</td><td>{market.raw?.ece?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.ece?.toFixed(3) ?? "—"}</td><td>{market.status ?? "—"}</td></tr>)}
+                {Object.entries(Array.isArray(backtest.markets) ? {} : backtest.markets ?? {}).map(([key, market]) => <tr key={key}><td>{market.label ?? key.replaceAll("_", " ")}</td><td>{market.raw?.brier_score?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.brier_score?.toFixed(3) ?? "—"}</td><td>{market.raw?.log_loss?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.log_loss?.toFixed(3) ?? "—"}</td><td>{market.raw?.ece?.toFixed(3) ?? "—"}</td><td>{market.calibrated?.ece?.toFixed(3) ?? "—"}</td><td>{market.status ?? "—"}</td></tr>)}
               </tbody></table></div>
               <p className="fine">Platt calibration is fitted only on the middle window. Metrics are computed on the later untouched test window; calibration is experimental and does not alter production predictions.</p>
             </> : (backtest.evaluation === "market_expanding" || backtest.evaluation === "market_season_holdout") ? <>
