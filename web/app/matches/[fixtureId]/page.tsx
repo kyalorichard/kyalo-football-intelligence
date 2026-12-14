@@ -109,6 +109,12 @@ export default function MatchDetailPage() {
     ["Yellow cards Over 3.5", prediction.yellow_over_3_5],
     ["Yellow cards Over 4.5", prediction.yellow_over_4_5],
   ] as [string, unknown][]).filter(([, value]) => typeof value === "number" && Number.isFinite(value)) : [];
+  const teamStrengthEvidence = prediction?.team_strength_evidence &&
+    typeof prediction.team_strength_evidence === "object"
+      ? prediction.team_strength_evidence as RecordData : null;
+  const teamStrengthValues = teamStrengthEvidence?.values &&
+    typeof teamStrengthEvidence.values === "object"
+      ? teamStrengthEvidence.values as RecordData : null;
   const probabilityUncertainty = prediction?.probability_uncertainty &&
     typeof prediction.probability_uncertainty === "object"
       ? prediction.probability_uncertainty as RecordData : null;
@@ -215,6 +221,11 @@ export default function MatchDetailPage() {
                 <span className="distributionAway" style={{width:`${awayWidth}%`}}/>
               </div>
               <div className="distributionLegend"><span><i className="legendHome"/>Home</span><span><i className="legendDraw"/>Draw</span><span><i className="legendAway"/>Away</span></div>
+              {teamStrengthEvidence?.status === "available" && teamStrengthValues ? <div className="modelDataLimits">
+                <div><strong>Point-in-time team strength evidence</strong>
+                  <span>Home Elo: {text(teamStrengthValues.home_elo)} · Away Elo: {text(teamStrengthValues.away_elo)} · Elo difference: {text(teamStrengthValues.elo_difference)}. Recent form (points per match): {text(teamStrengthValues.home_form_points_per_match_last5)} vs {text(teamStrengthValues.away_form_points_per_match_last5)}. Snapshot version {text(teamStrengthEvidence.feature_set_version)} · {text(teamStrengthEvidence.source_count, "0")} source references · cutoff {text(teamStrengthEvidence.as_of)}. These are pre-match inputs, not calibrated feature attributions.</span>
+                </div>
+              </div> : teamStrengthEvidence?.status === "unavailable" ? <p className="fine">Point-in-time team-strength evidence is not available for this forecast.</p> : null}
               {probabilityUncertainty ? <div className="modelDataLimits">
                 <div><strong>Probability distribution uncertainty: {text(probabilityUncertainty.level, "Not recorded")}</strong>
                   <span>Normalized entropy: {typeof probabilityUncertainty.normalized_entropy === "number" ? `${(probabilityUncertainty.normalized_entropy * 100).toFixed(1)}%` : "—"} · Top-outcome probability gap: {typeof probabilityUncertainty.top_two_probability_gap === "number" ? `${(probabilityUncertainty.top_two_probability_gap * 100).toFixed(1)} percentage points` : "—"}. This describes probability dispersion, not a confidence interval or calibrated certainty.</span>
