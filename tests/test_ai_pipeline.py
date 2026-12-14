@@ -105,6 +105,7 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
         "status": "success", "errors": [], "items": [item],
     })
     monkeypatch.setattr(ai_pipeline, "_load_existing_ai_evidence", lambda keys: ({}, "not_configured"))
+    monkeypatch.setattr(ai_pipeline, "_load_fixture_team_identities", lambda: ({"team a": {("Team A", "team-id-a")}}, "available"))
     monkeypatch.setattr(ai_pipeline, "extract_match_context", lambda evidence, match: {
         "status": "ok", "model": "test-model", "prompt_version": "kfi-match-context-v1",
         "usage": {"input_tokens": 120, "output_tokens": 40, "total_tokens": 160},
@@ -143,6 +144,9 @@ def test_ai_cycle_persists_publication_lineage_and_reports_usage(monkeypatch):
     assert event["published_at_utc"] == item["published_at_utc"]
     assert event["retrieved_at_utc"] == item["retrieved_at_utc"]
     assert event["source_url"] == item["article_url"]
+    assert event["entity_resolution_status"] == "exact_name_match"
+    assert event["canonical_team_identity_key"] == "team-id-a"
+    assert result["news"]["entity_resolution_counts"]["exact_name_match"] == 1
 
 
 def test_gpt_extraction_returns_token_usage_latency_and_strict_schema(monkeypatch):
@@ -263,3 +267,20 @@ def test_ai_cycle_reprocesses_cached_evidence_when_prompt_version_changes(monkey
     assert calls == [True]
     assert result["news"]["cache_hits"] == 0
     assert result["news"]["extraction_attempted"] == 1
+
+
+def test_team_entity_resolution_is_exact_and_fails_closed_on_ambiguity():
+    known = {
+        "team a": {("Team A", "team-id-a")},
+        "united": {("United FC", "team-id-1"), ("United", "team-id-2")},
+    }
+
+    exact = ai_pipeline._resolve_event_team("TEAM-A", known)
+    ambiguous = ai_pipeline._resolve_event_team("United", known)
+    unknown = ai_pipeline._resolve_event_team("Unlisted Club", known)
+
+    assert exact["entity_resolution_status"] == "exact_name_match"
+    assert exact["canonical_team_name"] == "Team A"
+    assert ambiguous["entity_resolution_status"] == "ambiguous"
+    assert ambiguous["canonical_team_identity_key"] is None
+    assert unknown["entity_resolution_status"] == "needs_review"
