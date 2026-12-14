@@ -132,7 +132,7 @@ class MultiProviderNormalizationTests(unittest.TestCase):
             "https://example.test/2025-26/en.2.json",
             "https://example.test/2025-26/en.3.json",
         ]
-        payload = {"matches": [{"date": "2026-01-01", "team1": "A", "team2": "B"}]}
+        payload = {"name": "Premier League", "matches": [{"date": "2026-01-01", "team1": "A", "team2": "B", "score": {"ft": [1, 0]}}]}
         original_rows = client._rows
 
         def fake_load(url):
