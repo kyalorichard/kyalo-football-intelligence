@@ -72,3 +72,28 @@ if error is None:
 ```
 
 The minimum evaluation threshold is an evidence-sufficiency gate, not a calibration or deployment approval. Results below the threshold are marked `insufficient_sample`. The evaluator does not fit or apply calibrators and does not change the active forecast engine. Correct Score is evaluated as a full scoreline probability distribution; corners/cards remain excluded until a separate validated event-data evaluation is available.
+
+
+## Feature lineage audit and reproducible experiment persistence
+
+The feature store now exposes `audit_feature_snapshot` and `summarize_feature_snapshot_audits`. These report expected feature coverage, missing feature names, temporal ordering, source-reference counts and whether provider publication/retrieval timestamps are actually present. Missing source availability timestamps remain `unknown`; kickoff time is never substituted as a publication timestamp.
+
+Run a read-only audit of persisted staging snapshots:
+
+```bash
+PYTHONPATH=api:. python api/scripts/build_feature_snapshots.py --report-only --limit 500
+```
+
+Feature snapshot writes remain staging-only and require `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_FEATURE_SNAPSHOT_WRITES=true`, and `--confirm-staging`. The target fixture batch is bounded, but each feature snapshot uses the full loaded historical fixture catalogue as its history. This avoids accidentally training from only the selected target tail.
+
+Reproducible chronological market experiments can be generated and persisted to `kfi_model_experiments`:
+
+```bash
+PYTHONPATH=api:. python api/scripts/run_market_research.py --minimum-rows 120 --confirm-staging
+```
+
+This requires `KFI_ENVIRONMENT=staging` and `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true`. Experiment identifiers are deterministic from the data/feature snapshot hashes and temporal windows. Writes are idempotent. The records remain research-only and have `promotion_eligible=false`; registration, calibration review, matched-cohort comparison and human approval are separate governance steps.
+
+## Match Centre source-linked intelligence
+
+The opt-in RSS/Atom pipeline remains restricted to explicitly configured HTTPS feed URLs and allowed hostnames. It persists source evidence and structured events; the Match Centre now exposes a read-only endpoint at `GET /v1/matches/{fixture_id}/intelligence` and renders matching team events when available. Events are matched to the fixture's exact participant names, retain source and retrieval metadata, and are labelled as unverified extracted context. The request path never calls the LLM and these events do not alter the statistical forecast. A missing AI evidence table or no matching source evidence returns a non-error empty state.
