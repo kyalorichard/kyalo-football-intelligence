@@ -64,7 +64,7 @@ class ConfiguredAIAdminConnection:
                 "average_latency_ms": 412.5,
             }
         if "FROM kfi_ai_events" in self.query:
-            return {"events_total": 10, "events_with_source_evidence": 9}
+            return {"events_total": 10, "events_with_source_evidence": 9,\n                    "exact_entity_matches": 7, "ambiguous_entities": 1, "entities_needing_review": 2}
         if "FROM kfi_ml_experiment_runs" in self.query and "SELECT payload" in self.query:
             return {"payload": {"status": "research_only"}}
         return {"total": 4}
@@ -82,3 +82,6 @@ def test_admin_ai_intelligence_reports_token_latency_and_source_coverage():
     assert result["news_observability"]["average_latency_ms"] == 412.5
     assert result["news_observability"]["events_total"] == 10
     assert result["news_observability"]["source_link_coverage_pct"] == 90.0
+    assert result["news_observability"]["exact_entity_matches"] == 7
+    assert result["news_observability"]["ambiguous_entities"] == 1
+    assert result["news_observability"]["entities_needing_review"] == 2
