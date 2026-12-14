@@ -9,9 +9,15 @@ import AdSlot from "@/components/AdSlot";
 type Backtest = {
   available: boolean;
   message: string;
-  evaluation?: "walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout";
+  evaluation?: "walk_forward" | "season_holdout" | "market_walk_forward" | "market_specialist_walk_forward" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout";
   status?: string;
   promotion_eligible?: boolean;
+  train_rows?: number;
+  calibration_rows?: number;
+  test_rows?: number;
+  windows?: { train_start?: string; train_end?: string; calibration_start?: string; calibration_end?: string; test_start?: string; test_end?: string };
+  markets?: Record<string, { label?: string; status?: string; raw?: { brier_score?: number; log_loss?: number; ece?: number }; calibrated?: { brier_score?: number; log_loss?: number; ece?: number } }>;
+  specialist_markets?: Array<{ market: string; market_type: string; league_id: string | number; n_test: number; brier: number; log_loss: number; accuracy: number; mean_probability: number; observed_rate?: number | null; calibration_error_ece?: number | null; accuracy_ci_low?: number; accuracy_ci_high?: number; evidence_gate: string; calibration_status: string; training_n_min: number; training_n_max: number; period_start: string; period_end: string }>;
   fold_count?: number;
   folds?: Array<{ fold?: number; season?: string; status?: string; train_rows?: number; holdout_rows?: number; train_start?: string; train_end?: string; holdout_start?: string; holdout_end?: string; promotion_eligible?: boolean; markets?: Record<string, { label?: string; status?: string; train_rows?: number; holdout_rows?: number; accuracy?: number; brier_score?: number; log_loss?: number; calibration_bins?: Array<{ lower: number; upper: number; n: number; mean_predicted: number; observed_rate: number }> }> }>;
   holdout_season?: string;
@@ -67,7 +73,7 @@ export default function PerformancePage() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestCompetition, setBacktestCompetition] = useState("");
   const [backtestWindow, setBacktestWindow] = useState("100");
-  const [backtestEvaluation, setBacktestEvaluation] = useState<"walk_forward" | "season_holdout" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout">("walk_forward");
+  const [backtestEvaluation, setBacktestEvaluation] = useState<"walk_forward" | "season_holdout" | "market_walk_forward" | "market_specialist_walk_forward" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout">("walk_forward");
   const [holdoutSeason, setHoldoutSeason] = useState("");
 
   useEffect(() => {
@@ -193,7 +199,8 @@ export default function PerformancePage() {
                 <option value="walk_forward">Walk-forward</option>
                 <option value="season_holdout">Deterministic season holdout</option>
                 <option value="market_expanding">Advanced ML — expanding windows</option>
-                <option value="market_season_holdout">Advanced ML — season holdout</option>\n                <option value="market_calibrated_holdout">Advanced ML — calibrated final test</option>
+                <option value="market_season_holdout">Advanced ML — season holdout</option>
+                <option value="market_specialist_walk_forward">Specialist markets — all core markets</option>\n                <option value="market_calibrated_holdout">Advanced ML — calibrated final test</option>
               </select>
             </label>
             {backtestEvaluation === "season_holdout" && <label>Holdout season (optional)
@@ -216,7 +223,25 @@ export default function PerformancePage() {
           </div>
           {backtestError && <p className="error">{backtestError}</p>}
           {backtest && (!backtest.available ? <div className="empty"><h3>Backtest not available yet</h3><p>{backtest.message}</p><small>{backtest.usable_completed_fixtures ?? 0} usable completed fixtures in the catalogue.</small></div> :
-            backtest.evaluation === "market_calibrated_holdout" ? <>
+            backtest.evaluation === "market_specialist_walk_forward" ? <>
+              <div className="backtestSummary">
+                <div><small>Evaluated market cohorts</small><strong>{backtest.specialist_markets?.length ?? 0}</strong></div>
+                <div><small>Test forecast rows</small><strong>{backtest.specialist_markets?.reduce((sum, row) => sum + row.n_test, 0) ?? 0}</strong></div>
+                <div><small>Minimum sample gate</small><strong>100 / market</strong></div>
+                <div><small>Promotion status</small><strong>Not eligible</strong></div>
+              </div>
+              <p>{backtest.message}</p>
+              <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Market</th><th>Competition</th><th>Fixtures</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>ECE</th><th>Accuracy 95% CI</th><th>Evidence</th></tr></thead><tbody>
+                {(backtest.specialist_markets ?? []).map((row) => <tr key={row.market + String(row.league_id)}>
+                  <td>{row.market}</td><td>{row.league_id}</td><td>{row.n_test}</td><td>{pct(row.accuracy)}</td>
+                  <td>{row.brier.toFixed(4)}</td><td>{row.log_loss.toFixed(4)}</td>
+                  <td>{row.calibration_error_ece?.toFixed(4) ?? "—"}</td>
+                  <td>{pct(row.accuracy_ci_low)} – {pct(row.accuracy_ci_high)}</td>
+                  <td>{row.evidence_gate === "pass" ? "Sample threshold met" : "Insufficient sample"}</td>
+                </tr>)}
+              </tbody></table></div>
+              <p className="fine">Results are descriptive, not calibrated forecasts. Correct Score uses a full scoreline distribution. The 100-match gate is applied separately to each market and competition. Corners/cards are excluded until validated event data is available.</p>
+            </> : backtest.evaluation === "market_calibrated_holdout" ? <>
               <div className="backtestSummary">
                 <div><small>Training rows</small><strong>{backtest.train_rows ?? 0}</strong></div>
                 <div><small>Calibration rows</small><strong>{backtest.calibration_rows ?? 0}</strong></div>
