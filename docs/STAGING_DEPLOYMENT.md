@@ -117,3 +117,8 @@ Only after the staging API, database and authentication checks pass, configure a
 - Do not run SQL migrations against production as part of staging setup.
 - Do not merge the draft pull request or change the production domain during staging.
 - Do not describe the app as production-ready until browser testing, authorization checks, data ingestion, monitoring and payment sandbox testing have passed.
+
+
+### Migration 020 — fixture result adjudications
+
+Apply `database/migrations/020_fixture_result_adjudications.sql` before using the operations-admin score adjudication controls. Verify that `kfi_fixture_adjudications` exists and is included in the API readiness probe. Decisions are stored separately from provider fixture payloads and prediction history; each decision and withdrawal also creates an administrator audit-log entry. Do not backfill decisions automatically.
