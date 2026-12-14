@@ -15,7 +15,7 @@ import pandas as pd
 import requests
 
 from .models import prior_fixture_mask
-from .intelligence_contracts import build_feature_snapshot, canonical_hash
+from .intelligence_contracts import build_experiment_record, build_feature_snapshot, canonical_hash
 
 SOURCE_CATALOG = (
     {"key": "openfootball", "category": "fixtures_results", "access": "public_dataset",
