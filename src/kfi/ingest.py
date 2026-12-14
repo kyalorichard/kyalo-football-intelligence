@@ -138,6 +138,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
         provider_status = "success"
         provider_error = None
         provider_count = 0
+        rejected_rows = []
         try:
             if isinstance(client, OpenFootballClient):
                 raw = client.all_fixtures()
@@ -220,8 +221,8 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                  "seasons_requested": getattr(client, "last_report", {}).get("seasons_requested"),
                  "fixture_rows": getattr(client, "last_report", {}).get("fixture_rows"),
                  "dataset_outcomes": getattr(client, "last_report", {}).get("dataset_outcomes", []),
-                 "fixtures_rejected": len(rejected_rows) if "rejected_rows" in locals() else 0,
-                 "rejection_reasons": sorted({item["reason"] for item in rejected_rows}) if "rejected_rows" in locals() else []}
+                 "fixtures_rejected": len(rejected_rows),
+                 "rejection_reasons": sorted({item["reason"] for item in rejected_rows})}
             )
     if not combined:
         detail = "; ".join(errors) if errors else "Providers returned no fixture records."
@@ -266,6 +267,7 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi", *, skip_sources=None):
         provider_status = "success"
         provider_error = None
         provider_count = 0
+        rejected_rows = []
         try:
             raw = client.fixtures(day, timezone)
             rows = [normalize_fixture(item) for item in raw] if isinstance(client, APIFootballClient) else raw
