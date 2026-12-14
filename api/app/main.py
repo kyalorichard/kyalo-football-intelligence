@@ -670,6 +670,27 @@ def match_detail(fixture_id: str, conn=Depends(db_connection)):
                 "competition_and_season" if season is not None else "competition_only"
             )
             historical_intelligence["season"] = season
+            # Keep current-season form/table context separate from longer-run H2H.
+            # Historical meetings from earlier seasons are useful context and must
+            # still be strictly earlier than the target fixture.
+            if season is not None:
+                all_history_rows = conn.execute(
+                    """SELECT payload FROM kfi_fixtures
+                       WHERE payload->>'league_id' = %s
+                       ORDER BY payload->>'date' ASC""",
+                    (str(league_id),),
+                ).fetchall()
+                all_history_frame = pd.DataFrame([row["payload"] for row in all_history_rows])
+                if not all_history_frame.empty:
+                    all_history_frame = all_history_frame.loc[
+                        prior_fixture_mask(all_history_frame, fixture)
+                    ].copy()
+                    h2h_intelligence = build_historical_team_intelligence(
+                        all_history_frame, str(home_team), str(away_team), windows=(5, 10, 15)
+                    )
+                    historical_intelligence["head_to_head"] = h2h_intelligence["head_to_head"]
+                    historical_intelligence["head_to_head_scope"] = "all_prior_seasons_same_competition"
+                    historical_intelligence["head_to_head_source_matches"] = int(len(all_history_frame))
         except (ImportError, KeyError, TypeError, ValueError):
             historical_intelligence = {
                 "source_matches": 0,
