@@ -56,7 +56,7 @@ class AutomatedPredictionPipelineTests(unittest.TestCase):
         self.assertAlmostEqual(record["p_home"] + record["p_draw"] + record["p_away"], 1.0, places=7)
         self.assertEqual(record["fixture_id"], "9999")
         self.assertEqual(record["model_version"], prediction_pipeline.MODEL_VERSION)
-        self.assertEqual(record["model_version"], "kfi-poisson-elo-dc-v1")
+        self.assertEqual(record["model_version"], "kfi-poisson-elo-dc-v2-venue")
         self.assertTrue(record["model_family"])
         self.assertEqual(record["calibration_status"], "uncalibrated_research_baseline")
         self.assertIsNotNone(record["training_cutoff"])
