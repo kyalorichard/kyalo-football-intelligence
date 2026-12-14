@@ -58,6 +58,7 @@ def test_admin_ai_entity_review_returns_only_unresolved_events_and_safe_links():
     assert any("LIMIT %s" in query and params == (25,) for query, params in conn.calls)
     assert result["configured"] is True
     assert result["count"] == 3
+    assert result["canonical_teams"][0]["team_identity_key"] == "team-1"
     assert result["items"][0]["source_url"] == "https://news.example.org/story/1"
     assert result["items"][0]["published_at_utc"] == "2026-12-14T08:00:00+00:00"
     assert result["items"][1]["source_url"] is None
