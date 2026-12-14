@@ -330,6 +330,15 @@ def coverage(conn=Depends(db_connection)):
            FROM kfi_fixtures
            GROUP BY 1, 2 ORDER BY country, competition"""
     ).fetchall()
+    season_rows = conn.execute(
+        """SELECT COALESCE(NULLIF(payload->>'country', ''), 'Unspecified') AS country,
+                  COALESCE(NULLIF(payload->>'league', ''),
+                           NULLIF(payload->>'competition', ''), 'Unspecified') AS competition,
+                  COALESCE(NULLIF(payload->>'season', ''), 'Unspecified') AS season,
+                  COUNT(*) AS fixtures
+           FROM kfi_fixtures
+           GROUP BY 1, 2, 3 ORDER BY country, competition, season"""
+    ).fetchall()
     source_rows = conn.execute(
         """SELECT source, COUNT(*) AS fixtures
            FROM kfi_fixtures
@@ -363,6 +372,11 @@ def coverage(conn=Depends(db_connection)):
         "sources": [
             {"source": row["source"].strip(), "fixtures": int(row["fixtures"])}
             for row in source_rows
+        ],
+        "season_coverage": [
+            {"country": row["country"], "competition": row["competition"],
+             "season": row["season"], "fixtures": int(row["fixtures"])}
+            for row in season_rows
         ],
         "coverage_note": "Counts describe records currently stored in KFI. They do not represent all competitions available worldwide or prove provider uptime."
     }
