@@ -271,6 +271,13 @@ def run_ai_intelligence_cycle() -> dict:
         known_teams, entity_registry_status = _load_fixture_team_identities()
         entity_resolution_counts: dict[str, int] = {}
         cache_hits = 0
+        try:
+            max_extractions_per_run = int(os.getenv("KFI_GPT_MAX_EXTRACTIONS_PER_RUN", "10"))
+        except (TypeError, ValueError):
+            max_extractions_per_run = 10
+        max_extractions_per_run = min(20, max(1, max_extractions_per_run))
+        extraction_calls = 0
+        budget_deferred = 0
         active_model = os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini").strip() or "gpt-4.1-mini"
         for item in feed_items:
             prior = existing_evidence.get(str(item.get("record_key")))
@@ -282,6 +289,19 @@ def run_ai_intelligence_cycle() -> dict:
             ):
                 cache_hits += 1
                 continue
+            if extraction_calls >= max_extractions_per_run:
+                budget_deferred += 1
+                extraction_status_counts["budget_deferred"] = extraction_status_counts.get("budget_deferred", 0) + 1
+                evidence_rows.append({
+                    **item, "record_key": item["record_key"],
+                    "extraction_status": "budget_deferred",
+                    "extraction_model": active_model,
+                    "extraction_prompt_version": GPT_PROMPT_VERSION,
+                    "extraction_usage": {}, "extraction_latency_ms": None,
+                    "extraction_reason": "Per-run GPT extraction cap reached; retry on a later scheduled run.",
+                })
+                continue
+            extraction_calls += 1
             extracted = extract_match_context(
                 item["evidence"], {"source_url": item["article_url"], "title": item["title"]}
             )
@@ -333,7 +353,9 @@ def run_ai_intelligence_cycle() -> dict:
         report["news"]["entity_resolution_counts"] = entity_resolution_counts
         report["news"]["cache_status"] = cache_status
         report["news"]["cache_hits"] = cache_hits
-        report["news"]["extraction_attempted"] = sum(extraction_status_counts.values())
+        report["news"]["max_extractions_per_run"] = max_extractions_per_run
+        report["news"]["extraction_attempted"] = extraction_calls
+        report["news"]["budget_deferred"] = budget_deferred
         report["news"]["extraction_status_counts"] = extraction_status_counts
         report["news"]["token_usage"] = token_totals
         report["news"]["latency_ms_total"] = round(sum(latency_values), 2)
