@@ -15,7 +15,7 @@ This register describes repository evidence, not an assertion that every feature
 | API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
 | Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
-| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–017 present in repository; deployed migration state must be verified |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–019 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
 | Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
@@ -305,6 +305,8 @@ A module is complete only when:
 - [x] Enforce role-specific API permissions: operations admins can register/view; super-admins alone can approve, reject, retire, or move models to production.
 - [x] Add administrator model governance tab with candidate registration, lifecycle state, linked experiment metrics, and super-admin approval/rejection/production/retirement controls.
 - [x] Include model registry, experiment, provenance and feature snapshot tables in API readiness checks.
+- [x] Persist matched-cohort champion/challenger evidence and expose model-version audit history.
+- [x] Add rolling competition/model monitoring for settled 1X2 accuracy, Brier score and prediction-confidence shifts; signals remain descriptive.
 - [ ] Add controlled serving rollback and artifact activation integration; registry transitions alone do not alter serving traffic.
 - [ ] Apply migration 018 in staging/production and execute governance regression suites before operational use.
 - [ ] Run model governance and calibration regression suites in CI before operational use.
