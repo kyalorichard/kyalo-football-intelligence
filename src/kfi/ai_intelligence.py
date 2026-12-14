@@ -322,7 +322,7 @@ def train_experimental_market_models(fixtures: pd.DataFrame, minimum_rows: int =
     source["date"] = pd.to_datetime(source["date"], errors="coerce", utc=True)
     source = source.dropna(subset=["date", "home_id", "away_id", "home_goals", "away_goals"])
     source = source.sort_values(["date"], kind="stable").reset_index(drop=True)
-    feature_rows, label_rows = [], []
+    feature_rows, label_rows, feature_dates = [], [], []
     for index, fixture in source.iterrows():
         history = source.iloc[:index]
         if len(history) < 8:
@@ -332,6 +332,7 @@ def train_experimental_market_models(fixtures: pd.DataFrame, minimum_rows: int =
             continue
         hg, ag = int(fixture.home_goals), int(fixture.away_goals)
         feature_rows.append(features)
+        feature_dates.append(fixture["date"])
         label_rows.append({
             "target_1x2": 0 if hg > ag else 1 if hg == ag else 2,
             "target_over_2_5": int(hg + ag >= 3),
@@ -390,7 +391,74 @@ def train_experimental_market_models(fixtures: pd.DataFrame, minimum_rows: int =
     return {
         "status": "research_only" if any(v.get("status") == "research_only" for v in markets.values()) else "insufficient_data",
         "rows": len(x), "train_rows": split, "holdout_rows": len(x) - split,
+        "train_start": pd.Timestamp(feature_dates[0]).isoformat(),
+        "train_end": pd.Timestamp(feature_dates[split - 1]).isoformat(),
+        "holdout_start": pd.Timestamp(feature_dates[split]).isoformat(),
+        "holdout_end": pd.Timestamp(feature_dates[-1]).isoformat(),
         "model_version": "kfi-hist-gradient-markets-exp-v1",
         "markets": markets, "promotion_eligible": False,
         "note": "Chronological holdout research only; no market model is calibrated or production-approved.",
     }
+
+
+def build_market_experiment_records(
+    fixtures: pd.DataFrame,
+    evaluation: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Convert completed chronological market evaluations into immutable experiment records.
+
+    Records are deterministic research artifacts only. This function performs no
+    database writes and never creates an approved or production model.
+    """
+    result = evaluation if evaluation is not None else train_experimental_market_models(fixtures)
+    if not isinstance(result, dict) or result.get("status") != "research_only":
+        return []
+    required_windows = ("train_start", "train_end", "holdout_start", "holdout_end")
+    if not all(result.get(key) for key in required_windows):
+        return []
+
+    frame = build_training_frame(fixtures)
+    if frame.empty:
+        return []
+    data_hash = build_feature_dataset_hash(fixtures)
+    feature_hash = canonical_hash({
+        "feature_columns": list(FEATURE_COLUMNS),
+        "feature_rows": frame[list(FEATURE_COLUMNS)].astype(float).to_dict(orient="records"),
+        "dates": pd.to_datetime(frame["date"], utc=True).astype(str).tolist(),
+    })
+    model_version = str(result.get("model_version") or "kfi-hist-gradient-markets-exp-v1")
+    records = []
+    for market, metrics in (result.get("markets") or {}).items():
+        if not isinstance(metrics, dict) or metrics.get("status") != "research_only":
+            continue
+        train_n = int(metrics.get("train_rows") or 0)
+        holdout_n = int(metrics.get("holdout_rows") or 0)
+        if train_n < 1 or holdout_n < 1:
+            continue
+        experiment_basis = {
+            "market": market, "model_version": model_version,
+            "data_snapshot_hash": data_hash,
+            "feature_snapshot_hash": feature_hash,
+            "train_start": result["train_start"], "train_end": result["train_end"],
+            "holdout_start": result["holdout_start"], "holdout_end": result["holdout_end"],
+        }
+        experiment_id = "exp-" + canonical_hash(experiment_basis)[:24]
+        metric_values = {
+            key: metrics[key] for key in (
+                "accuracy", "log_loss", "brier_score", "train_rows", "holdout_rows"
+            ) if key in metrics
+        }
+        records.append(build_experiment_record(
+            experiment_id=experiment_id,
+            market=market,
+            model_name="HistGradientBoostingClassifier",
+            model_version=model_version,
+            train_start=result["train_start"], train_end=result["train_end"],
+            holdout_start=result["holdout_start"], holdout_end=result["holdout_end"],
+            train_n=train_n, holdout_n=holdout_n,
+            metrics=metric_values,
+            data_snapshot_hash=data_hash,
+            feature_snapshot_hash=feature_hash,
+            status="completed",
+        ))
+    return records
