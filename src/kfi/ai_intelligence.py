@@ -737,3 +737,198 @@ def evaluate_market_season_holdout(
         "promotion_eligible": False,
         "note": "Each test season is evaluated using earlier seasons only; no automatic promotion.",
     }
+
+
+
+def _calibration_metrics(y_true: np.ndarray, probabilities: np.ndarray, binary: bool) -> dict[str, Any]:
+    """Return proper scoring rules and equal-width reliability bins."""
+    from sklearn.metrics import log_loss
+    y = np.asarray(y_true, dtype=int)
+    p = np.asarray(probabilities, dtype=float)
+    p = np.clip(p, 1e-7, 1.0 - 1e-7)
+    if binary:
+        positive = p[:, 1]
+        brier = float(np.mean((positive - y) ** 2))
+        loss = float(log_loss(y, p, labels=[0, 1]))
+        confidence, observed = positive, y.astype(float)
+    else:
+        one_hot = np.eye(3)[y]
+        brier = float(np.mean(np.sum((one_hot - p) ** 2, axis=1) / 3.0))
+        loss = float(log_loss(y, p, labels=[0, 1, 2]))
+        predicted = p.argmax(axis=1)
+        confidence = p.max(axis=1)
+        observed = (predicted == y).astype(float)
+    bins = []
+    edges = np.linspace(0.0, 1.0, 6)
+    for i in range(5):
+        mask = ((confidence >= edges[i]) &
+                (confidence <= edges[i + 1] if i == 4 else confidence < edges[i + 1]))
+        if mask.any():
+            bins.append({
+                "lower": float(edges[i]), "upper": float(edges[i + 1]),
+                "n": int(mask.sum()), "mean_predicted": float(confidence[mask].mean()),
+                "observed_rate": float(observed[mask].mean()),
+            })
+    ece = float(sum(item["n"] / len(y) *
+                    abs(item["mean_predicted"] - item["observed_rate"])
+                    for item in bins))
+    return {"brier_score": brier, "log_loss": loss, "ece": ece,
+            "reliability_bins": bins, "n": int(len(y))}
+
+
+def evaluate_market_three_way_calibration(
+    fixtures: pd.DataFrame,
+    minimum_train_rows: int = 120,
+    minimum_calibration_rows: int = 60,
+    minimum_test_rows: int = 40,
+) -> dict[str, Any]:
+    """Fit market models, calibrate on a disjoint later window, and test once.
+
+    Date cohorts are indivisible: no shared kickoff timestamp is split across
+    training, calibration, and final test. Calibration transforms are fitted
+    exclusively on the middle window. The final window is never used for fitting.
+    """
+    if (minimum_train_rows < 20 or minimum_calibration_rows < 20 or
+            minimum_test_rows < 2):
+        raise ValueError("Use train/calibration minimums >= 20 and test minimum >= 2.")
+    frame = _build_market_research_frame(fixtures)
+    empty = {"status": "insufficient_data", "evaluation": "train_calibrate_test",
+             "folds": [], "promotion_eligible": False}
+    if frame.empty:
+        return {**empty, "rows": 0}
+    dates = list(pd.unique(frame["date"]))
+    if len(dates) < 3:
+        return {**empty, "rows": len(frame), "reason": "insufficient_date_cohorts"}
+
+    # Select boundaries by whole date cohorts and enforce minimum evidence.
+    train_end_idx = next((i for i in range(1, len(dates))
+                          if int((frame.date <= dates[i - 1]).sum()) >= minimum_train_rows), None)
+    if train_end_idx is None:
+        return {**empty, "rows": len(frame), "reason": "insufficient_training_rows"}
+    calibration_end_idx = next((i for i in range(train_end_idx + 1, len(dates))
+                                if int(frame.date.isin(dates[train_end_idx:i]).sum())
+                                >= minimum_calibration_rows), None)
+    if calibration_end_idx is None:
+        return {**empty, "rows": len(frame), "reason": "insufficient_calibration_rows"}
+    train = frame.loc[frame.date <= dates[train_end_idx - 1]].copy()
+    calibration = frame.loc[frame.date.isin(dates[train_end_idx:calibration_end_idx])].copy()
+    test = frame.loc[frame.date.isin(dates[calibration_end_idx:])].copy()
+    if len(test) < minimum_test_rows:
+        return {**empty, "rows": len(frame), "reason": "insufficient_test_rows",
+                "train_rows": len(train), "calibration_rows": len(calibration),
+                "test_rows": len(test)}
+    if not (train.date.max() < calibration.date.min() and
+            calibration.date.max() < test.date.min()):
+        return {**empty, "rows": len(frame), "reason": "non_disjoint_chronology"}
+
+    try:
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        from sklearn.linear_model import LogisticRegression
+    except ImportError:
+        return {**empty, "rows": len(frame), "status": "dependency_missing"}
+
+    results = {}
+    for key, title, binary in (
+        ("target_1x2", "1X2", False),
+        ("target_over_2_5", "Over 2.5 goals", True),
+        ("target_btts_yes", "BTTS Yes", True),
+    ):
+        y_train = train[key].astype(int).to_numpy()
+        y_cal = calibration[key].astype(int).to_numpy()
+        y_test = test[key].astype(int).to_numpy()
+        required_classes = [0, 1] if binary else [0, 1, 2]
+        if (not set(required_classes).issubset(set(y_train)) or
+                not set(required_classes).issubset(set(y_cal)) or
+                not set(required_classes).issubset(set(y_test))):
+            results[key] = {"label": title, "status": "class_diversity_missing",
+                            "train_rows": len(train), "calibration_rows": len(calibration),
+                            "test_rows": len(test), "promotion_eligible": False}
+            continue
+
+        model = HistGradientBoostingClassifier(
+            max_iter=120, learning_rate=0.06, max_leaf_nodes=15,
+            l2_regularization=1.0, random_state=42,
+        )
+        x_train = train[list(FEATURE_COLUMNS)]
+        x_cal = calibration[list(FEATURE_COLUMNS)]
+        x_test = test[list(FEATURE_COLUMNS)]
+        model.fit(x_train, y_train)
+
+        def aligned_probabilities(values: pd.DataFrame) -> np.ndarray:
+            raw = model.predict_proba(values[list(FEATURE_COLUMNS)])
+            aligned = np.zeros((len(values), len(required_classes)), dtype=float)
+            for column, cls in enumerate(model.classes_):
+                if int(cls) in required_classes:
+                    aligned[:, required_classes.index(int(cls))] = raw[:, column]
+            aligned = np.clip(aligned, 1e-7, 1.0)
+            return aligned / aligned.sum(axis=1, keepdims=True)
+
+        raw_cal = aligned_probabilities(calibration)
+        raw_test = aligned_probabilities(test)
+        calibrated_test = None
+        try:
+            if binary:
+                calibrator = LogisticRegression(solver="lbfgs", random_state=42)
+                calibrator.fit(
+                    np.log(np.clip(raw_cal[:, 1], 1e-6, 1 - 1e-6) /
+                           np.clip(1 - raw_cal[:, 1], 1e-6, 1)),
+                    y_cal,
+                )
+                calibrated_positive = calibrator.predict_proba(
+                    np.log(np.clip(raw_test[:, 1], 1e-6, 1 - 1e-6) /
+                           np.clip(1 - raw_test[:, 1], 1e-6, 1)).reshape(-1, 1)
+                )[:, 1]
+                calibrated_test = np.column_stack([1 - calibrated_positive,
+                                                    calibrated_positive])
+            else:
+                calibrated_columns = []
+                for class_index in range(3):
+                    calibrator = LogisticRegression(solver="lbfgs", random_state=42)
+                    cal_logit = np.log(
+                        np.clip(raw_cal[:, class_index], 1e-6, 1 - 1e-6) /
+                        np.clip(1 - raw_cal[:, class_index], 1e-6, 1)
+                    ).reshape(-1, 1)
+                    calibrator.fit(cal_logit, (y_cal == class_index).astype(int))
+                    test_logit = np.log(
+                        np.clip(raw_test[:, class_index], 1e-6, 1 - 1e-6) /
+                        np.clip(1 - raw_test[:, class_index], 1e-6, 1)
+                    ).reshape(-1, 1)
+                    calibrated_columns.append(calibrator.predict_proba(test_logit)[:, 1])
+                calibrated_test = np.column_stack(calibrated_columns)
+                calibrated_test = np.clip(calibrated_test, 1e-7, 1.0)
+                calibrated_test /= calibrated_test.sum(axis=1, keepdims=True)
+        except (ValueError, FloatingPointError):
+            results[key] = {"label": title, "status": "calibration_fit_failed",
+                            "train_rows": len(train), "calibration_rows": len(calibration),
+                            "test_rows": len(test), "promotion_eligible": False}
+            continue
+
+        results[key] = {
+            "label": title, "status": "research_only",
+            "train_rows": len(train), "calibration_rows": len(calibration),
+            "test_rows": len(test),
+            "raw": _calibration_metrics(y_test, raw_test, binary),
+            "calibrated": _calibration_metrics(y_test, calibrated_test, binary),
+            "calibration_method": "platt_sigmoid_ovr" if not binary else "platt_sigmoid",
+            "calibration_fit_rows": len(calibration),
+            "promotion_eligible": False,
+        }
+
+    valid = [value for value in results.values() if value.get("status") == "research_only"]
+    return {
+        "status": "research_only" if valid else "insufficient_evidence",
+        "evaluation": "train_calibrate_test",
+        "rows": len(frame),
+        "windows": {
+            "train_start": pd.Timestamp(train.date.min()).isoformat(),
+            "train_end": pd.Timestamp(train.date.max()).isoformat(),
+            "calibration_start": pd.Timestamp(calibration.date.min()).isoformat(),
+            "calibration_end": pd.Timestamp(calibration.date.max()).isoformat(),
+            "test_start": pd.Timestamp(test.date.min()).isoformat(),
+            "test_end": pd.Timestamp(test.date.max()).isoformat(),
+        },
+        "train_rows": len(train), "calibration_rows": len(calibration),
+        "test_rows": len(test), "markets": results,
+        "promotion_eligible": False,
+        "note": "Calibrators are fitted only on the disjoint middle window; final test remains untouched.",
+    }
