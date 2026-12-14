@@ -63,6 +63,9 @@ The existing OpenFootball, football-data.org and opt-in API-Football adapters, s
 - Visible actionable health states for provider failure, partial runs and stale data, with machine-readable alert reasons; external alert delivery and quota-exhaustion notifications remain follow-on work.
 - Explicit licence and source attribution metadata before data is exposed commercially.
 
+- [x] Season-level expected-versus-represented dataset matrix exposed through Coverage API and workspace; latest provider outcomes remain distinct from stored-record representation.
+- [x] Cross-provider merge retains source observations and flags contradictory completed scores without silently discarding either observation; historical pre-feature records remain unaudited.
+
 ### WP1 acceptance
 
 - [x] Repeat imports use the existing idempotent fixture merge/upsert path; bounded recovery preview and staging-only execution are implemented.
