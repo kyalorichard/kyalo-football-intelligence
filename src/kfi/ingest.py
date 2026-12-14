@@ -326,6 +326,7 @@ def sync_date(day: str, timezone: str = "Africa/Nairobi", *, skip_sources=None):
                 provider_status = "partial"
             retrieved_at = datetime.now(dt_timezone.utc).isoformat()
             for row in rows:
+                row.setdefault("data_source", client.source_name)
                 row.setdefault("retrieved_at_utc", retrieved_at)
                 _attach_source_provenance(row, retrieved_at, run_id)
                 _add_fixture(combined, row)
