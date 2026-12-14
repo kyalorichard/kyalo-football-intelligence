@@ -451,28 +451,45 @@ def reconcile_prediction_records(fixtures):
     newly_settled = 0
     for index, row in merged.loc[settled].iterrows():
         prediction_id = str(row.get("prediction_id"))
-        snapshot = {
-            key: (None if pd.isna(row.get(key)) else row.get(key))
-            for key in merged.columns if key.startswith("actual_")
-        }
         previous = previous_by_prediction.get(prediction_id, {})
         previous_clean = {
             key: (None if pd.isna(value) else value)
             for key, value in previous.items()
         }
+        # Preserve previously observed optional statistics when a later provider
+        # refresh omits them; absence is not evidence that the actual changed.
+        for key, value in previous_clean.items():
+            if key not in merged.columns:
+                merged[key] = pd.NA
+            if pd.isna(merged.at[index, key]):
+                merged.at[index, key] = value
+        snapshot = {
+            key: (None if pd.isna(merged.at[index, key]) else merged.at[index, key])
+            for key in merged.columns if key.startswith("actual_")
+        }
+        current_clean = {key: value for key, value in snapshot.items() if value is not None}
+        settled_at = (
+            merged.at[index, "settled_at_utc"]
+            if "settled_at_utc" in merged.columns else None
+        )
         if not previous_clean:
             event_type = "settled"
             newly_settled += 1
             merged.at[index, "settlement_status"] = "settled"
-            merged.at[index, "settled_at_utc"] = now
-        elif previous_clean != {k: v for k, v in snapshot.items() if v is not None}:
+            if settled_at is None or pd.isna(settled_at):
+                merged.at[index, "settled_at_utc"] = now
+        elif previous_clean != current_clean:
             event_type = "corrected"
             merged.at[index, "settlement_status"] = "corrected"
-            if not merged.at[index, "settled_at_utc"] if "settled_at_utc" in merged.columns else True:
+            if settled_at is None or pd.isna(settled_at):
                 merged.at[index, "settled_at_utc"] = now
         else:
             event_type = None
-            if not merged.at[index, "settlement_status"] if "settlement_status" in merged.columns else True:
+            current_status = (
+                merged.at[index, "settlement_status"]
+                if "settlement_status" in merged.columns else None
+            )
+            if current_status is None or pd.isna(current_status):
                 merged.at[index, "settlement_status"] = "settled"
         if event_type:
             event_payload = {
