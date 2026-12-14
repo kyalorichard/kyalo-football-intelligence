@@ -5175,6 +5175,105 @@ def rollback_production_model(
             "serving_traffic_changed": False}
 
 
+def assess_model_serving_pointer(pointer: dict | None) -> dict:
+    """Assess control-plane integrity without changing inference traffic."""
+    if not pointer:
+        return {
+            "status": "no_serving_pointer",
+            "control_plane_valid": False,
+            "inference_adapter_enabled": False,
+            "traffic_changed": False,
+            "checks": {"pointer_present": False},
+        }
+
+    artifact_bytes = pointer.get("artifact_bytes")
+    actual_hash = hashlib.sha256(bytes(artifact_bytes)).hexdigest() if artifact_bytes is not None else None
+    expected_hash = str(pointer.get("artifact_sha256") or "").strip().lower()
+    checks = {
+        "pointer_present": True,
+        "artifact_present": artifact_bytes is not None,
+        "artifact_sha256_matches": bool(actual_hash and expected_hash and actual_hash == expected_hash),
+        "artifact_validation_passed": pointer.get("validation_status") == "validated",
+        "registry_identity_matches": (
+            pointer.get("pointer_model_name") == pointer.get("artifact_model_name")
+            == pointer.get("registry_model_name")
+            and pointer.get("pointer_model_version") == pointer.get("artifact_model_version")
+            == pointer.get("registry_model_version")
+            and pointer.get("pointer_market") == pointer.get("artifact_market")
+            == pointer.get("registry_market")
+        ),
+        "registry_state_eligible": pointer.get("registry_state") in {"approved", "production"},
+        "experiment_completed": pointer.get("experiment_status") == "completed",
+        "registry_experiment_matches": (
+            bool(pointer.get("registry_experiment_id"))
+            and pointer.get("registry_experiment_id") == pointer.get("artifact_experiment_id")
+        ),
+    }
+    control_plane_valid = all(checks.values())
+    return {
+        "status": (
+            "control_plane_valid_adapter_not_enabled" if control_plane_valid
+            else "control_plane_integrity_failed"
+        ),
+        "control_plane_valid": control_plane_valid,
+        "inference_adapter_enabled": False,
+        "traffic_changed": False,
+        "market": pointer.get("pointer_market"),
+        "model_name": pointer.get("pointer_model_name"),
+        "model_version": pointer.get("pointer_model_version"),
+        "artifact_id": str(pointer.get("artifact_id")) if pointer.get("artifact_id") else None,
+        "artifact_sha256": expected_hash or None,
+        "artifact_size_bytes": len(bytes(artifact_bytes)) if artifact_bytes is not None else None,
+        "registry_state": pointer.get("registry_state"),
+        "calibration_status": pointer.get("calibration_status"),
+        "experiment_status": pointer.get("experiment_status"),
+        "checks": checks,
+        "next_gate": "Implement and validate the market-specific ONNX input/output adapter before routing inference traffic.",
+    }
+
+
+@app.get("/v1/admin/model-serving/{market}/diagnostics")
+def model_serving_diagnostics(
+    market: str,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Read-only integrity diagnostics for a market serving pointer; never activates serving."""
+    market = market.strip().lower()
+    row = conn.execute(
+        """SELECT
+               p.market AS pointer_market,
+               p.artifact_id,
+               p.model_name AS pointer_model_name,
+               p.model_version AS pointer_model_version,
+               p.artifact_sha256,
+               a.model_name AS artifact_model_name,
+               a.model_version AS artifact_model_version,
+               a.market AS artifact_market,
+               a.experiment_id AS artifact_experiment_id,
+               a.artifact_bytes,
+               a.validation_status,
+               r.model_name AS registry_model_name,
+               r.model_version AS registry_model_version,
+               r.market AS registry_market,
+               r.experiment_id AS registry_experiment_id,
+               r.state AS registry_state,
+               r.calibration_status,
+               e.status AS experiment_status
+           FROM kfi_model_serving_pointers p
+           LEFT JOIN kfi_model_artifacts a ON a.artifact_id = p.artifact_id
+           LEFT JOIN kfi_model_registry r
+             ON r.model_name = p.model_name
+            AND r.model_version = p.model_version
+            AND r.market = p.market
+           LEFT JOIN kfi_model_experiments e
+             ON e.experiment_id = a.experiment_id
+           WHERE p.market = %s""",
+        (market,),
+    ).fetchone()
+    return assess_model_serving_pointer(dict(row) if row else None)
+
+
 @app.get("/v1/admin/model-comparisons")
 def list_model_comparisons(
     market: str | None = Query(default=None, max_length=40),
