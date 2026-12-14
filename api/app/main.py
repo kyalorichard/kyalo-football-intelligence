@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import os
+import base64
 import hashlib
 import json
 import math
@@ -4272,6 +4273,135 @@ class ModelRollbackRequest(BaseModel):
     comparison_id: str
     reason: str
 
+
+class ModelArtifactCreate(BaseModel):
+    experiment_id: str
+    artifact_format: str = "onnx"
+    artifact_base64: str
+    sha256: str
+    input_schema: dict = {}
+    output_schema: dict = {}
+
+
+
+@app.post("/v1/admin/models/{model_name}/{model_version}/{market}/artifacts", status_code=201)
+def stage_model_artifact(
+    model_name: str, model_version: str, market: str,
+    request: ModelArtifactCreate,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    """Validate and immutably stage an ONNX artifact; staging never activates serving."""
+    market = market.strip().lower()
+    reason = "Artifact passed SHA-256 and ONNX graph validation; staged for serving-adapter integration."
+    if request.artifact_format != "onnx":
+        raise HTTPException(status_code=422, detail="Only ONNX artifacts are accepted.")
+    if len(request.sha256) != 64 or any(ch not in "0123456789abcdef" for ch in request.sha256.lower()):
+        raise HTTPException(status_code=422, detail="sha256 must be a 64-character hexadecimal digest.")
+    if not isinstance(request.input_schema, dict) or not isinstance(request.output_schema, dict):
+        raise HTTPException(status_code=422, detail="Input and output schemas must be JSON objects.")
+    try:
+        artifact_bytes = base64.b64decode(request.artifact_base64, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="artifact_base64 is not valid base64.") from exc
+    if not artifact_bytes or len(artifact_bytes) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Artifact must be between 1 byte and 20 MiB.")
+    actual_hash = hashlib.sha256(artifact_bytes).hexdigest()
+    if actual_hash != request.sha256.lower():
+        raise HTTPException(status_code=422, detail="Artifact SHA-256 does not match the uploaded bytes.")
+    try:
+        import onnx
+        model = onnx.load_model_from_string(artifact_bytes)
+        onnx.checker.check_model(model)
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="ONNX validation runtime is not installed on this API instance.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"ONNX graph validation failed: {type(exc).__name__}.") from exc
+
+    graph_inputs = [item.name for item in model.graph.input]
+    graph_outputs = [item.name for item in model.graph.output]
+    if request.input_schema and set(request.input_schema) != set(graph_inputs):
+        raise HTTPException(status_code=422, detail="input_schema keys must match ONNX graph input names.")
+    if request.output_schema and set(request.output_schema) != set(graph_outputs):
+        raise HTTPException(status_code=422, detail="output_schema keys must match ONNX graph output names.")
+
+    registry = conn.execute(
+        """SELECT state, experiment_id FROM kfi_model_registry
+           WHERE model_name=%s AND model_version=%s AND market=%s FOR UPDATE""",
+        (model_name, model_version, market),
+    ).fetchone()
+    if not registry:
+        raise HTTPException(status_code=404, detail="Model registry version was not found.")
+    if registry["state"] not in {"candidate", "approved"}:
+        raise HTTPException(status_code=409, detail="Artifacts may only be staged for candidate or approved registry versions.")
+    if not registry["experiment_id"] or registry["experiment_id"] != request.experiment_id:
+        raise HTTPException(status_code=409, detail="Artifact experiment must match the registry version's linked experiment.")
+    experiment = conn.execute(
+        """SELECT status, market, model_name, model_version
+           FROM kfi_model_experiments WHERE experiment_id=%s""",
+        (request.experiment_id,),
+    ).fetchone()
+    if not experiment or experiment["status"] != "completed":
+        raise HTTPException(status_code=409, detail="Artifact requires a completed persisted experiment.")
+    if (experiment["market"], experiment["model_name"], experiment["model_version"]) != (market, model_name, model_version):
+        raise HTTPException(status_code=409, detail="Artifact identity does not match its experiment.")
+    artifact_id = str(uuid.uuid4())
+    report = {
+        "sha256_verified": True,
+        "onnx_checker": "passed",
+        "graph_inputs": graph_inputs,
+        "graph_outputs": graph_outputs,
+        "ir_version": int(model.ir_version),
+        "opset_imports": [{"domain": item.domain, "version": int(item.version)} for item in model.opset_import],
+        "serving_activated": False,
+    }
+    try:
+        conn.execute(
+            """INSERT INTO kfi_model_artifacts
+               (artifact_id,model_name,model_version,market,experiment_id,artifact_format,
+                artifact_sha256,artifact_size_bytes,artifact_bytes,input_schema,output_schema,
+                validation_status,validation_report,created_by)
+               VALUES (%s,%s,%s,%s,%s,'onnx',%s,%s,%s,%s::jsonb,%s::jsonb,
+                       'validated',%s::jsonb,%s)""",
+            (artifact_id,model_name,model_version,market,request.experiment_id,actual_hash,
+             len(artifact_bytes),artifact_bytes,json.dumps(request.input_schema),
+             json.dumps(request.output_schema),json.dumps(report),admin.id),
+        )
+    except psycopg.errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="This exact artifact digest is already registered for the model version.") from exc
+    conn.execute(
+        """INSERT INTO kfi_model_serving_audit
+           (market,next_artifact_id,action,actor,reason,details)
+           VALUES (%s,%s,'staged',%s,%s,%s::jsonb)""",
+        (market,artifact_id,admin.id,reason,json.dumps(report)),
+    )
+    _admin_audit(conn,admin,"model.artifact_staged","model_artifact",artifact_id,
+                 {"market":market,"model_name":model_name,"model_version":model_version,
+                  "experiment_id":request.experiment_id,"sha256":actual_hash,
+                  "serving_activated":False})
+    conn.commit()
+    return {"artifact_id":artifact_id,"market":market,"model_name":model_name,
+            "model_version":model_version,"sha256":actual_hash,
+            "size_bytes":len(artifact_bytes),"validation_status":"validated",
+            "serving_activated":False,"validation_report":report}
+
+
+@app.get("/v1/admin/models/{model_name}/{model_version}/{market}/artifacts")
+def list_model_artifacts(
+    model_name: str, model_version: str, market: str,
+    admin: UserContext = Depends(require_admin_roles("super_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT artifact_id,experiment_id,artifact_format,artifact_sha256,
+                  artifact_size_bytes,validation_status,validation_report,created_by,created_at
+           FROM kfi_model_artifacts
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           ORDER BY created_at DESC LIMIT 50""",
+        (model_name,model_version,market.lower()),
+    ).fetchall()
+    return {"items":[dict(row) for row in rows],"serving_activated":False}
 
 
 @app.get("/v1/admin/models/{model_name}/{model_version}/{market}/history")
