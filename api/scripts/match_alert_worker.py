@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 from psycopg.rows import dict_row
@@ -36,7 +38,10 @@ def _subscribers(conn, fixture: dict) -> list[dict]:
                   COALESCE(p.email_enabled, FALSE) AS email_enabled,
                   COALESCE(p.match_status, TRUE) AS match_status,
                   COALESCE(p.prediction_updates, TRUE) AS prediction_updates,
-                  COALESCE(p.settlement_updates, TRUE) AS settlement_updates
+                  COALESCE(p.settlement_updates, TRUE) AS settlement_updates,
+                  COALESCE(p.quiet_hours_enabled, FALSE) AS quiet_hours_enabled,
+                  p.quiet_hours_start, p.quiet_hours_end,
+                  COALESCE(p.timezone, 'UTC') AS timezone
            FROM kfi_user_watchlist w
            LEFT JOIN kfi_user_alert_preferences p ON p.user_id = w.user_id
            WHERE (w.entity_type = 'team' AND w.entity_key = ANY(%s))
@@ -46,8 +51,49 @@ def _subscribers(conn, fixture: dict) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def _quiet_until(user: dict, now: datetime | None = None) -> datetime | None:
+    if not user.get("quiet_hours_enabled"):
+        return None
+    start_value, end_value = user.get("quiet_hours_start"), user.get("quiet_hours_end")
+    if not start_value or not end_value:
+        return None
+    start = start_value if isinstance(start_value, time) else time.fromisoformat(str(start_value))
+    end = end_value if isinstance(end_value, time) else time.fromisoformat(str(end_value))
+    if start == end:
+        return None
+    now = now or datetime.now(timezone.utc)
+    zone_name = str(user.get("timezone") or "UTC")
+    try:
+        zone = ZoneInfo(zone_name)
+    except ZoneInfoNotFoundError:
+        zone = ZoneInfo("UTC")
+    local_now = now.astimezone(zone)
+    local_time = local_now.timetz().replace(tzinfo=None)
+    quiet_end = None
+    if start < end and start <= local_time < end:
+        quiet_end = datetime.combine(local_now.date(), end, tzinfo=zone)
+    elif start > end and local_time >= start:
+        quiet_end = datetime.combine(local_now.date() + timedelta(days=1), end, tzinfo=zone)
+    elif start > end and local_time < end:
+        quiet_end = datetime.combine(local_now.date(), end, tzinfo=zone)
+    return quiet_end.astimezone(timezone.utc) if quiet_end else None
+
+
 def _notify(conn, user: dict, *, kind: str, title: str, message: str,
             event_key: str, href: str = "/account") -> bool:
+    deliver_after = _quiet_until(user)
+    if deliver_after and (user.get("in_app_enabled", True) or user.get("email_enabled", False)):
+        conn.execute(
+            """INSERT INTO kfi_pending_alerts
+               (user_id, notification_type, title, message, href, event_key,
+                in_app_enabled, email_enabled, deliver_after)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (user["user_id"], kind, title, message, href, event_key,
+             user.get("in_app_enabled", True), user.get("email_enabled", False),
+             deliver_after),
+        )
+        return False
     inserted = False
     if user.get("in_app_enabled", True):
         row = conn.execute(
@@ -209,16 +255,57 @@ def process_settlement_corrections(conn) -> int:
     return sent
 
 
+def process_pending_alerts(conn) -> int:
+    rows = conn.execute(
+        """SELECT id, user_id, notification_type, title, message, href,
+                  event_key, in_app_enabled, email_enabled
+           FROM kfi_pending_alerts
+           WHERE deliver_after <= NOW()
+           ORDER BY deliver_after, created_at
+           LIMIT 200 FOR UPDATE SKIP LOCKED"""
+    ).fetchall()
+    delivered = 0
+    for row in rows:
+        item = dict(row)
+        if item["in_app_enabled"]:
+            conn.execute(
+                """INSERT INTO kfi_notifications
+                   (user_id, notification_type, title, message, href, event_key)
+                   VALUES (%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (event_key) DO NOTHING""",
+                (item["user_id"], item["notification_type"], item["title"],
+                 item["message"], item["href"], item["event_key"]),
+            )
+        if item["email_enabled"]:
+            conn.execute(
+                """INSERT INTO kfi_email_outbox
+                   (user_id, template_key, subject, payload, event_key)
+                   VALUES (%s,%s,%s,%s::jsonb,%s)
+                   ON CONFLICT (event_key) DO NOTHING""",
+                (item["user_id"], item["notification_type"], item["title"],
+                 json.dumps({"message": item["message"], "action_url": os.getenv(
+                     "KFI_WEB_BASE_URL", "https://richardkyalo.com"
+                 ).rstrip("/") + item["href"]}),
+                 f"email:{item['event_key']}"),
+            )
+        conn.execute("DELETE FROM kfi_pending_alerts WHERE id=%s", (item["id"],))
+        delivered += 1
+    conn.commit()
+    return delivered
+
+
 def main() -> int:
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         print("DATABASE_URL is required.", file=sys.stderr)
         return 2
     with psycopg.connect(database_url, connect_timeout=15, row_factory=dict_row) as conn:
+        pending_count = process_pending_alerts(conn)
         status_count = process_match_statuses(conn)
         prediction_count = process_prediction_updates(conn)
         correction_count = process_settlement_corrections(conn)
     print({
+        "pending_alerts_delivered": pending_count,
         "match_status_notifications": status_count,
         "prediction_notifications": prediction_count,
         "settlement_correction_notifications": correction_count,
