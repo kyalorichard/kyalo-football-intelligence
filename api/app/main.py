@@ -701,11 +701,59 @@ def prediction_performance(conn=Depends(db_connection)):
             losses.append(-__import__("math").log(
                 max(1e-12, probability if target else 1 - probability)
             ))
+        reliability = []
+        for bucket_index in range(5):
+            lower, upper = bucket_index / 5, (bucket_index + 1) / 5
+            bucket_rows = [
+                (float(item[probability_key]), bool(
+                    item[actual_key] if isinstance(item[actual_key], bool)
+                    else str(item[actual_key]).lower() in ("true", "1", "yes")
+                ))
+                for item in items
+                if item.get(actual_key) is not None
+                and isinstance(item.get(probability_key), (int, float))
+                and lower <= float(item[probability_key]) < (upper if bucket_index < 4 else upper + 1e-12)
+            ]
+            reliability.append({
+                "lower": lower, "upper": upper, "count": len(bucket_rows),
+                "mean_probability": (
+                    sum(value for value, _ in bucket_rows) / len(bucket_rows)
+                    if bucket_rows else None
+                ),
+                "observed_frequency": (
+                    sum(int(actual) for _, actual in bucket_rows) / len(bucket_rows)
+                    if bucket_rows else None
+                ),
+            })
+        ece = (
+            sum(
+                bucket["count"] * abs(bucket["mean_probability"] - bucket["observed_frequency"])
+                for bucket in reliability if bucket["count"]
+            ) / evaluated if evaluated else None
+        )
+        brier = sum(briers) / evaluated if evaluated else None
+        minimum_sample = max(20, int(os.getenv("KFI_CALIBRATION_MIN_SAMPLE", "100")))
+        max_ece = float(os.getenv("KFI_CALIBRATION_MAX_ECE", "0.10"))
+        max_brier = float(os.getenv("KFI_CALIBRATION_MAX_BRIER", "0.25"))
+        gate = (
+            "insufficient_evidence" if evaluated < minimum_sample else
+            "review_required" if ece is None or brier is None or ece > max_ece or brier > max_brier else
+            "candidate_for_review"
+        )
         return {
             "evaluated": evaluated,
             "accuracy": correct / evaluated if evaluated else None,
-            "brier_score": sum(briers) / evaluated if evaluated else None,
+            "brier_score": brier,
             "log_loss": sum(losses) / evaluated if evaluated else None,
+            "expected_calibration_error": ece,
+            "reliability": reliability,
+            "calibration_gate": {
+                "status": gate,
+                "minimum_sample": minimum_sample,
+                "maximum_ece": max_ece,
+                "maximum_brier": max_brier,
+                "note": "Candidate status is a review signal only; it never deploys or calibrates a model automatically.",
+            },
         }
 
     for threshold in ("0_5", "1_5", "2_5", "3_5", "4_5", "5_5"):
@@ -798,6 +846,20 @@ def prediction_performance(conn=Depends(db_connection)):
         "accuracy_1x2": overall["accuracy"],
         "brier_score_1x2": overall["brier_score"],
         "log_loss_1x2": overall["log_loss"],
+        "calibration_gate_1x2": {
+            "status": (
+                "insufficient_evidence" if overall["evaluated"] < max(20, int(os.getenv("KFI_CALIBRATION_MIN_SAMPLE", "100"))) else
+                "review_required" if overall["expected_calibration_error"] is None
+                or overall["expected_calibration_error"] > float(os.getenv("KFI_CALIBRATION_MAX_ECE", "0.10"))
+                or overall["brier_score"] is None
+                or overall["brier_score"] > float(os.getenv("KFI_CALIBRATION_MAX_BRIER", "0.25")) else
+                "candidate_for_review"
+            ),
+            "minimum_sample": max(20, int(os.getenv("KFI_CALIBRATION_MIN_SAMPLE", "100"))),
+            "maximum_ece": float(os.getenv("KFI_CALIBRATION_MAX_ECE", "0.10")),
+            "maximum_brier": float(os.getenv("KFI_CALIBRATION_MAX_BRIER", "0.25")),
+            "note": "A candidate must still pass independent review and out-of-sample validation before release.",
+        },
         "markets": market_stats,
         "competition_comparison_1x2": competition_comparison,
         "model_comparison_1x2": model_comparison,
