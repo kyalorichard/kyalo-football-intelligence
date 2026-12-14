@@ -19,9 +19,10 @@ type Source = { source: string; fixtures: number };
 type SeasonCoverage = { country: string; competition: string; season: string; fixtures: number };
 type CatalogueDataset = { season: string; competition_code: string; dataset_url: string; fixtures: number; status: "represented" | "no_fixture_records" | "loaded" | "missing" | "empty" | "download_failed" | "parse_failed"; latest_run_fixtures: number | null; error_type: string | null };
 type CatalogueCoverageSummary = { provider: string; expected_datasets: number; represented_datasets: number; datasets_without_fixture_records: number; representation_pct: number | null };
+type CatalogueStatusCounts = Record<"loaded" | "missing" | "empty" | "download_failed" | "parse_failed" | "represented" | "no_fixture_records", number>;
 type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_status: "fresh" | "stale" | "unknown" };
 type MissingData = { fixtures: number; missing_season: number; missing_country: number; missing_competition: number; missing_home_team: number; missing_away_team: number; missing_date: number; missing_source: number };
-type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
+type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_status_counts: CatalogueStatusCounts; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const number = (value: number) => value.toLocaleString();
@@ -34,6 +35,8 @@ export default function CoveragePage() {
   const [error, setError] = useState("");
   const [countryFilter, setCountryFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [catalogueSeasonFilter, setCatalogueSeasonFilter] = useState("");
+  const [catalogueStatusFilter, setCatalogueStatusFilter] = useState("");
 
   async function load() {
     const base = apiBase();
@@ -55,6 +58,12 @@ export default function CoveragePage() {
     (!countryFilter || item.country === countryFilter) &&
     (!query.trim() || `${item.competition} ${item.country}`.toLowerCase().includes(query.trim().toLowerCase()))
   );
+  const catalogueRows = (data?.catalogue_coverage ?? []).filter((item) =>
+    (!catalogueSeasonFilter || item.season === catalogueSeasonFilter) &&
+    (!catalogueStatusFilter || item.status === catalogueStatusFilter) &&
+    (!query.trim() || `${item.season} ${item.competition_code}`.toLowerCase().includes(query.trim().toLowerCase()))
+  );
+  const catalogueSeasons = [...new Set((data?.catalogue_coverage ?? []).map((item) => item.season))].sort();
   const countries = data?.countries ?? [];
   const seasonsFor = (country: string, competition: string) =>
     (data?.season_coverage ?? []).filter((item) => item.country === country && item.competition === competition);
@@ -140,9 +149,25 @@ export default function CoveragePage() {
           <div><small>Dataset representation</small><strong>{data.catalogue_coverage_summary.representation_pct === null ? "—" : `${data.catalogue_coverage_summary.representation_pct.toFixed(1)}%`}</strong></div>
         </div>
         <p className="coverageMuted">{data.catalogue_coverage_note}</p>
+        <div className="coverageFilters">
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search season or dataset code…" aria-label="Search season or dataset code"/>
+          <select value={catalogueSeasonFilter} onChange={(event) => setCatalogueSeasonFilter(event.target.value)} aria-label="Filter catalogue by season">
+            <option value="">All seasons</option>{catalogueSeasons.map((season) => <option key={season} value={season}>{season}</option>)}
+          </select>
+          <select value={catalogueStatusFilter} onChange={(event) => setCatalogueStatusFilter(event.target.value)} aria-label="Filter catalogue by import outcome">
+            <option value="">All outcomes</option>
+            {["loaded", "missing", "empty", "download_failed", "parse_failed", "represented", "no_fixture_records"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
+          </select>
+        </div>
+        <div className="coverageFreshness">
+          {(["loaded", "missing", "empty", "download_failed", "parse_failed"] as const).map((status) =>
+            <div key={status}><small>{status.replaceAll("_", " ")}</small><strong>{number(data.catalogue_status_counts[status] ?? 0)}</strong></div>
+          )}
+        </div>
         {data.catalogue_coverage.length === 0 ? <p className="coverageMuted">No expected OpenFootball datasets are configured.</p> :
+          catalogueRows.length === 0 ? <p className="coverageMuted">No datasets match these filters.</p> :
           <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Season</th><th>Dataset</th><th>Stored fixtures</th><th>Latest import outcome</th><th>Fixtures in latest import</th></tr></thead><tbody>
-            {data.catalogue_coverage.map((dataset) => <tr key={dataset.dataset_url}>
+            {catalogueRows.map((dataset) => <tr key={dataset.dataset_url}>
               <td>{dataset.season}</td><td>{dataset.competition_code}</td><td>{number(dataset.fixtures)}</td>
               <td>{dataset.status.replaceAll("_", " ")}{dataset.error_type ? ` · ${dataset.error_type}` : ""}</td>
               <td>{dataset.latest_run_fixtures === null ? "Not recorded" : number(dataset.latest_run_fixtures)}</td>
