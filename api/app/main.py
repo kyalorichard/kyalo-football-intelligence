@@ -1491,7 +1491,7 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
         latest_provider_runs = conn.execute(
             """SELECT DISTINCT ON (provider)
                       provider, operation, status, started_at, finished_at,
-                      duration_ms, fixtures_returned, error_summary
+                      duration_ms, fixtures_returned, error_summary, details
                FROM kfi_provider_runs
                ORDER BY provider, started_at DESC LIMIT 30"""
         ).fetchall()
@@ -1648,6 +1648,9 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                     "finished_at": row["finished_at"].isoformat(),
                     "duration_ms": int(row["duration_ms"]),
                     "fixtures_returned": int(row["fixtures_returned"]),
+                    "datasets_requested": (row["details"] or {}).get("datasets_requested"),
+                    "datasets_loaded": (row["details"] or {}).get("datasets_loaded"),
+                    "datasets_missing": (row["details"] or {}).get("datasets_missing"),
                     "error_summary": row["error_summary"],
                 } for row in latest_provider_runs
             ],
