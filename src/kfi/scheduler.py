@@ -166,7 +166,7 @@ def daily_pipeline():
         "records_processed": int(total),
         "historical_catalogue": {
             "enabled": refresh_full_catalogue,
-            "status": "success" if catalogue_succeeded else ("failed" if refresh_full_catalogue else "skipped"),
+            "status": ("partial" if any(item.get("status") == "partial" for item in catalogue_report.get("providers", [])) else "success") if catalogue_succeeded else ("failed" if refresh_full_catalogue else "skipped"),
             "fixtures_retrieved": catalogue_report.get("fixtures_retrieved", 0),
             "fixtures_saved_or_merged": catalogue_report.get("fixtures_saved_or_merged", 0),
             "providers": catalogue_report.get("providers", []),

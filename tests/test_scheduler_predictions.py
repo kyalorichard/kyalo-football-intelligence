@@ -105,7 +105,7 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
              patch.object(scheduler, "run_prediction_stage"):
             result = scheduler.daily_pipeline()
 
-        self.assertEqual(result["historical_catalogue"]["status"], "success")
+        self.assertEqual(result["historical_catalogue"]["status"], "partial")
         self.assertEqual(result["historical_catalogue"]["fixtures_saved_or_merged"], 120)
         self.assertEqual(result["historical_catalogue"]["providers"][0]["datasets_missing"], 1)
         self.assertEqual(result["date_sync"]["days_attempted"], 1)
