@@ -182,7 +182,8 @@ def _merge_fixture_frames(old, incoming):
                 metadata_fields = (
                     "country", "season", "league", "round", "venue",
                     "kickoff_time_local", "kickoff_timezone", "home_logo",
-                    "away_logo", "league_logo", "country_flag",
+                    "away_logo", "league_logo", "country_flag", "identity_version",
+                    "competition_identity_key", "home_identity_key", "away_identity_key",
                 )
                 for field in metadata_fields:
                     if best.get(field) in (None, ""):
