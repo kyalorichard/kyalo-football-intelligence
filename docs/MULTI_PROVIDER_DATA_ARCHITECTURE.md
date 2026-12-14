@@ -122,3 +122,15 @@ Execution is staging-only and requires all of the following:
 - Explicit `--confirm-staging`
 
 Then add `--execute` to the same command. Execution scopes the process to OpenFootball and the selected URLs, then uses the normal fixture validation, provenance attachment and idempotent storage merge path. A truncated plan is never executed. The script does not verify that a database URL is genuinely staging; the operator must confirm the target before setting the staging marker.
+
+
+## Persistent recovery jobs and resume
+
+Migration `018_historical_recovery_jobs.sql` creates durable recovery campaign and dataset checkpoint tables. Apply migration 018 to the isolated staging database before executing the recovery CLI. Each campaign stores an immutable dataset plan and SHA-256 plan hash; each dataset stores status, attempt count, imported fixture count, timestamps and a bounded error summary. A failed or interrupted campaign can be resumed without reprocessing completed datasets:
+
+```bash
+python api/scripts/plan_historical_recovery.py --execute --seasons 2023-24,2024-25 --competitions en.1,de.1 --max-datasets 40 --confirm-staging
+python api/scripts/plan_historical_recovery.py --resume-job <JOB-UUID> --confirm-staging
+```
+
+Execution still requires `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_HISTORICAL_BACKFILL=true`, `REFRESH_FULL_CATALOGUE=true`, and a staging database URL. The job UUID is printed after the campaign starts. Each dataset is passed separately through the existing `sync_fixture_catalog` ingestion path; fixture validation, provenance attachment and idempotent upserts are not duplicated. Resume verifies the stored plan hash and checkpoint count before continuing. The CLI cannot independently prove that a supplied database URL targets staging; the operator must verify the target and apply migration 018 first.
