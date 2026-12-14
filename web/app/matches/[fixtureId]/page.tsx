@@ -213,7 +213,7 @@ export default function MatchDetailPage() {
               <span>{text(item.event_type, "Team update").replaceAll("_", " ")} · {text(item.team)}</span>
               <strong>{text(item.person, "No person identified")}</strong>
               <p>{text(item.evidence)}</p>
-              <small>{item.effective_date ? `Effective date: ${String(item.effective_date)} · ` : ""}{item.retrieved_at_utc ? `Retrieved: ${String(item.retrieved_at_utc)}` : "Retrieval time not recorded"}</small>
+              <small>{item.effective_date ? `Effective date: ${String(item.effective_date)} · ` : ""}{item.published_at_utc ? `Published: ${String(item.published_at_utc)} · ` : item.published_at_source ? `Source publication time: ${String(item.published_at_source)} · ` : "Publication time not supplied · "}{item.retrieved_at_utc ? `Retrieved: ${String(item.retrieved_at_utc)}` : "Retrieval time not recorded"}</small>
               {typeof item.source_url === "string" && item.source_url.startsWith("https://") ? <p><a className="matchLink" href={item.source_url} target="_blank" rel="noopener noreferrer">Open source evidence ↗</a></p> : <small>Source link unavailable</small>}
             </article>)}
           </div>
