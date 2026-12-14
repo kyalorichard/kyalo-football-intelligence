@@ -46,7 +46,7 @@ Rewarded decisions require a fulfilment reference and are written to the adminis
 - Apply migrations 012 and 013 after migrations 001-011.
 - Signed-in customers manage saved teams and competitions through `GET/POST/DELETE /v1/account/watchlist` and alert settings through `GET/PATCH /v1/account/alert-preferences`.
 - The Next.js page is `/account/preferences`; the workspace navigation and dashboard link to it. Subscribers can save and remove forecast records in `/premium/predictions`; `GET /v1/account/saved-predictions` returns the user's saved forecast history, including older saved records.
-- Run `PYTHONPATH=api python api/scripts/match_alert_worker.py` every five minutes. It dispatches saved-entity match-status, new-prediction and settlement-correction notifications, using idempotent event keys. Email delivery is handed to the existing outbox worker.
+- Run `PYTHONPATH=api python api/scripts/match_alert_worker.py` every five minutes. It dispatches saved-entity match-status, new-prediction and initial-settlement and settlement-correction notifications, using idempotent event keys. Email delivery is handed to the existing outbox worker.
 - Quiet-hour settings are enforced by the scheduled worker using the saved IANA timezone and a durable pending-alert queue. Do not advertise quiet-hour suppression until that control is implemented and tested.
 
 ## Prediction evaluation and calibration gates
