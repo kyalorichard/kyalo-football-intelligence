@@ -2072,8 +2072,9 @@ def admin_model_monitoring(
              FROM kfi_prediction_ledger
              WHERE payload->>'settlement_status' IN ('settled','corrected')
                AND payload->>'actual_1x2' IN ('Home','Draw','Away')
-               AND payload->>'p_home' IS NOT NULL AND payload->>'p_draw' IS NOT NULL
-               AND payload->>'p_away' IS NOT NULL
+               AND NULLIF(payload->>'p_home','') IS NOT NULL
+               AND NULLIF(payload->>'p_draw','') IS NOT NULL
+               AND NULLIF(payload->>'p_away','') IS NOT NULL
            ), scored AS (
              SELECT model_version, competition, settled_at,
                     CASE WHEN (actual='Home' AND ph>=GREATEST(pd,pa))
