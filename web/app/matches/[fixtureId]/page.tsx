@@ -109,6 +109,9 @@ export default function MatchDetailPage() {
     ["Yellow cards Over 3.5", prediction.yellow_over_3_5],
     ["Yellow cards Over 4.5", prediction.yellow_over_4_5],
   ] as [string, unknown][]).filter(([, value]) => typeof value === "number" && Number.isFinite(value)) : [];
+  const probabilityUncertainty = prediction?.probability_uncertainty &&
+    typeof prediction.probability_uncertainty === "object"
+      ? prediction.probability_uncertainty as RecordData : null;
   const homeProbability = prediction?.p_home ?? prediction?.home_win;
   const drawProbability = prediction?.p_draw ?? prediction?.draw;
   const awayProbability = prediction?.p_away ?? prediction?.away_win;
@@ -212,16 +215,11 @@ export default function MatchDetailPage() {
                 <span className="distributionAway" style={{width:`${awayWidth}%`}}/>
               </div>
               <div className="distributionLegend"><span><i className="legendHome"/>Home</span><span><i className="legendDraw"/>Draw</span><span><i className="legendAway"/>Away</span></div>
-              {prediction.probability_uncertainty && <div className="modelDataLimits">
-                <div><strong>Probability distribution uncertainty: {text((prediction.probability_uncertainty as RecordData).level, "Not recorded")}</strong>
-                  <span>Normalized entropy: {text((prediction.probability_uncertainty as RecordData).normalized_entropy, "—")} · Top-outcome probability gap: {text((prediction.probability_uncertainty as RecordData).top_two_probability_gap, "—")}. This describes probability dispersion, not a confidence interval or calibrated certainty.</span>
+              {probabilityUncertainty ? <div className="modelDataLimits">
+                <div><strong>Probability distribution uncertainty: {text(probabilityUncertainty.level, "Not recorded")}</strong>
+                  <span>Normalized entropy: {text(probabilityUncertainty.normalized_entropy, "—")} · Top-outcome probability gap: {text(probabilityUncertainty.top_two_probability_gap, "—")}. This describes probability dispersion, not a confidence interval or calibrated certainty.</span>
                 </div>
-              </div>}
-              {prediction.probability_uncertainty && <div className="modelDataLimits">
-                <div><strong>Probability distribution uncertainty: {text((prediction.probability_uncertainty as RecordData).level, "Not recorded")}</strong>
-                  <span>Normalized entropy: {text((prediction.probability_uncertainty as RecordData).normalized_entropy, "—")} · Top-outcome probability gap: {text((prediction.probability_uncertainty as RecordData).top_two_probability_gap, "—")}. This describes probability dispersion, not a confidence interval or calibrated certainty.</span>
-                </div>
-              </div>}
+              </div> : null}
               <div className="predictionMetaGrid">
                 <div><small>Training matches</small><strong>{text(prediction.history_n, "Not recorded")}</strong></div>
                 <div><small>Calibration</small><strong>{text(prediction.calibration_status, "Not recorded")}</strong></div>
