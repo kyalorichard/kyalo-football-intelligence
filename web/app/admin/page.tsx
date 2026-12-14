@@ -509,12 +509,12 @@ export default function AdminPage() {
           {adminUsers.map(item=><tr key={item.user_id}>
             <td title={item.user_id}>{item.user_id}</td>
             <td><select className="adminInlineSelect" value={item.role} disabled={saving || item.role==="super_admin"} onChange={e=>void updateAdminUser(item,{role:e.target.value})}>
-              <option value="operations_admin">Operations</option><option value="finance_admin">Finance</option><option value="content_admin">Content</option><option value="support_admin">Support</option>
+              <option value="super_admin">Super administrator</option><option value="operations_admin">Operations</option><option value="finance_admin">Finance</option><option value="content_admin">Content</option><option value="support_admin">Support</option>
             </select></td>
             <td>{item.status}</td>
             <td>{new Date(item.created_at).toLocaleDateString()}</td>
             <td><div className="adminActions">{item.status==="active"
-              ? <button disabled={saving || item.user_id===summary?.role} onClick={()=>void updateAdminUser(item,{status:"suspended"})}>Suspend</button>
+              ? <button disabled={saving || false} onClick={()=>void updateAdminUser(item,{status:"suspended"})}>Suspend</button>
               : <button disabled={saving} onClick={()=>void updateAdminUser(item,{status:"active"})}>Reactivate</button>}</div></td>
           </tr>)}
         </tbody></table>{adminUsers.length===0&&<p className="empty">No scoped administrator accounts are provisioned.</p>}</div>
