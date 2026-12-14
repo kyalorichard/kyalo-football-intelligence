@@ -56,6 +56,31 @@ class FixtureValidationTests(unittest.TestCase):
 
 
 class IngestionOrchestrationTests(unittest.TestCase):
+    def test_catalogue_rejects_bad_rows_and_marks_provider_partial(self):
+        class MixedProvider:
+            source_name = "mixed-provider"
+            last_report = {}
+            def historical_fixtures(self, start, end):
+                return [
+                    {"fixture_id": 10, "date": "2026-12-14", "home_team": "Home",
+                     "away_team": "Away", "status": "NS"},
+                    {"fixture_id": 11, "date": "invalid", "home_team": "Home",
+                     "away_team": "Away", "status": "NS"},
+                ]
+
+        with patch("kfi.ingest.get_configured_providers", return_value=[MixedProvider()]), \
+             patch("kfi.ingest.save_fixtures", return_value=1) as save, \
+             patch("kfi.ingest.record_provider_run") as record:
+            self.assertEqual(sync_fixture_catalog(), 1)
+
+        self.assertEqual(len(save.call_args.args[0]), 1)
+        from kfi.ingest import get_last_catalog_report
+        provider = get_last_catalog_report()["providers"][0]
+        self.assertEqual(provider["status"], "partial")
+        self.assertEqual(provider["fixtures_rejected"], 1)
+        self.assertEqual(provider["rejection_reasons"], ["invalid_fixture_date"])
+        self.assertEqual(record.call_args.args[2], "partial")
+
     def test_sync_date_uses_configured_provider_and_persists_normalized_rows(self):
         with patch("kfi.ingest.get_configured_providers", return_value=[FakeProvider()]), \
              patch("kfi.ingest.save_fixtures") as save:
