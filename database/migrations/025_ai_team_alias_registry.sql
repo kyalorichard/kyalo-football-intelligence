@@ -18,3 +18,17 @@ CREATE INDEX IF NOT EXISTS idx_kfi_ai_team_aliases_identity
 
 COMMENT ON TABLE kfi_ai_team_aliases IS
     'Operator-approved aliases that map extracted publisher team mentions to a canonical KFI team identity. Every change is audited.';
+
+
+-- Surface older evidence records that predate the explicit entity-resolution field.
+DO $$
+BEGIN
+    IF to_regclass('public.kfi_ai_events') IS NOT NULL THEN
+        UPDATE kfi_ai_events
+        SET payload = jsonb_set(payload, '{entity_resolution_status}',
+                                to_jsonb('needs_review'::text), true),
+            updated_at = NOW()
+        WHERE NULLIF(payload->>'team','') IS NOT NULL
+          AND payload->>'entity_resolution_status' IS NULL;
+    END IF;
+END $$;
