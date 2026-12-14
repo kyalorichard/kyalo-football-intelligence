@@ -170,7 +170,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 ### WP5 acceptance
 
 - [ ] All critical journeys pass on staging using production-like configuration.
-- [ ] Database migrations 001–024 are applied and verified on staging.
+- [ ] Database migrations 001–025 are applied and verified on staging.
 - [ ] API health and readiness pass.
 - [ ] CI is green for the exact candidate commit.
 - [ ] Payment sandbox tests pass for success, pending, failure, duplicate IPN and reversal; live payments remain disabled until separately approved.
@@ -289,7 +289,7 @@ M6 is complete only when all seven workstreams are integrated, critical end-to-e
 
 ## Finalisation correction — migration sequence
 
-The repository migration sequence has been normalised to unique, ordered versions 001–024. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake and 024 model serving pointers. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
+The repository migration sequence has been normalised to unique, ordered versions 001–025. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers and 025 operator-approved AI team aliases. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
 
 The model serving pointer is currently a control-plane schema only. ONNX artifacts can be validated and staged, but no live inference adapter consumes the pointer; existing prediction serving remains unchanged until that integration is implemented and separately validated.
 
