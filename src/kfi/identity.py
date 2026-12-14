@@ -78,6 +78,30 @@ def canonical_competition_key(country: object, competition: object) -> str:
     return competition_key
 
 
+def legacy_fixture_match_keys(day: object, home: object, away: object) -> set[str]:
+    """Generate pre-v1 date/name keys for known aliases during one-time upgrade."""
+    import itertools
+
+    def variants(value):
+        canonical = canonical_team_key(value)
+        labels = {normalize_identity_name(value), canonical}
+        labels.update(
+            source for source, target in _TEAM_ALIASES.items()
+            if target == canonical
+        )
+        return sorted(label for label in labels if label)
+
+    keys = set()
+    for home_name, away_name in itertools.product(variants(home), variants(away)):
+        raw = (
+            f"{str(day)[:10]}|"
+            f"{re.sub(r'[^a-z0-9]+', ' ', home_name.lower()).strip()}|"
+            f"{re.sub(r'[^a-z0-9]+', ' ', away_name.lower()).strip()}"
+        )
+        keys.add(hashlib.sha256(raw.encode("utf-8")).hexdigest())
+    return keys
+
+
 def fixture_identity_key(day: object, home: object, away: object,
                          country: object = None, competition: object = None) -> str:
     comp_key = canonical_competition_key(country, competition)
