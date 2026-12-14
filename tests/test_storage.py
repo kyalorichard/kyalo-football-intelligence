@@ -69,6 +69,37 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
             self.assertIn("openfootball", saved.iloc[0]["data_sources"])
             self.assertIn("football-data.org", saved.iloc[0]["data_sources"])
 
+    def test_storage_reconciles_legacy_rows_across_reviewed_team_aliases(self):
+        from kfi.identity import fixture_identity_key
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            canonical_key = fixture_identity_key(
+                "2026-12-13", "Man United", "Chelsea",
+                "England", "Premier League"
+            )
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 301, "match_key": "legacy-alias-key",
+                    "data_source": "openfootball", "date": "2026-12-13",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Manchester United FC", "away_team": "Chelsea FC",
+                    "status": "FT", "home_goals": 1, "away_goals": 0,
+                }])
+                save_fixtures([{
+                    "fixture_id": 302, "match_key": canonical_key,
+                    "identity_version": "kfi-identity-v1",
+                    "data_source": "football-data.org", "date": "2026-12-13T15:00:00Z",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Man United", "away_team": "Chelsea",
+                    "status": "NS", "home_goals": None, "away_goals": None,
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(int(saved.iloc[0]["fixture_id"]), 302)
+            self.assertEqual(saved.iloc[0]["status"], "FT")
+            self.assertEqual(int(saved.iloc[0]["home_goals"]), 1)
+            self.assertEqual(int(saved.iloc[0]["away_goals"]), 0)
+
     def test_empty_fixture_import_does_not_write(self):
         with patch("kfi.storage._write_table") as writer:
             self.assertEqual(save_fixtures([]), 0)
