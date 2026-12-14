@@ -8,6 +8,7 @@ import math
 import pandas as pd
 
 from .models import MODEL_VERSION, predict_match, prior_fixture_mask
+from .feature_store import build_fixture_feature_snapshot
 from .storage import (
     load_fixtures, load_stats, load_prediction_records,
     save_prediction_records, reconcile_prediction_records,
@@ -85,10 +86,33 @@ def _validate_forecast_probabilities(forecast: dict) -> None:
         raise ValueError("Forecast score matrix must be finite, non-negative and sum to one.")
 
 
+def _prediction_feature_evidence(fixture: dict, history: pd.DataFrame) -> dict:
+    """Attach reproducible, point-in-time strength features without changing serving."""
+    try:
+        snapshot = build_fixture_feature_snapshot(fixture, history)
+        return {
+            "status": "available",
+            "feature_set": snapshot["feature_set"],
+            "feature_set_version": snapshot["feature_set_version"],
+            "snapshot_hash": snapshot["snapshot_hash"],
+            "as_of": snapshot["as_of"],
+            "kickoff_at": snapshot["kickoff_at"],
+            "source_refs": snapshot["source_refs"],
+            "values": snapshot["feature_values"],
+        }
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        # Feature evidence is additive; it must not interrupt the validated
+        # production forecast path while incomplete legacy fixtures are repaired.
+        return {"status": "unavailable", "reason": type(exc).__name__}
+
+
 def _prediction_record(fixture: dict, history: pd.DataFrame,
                        stats: pd.DataFrame, generated_at: str) -> dict:
     forecast = predict_match(fixture, history, stats)
     _validate_forecast_probabilities(forecast)
+    evidence_quality = forecast.get("evidence_quality", {})
+    evidence_quality = dict(evidence_quality) if isinstance(evidence_quality, dict) else {}
+    evidence_quality["feature_snapshot"] = _prediction_feature_evidence(fixture, history)
     fixture_id = str(fixture["fixture_id"])
     model_version = str(forecast.get("model_version") or MODEL_VERSION)
     prediction_id = hashlib.sha256(
@@ -111,7 +135,7 @@ def _prediction_record(fixture: dict, history: pd.DataFrame,
         "fixture_date": str(fixture.get("date")),
         "kickoff_precision": fixture.get("kickoff_precision"),
         "history_n": int(len(history)),
-        "evidence_quality": forecast.get("evidence_quality", {}),
+        "evidence_quality": evidence_quality,
         "probability_uncertainty": forecast.get("probability_uncertainty", {}),
         "home_xg_model": forecast["home_xg_model"],
         "away_xg_model": forecast["away_xg_model"],
