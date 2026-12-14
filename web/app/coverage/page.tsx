@@ -22,7 +22,10 @@ type CatalogueCoverageSummary = { provider: string; expected_datasets: number; r
 type CatalogueStatusCounts = Record<"loaded" | "missing" | "empty" | "download_failed" | "parse_failed" | "represented" | "no_fixture_records", number>;
 type ProviderHealth = { provider: string; runs: number; successful_runs: number; partial_runs: number; failed_runs: number; last_finished_at: string | null; latest_status: "success" | "partial" | "failed" | null; latest_error: string | null; age_hours: number | null; freshness_sla_hours: number; freshness_status: "fresh" | "stale" | "unknown"; alert_status: "healthy" | "warning" | "critical" | "unknown"; alert_reasons: string[] };
 type MissingData = { fixtures: number; missing_season: number; missing_country: number; missing_competition: number; missing_home_team: number; missing_away_team: number; missing_date: number; missing_source: number };
-type Coverage = { summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_status_counts?: CatalogueStatusCounts; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
+type HistoricalSeason = { season: string; expected_datasets: number; represented_datasets: number; stored_fixtures: number; loaded: number; missing: number; empty: number; download_failed: number; parse_failed: number; representation_pct: number | null; status: "complete" | "partial" | "no_records"; datasets: Array<{ competition_code: string; status: string; stored_fixtures: number; latest_run_fixtures: number | null; error_type: string | null }> };
+type HistoricalCompleteness = { seasons: HistoricalSeason[]; summary: { expected_datasets: number; represented_datasets: number; unrepresented_datasets: number; representation_pct: number | null; seasons_complete: number; seasons_partial: number; seasons_without_records: number }; note: string };
+type ReconciliationQuality = { fixtures: number; multi_source_fixtures: number; reconciled_multi_source: number; score_conflicts: number; conflict_rate_pct: number | null };
+type Coverage = { historical_completeness: HistoricalCompleteness; reconciliation_quality: ReconciliationQuality; summary: Summary; countries: Country[]; competitions: Competition[]; sources: Source[]; season_coverage: SeasonCoverage[]; catalogue_coverage: CatalogueDataset[]; catalogue_coverage_summary: CatalogueCoverageSummary; catalogue_status_counts?: CatalogueStatusCounts; catalogue_coverage_note: string; catalogue_configuration_status: "valid" | "invalid"; catalogue_configuration_error: string | null; provider_health: ProviderHealth[]; provider_health_available: boolean; provider_freshness_threshold_hours: number; missing_data: MissingData; coverage_note: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const number = (value: number) => value.toLocaleString();
@@ -175,6 +178,38 @@ export default function CoveragePage() {
               <td>{dataset.latest_run_fixtures === null ? "Not recorded" : number(dataset.latest_run_fixtures)}</td>
             </tr>)}
           </tbody></table></div>}
+      </section>
+
+      <section className="coveragePanel">
+        <div className="eyebrow">SEASON COMPLETENESS MATRIX</div><h3>Historical coverage by season</h3>
+        <div className="coverageFreshness">
+          <div><small>Expected datasets</small><strong>{number(data.historical_completeness.summary.expected_datasets)}</strong></div>
+          <div><small>Represented datasets</small><strong>{number(data.historical_completeness.summary.represented_datasets)}</strong></div>
+          <div><small>Partial seasons</small><strong>{number(data.historical_completeness.summary.seasons_partial)}</strong></div>
+          <div><small>Seasons without records</small><strong>{number(data.historical_completeness.summary.seasons_without_records)}</strong></div>
+        </div>
+        <p className="coverageMuted">{data.historical_completeness.note}</p>
+        {data.historical_completeness.seasons.length === 0 ? <p className="coverageMuted">No season inventory is configured.</p> :
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Season</th><th>Status</th><th>Datasets represented</th><th>Expected</th><th>Representation</th><th>Stored fixtures</th><th>Missing</th><th>Empty</th><th>Download errors</th><th>Parse errors</th></tr></thead><tbody>
+            {data.historical_completeness.seasons.map((season) => <tr key={season.season}>
+              <td>{season.season}</td><td>{season.status.replaceAll("_", " ")}</td>
+              <td>{number(season.represented_datasets)}</td><td>{number(season.expected_datasets)}</td>
+              <td>{season.representation_pct === null ? "—" : `${season.representation_pct.toFixed(1)}%`}</td>
+              <td>{number(season.stored_fixtures)}</td><td>{number(season.missing)}</td>
+              <td>{number(season.empty)}</td><td>{number(season.download_failed)}</td><td>{number(season.parse_failed)}</td>
+            </tr>)}
+          </tbody></table></div>}
+      </section>
+
+      <section className="coveragePanel">
+        <div className="eyebrow">CROSS-PROVIDER RECONCILIATION</div><h3>Fixture identity and score agreement</h3>
+        <p className="coverageMuted">Matches are grouped by canonical match key. Conflicting completed scores are flagged for review; the ingestion precedence rule is retained but disagreement is no longer hidden.</p>
+        <div className="coverageFreshness">
+          <div><small>Fixtures with multiple providers</small><strong>{number(data.reconciliation_quality.multi_source_fixtures)}</strong></div>
+          <div><small>Multi-source reconciled scores</small><strong>{number(data.reconciliation_quality.reconciled_multi_source)}</strong></div>
+          <div><small>Score conflicts</small><strong>{number(data.reconciliation_quality.score_conflicts)}</strong></div>
+          <div><small>Conflict rate</small><strong>{data.reconciliation_quality.conflict_rate_pct === null ? "—" : `${data.reconciliation_quality.conflict_rate_pct.toFixed(2)}%`}</strong></div>
+        </div>
       </section>
 
       <section className="coveragePanel">
