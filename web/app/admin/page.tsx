@@ -30,6 +30,10 @@ export default function AdminPage() {
   const [aiIntelligence, setAiIntelligence] = useState<any>(null);
   const [modelIntelligence, setModelIntelligence] = useState<any>(null);
   const [registeredModels, setRegisteredModels] = useState<any[]>([]);
+  const [modelComparisons, setModelComparisons] = useState<any[]>([]);
+  const [modelHistory, setModelHistory] = useState<Record<string, any[]>>({});
+  const [championExperimentId, setChampionExperimentId] = useState("");
+  const [challengerExperimentId, setChallengerExperimentId] = useState("");
   const [registryName, setRegistryName] = useState("kfi-market-model");
   const [registryVersion, setRegistryVersion] = useState("");
   const [registryMarket, setRegistryMarket] = useState("1x2");
@@ -106,6 +110,7 @@ export default function AdminPage() {
         add("aiIntelligence", "/v1/admin/ai-intelligence");
         add("modelIntelligence", "/v1/admin/model-intelligence");
         add("registeredModels", "/v1/admin/models");
+        add("modelComparisons", "/v1/admin/model-comparisons");
       }
       if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
       if (role === "super_admin") add("adminUsers", "/v1/admin/users");
@@ -138,6 +143,7 @@ export default function AdminPage() {
       setAiIntelligence(mapped.aiIntelligence ?? null);
       setModelIntelligence(mapped.modelIntelligence ?? null);
       setRegisteredModels(mapped.registeredModels?.items ?? []);
+      setModelComparisons(mapped.modelComparisons?.items ?? []);
       setCustomers(mapped.customers?.items ?? []); setAdminUsers(mapped.adminUsers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
       setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
       setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
@@ -330,6 +336,28 @@ export default function AdminPage() {
   );
 
 
+  async function compareModelExperiments(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await request("/v1/admin/models/compare", { method: "POST", body: JSON.stringify({
+        champion_experiment_id: championExperimentId.trim(),
+        challenger_experiment_id: challengerExperimentId.trim(),
+        minimum_test_n: 100, minimum_brier_improvement: 0, maximum_log_loss_regression: 0,
+      }) });
+      setNotice(`Comparison completed: ${result.status}. This is evidence only; it does not promote a model.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Model comparison failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function loadModelHistory(item: any) {
+    const key = `${item.model_name}:${item.model_version}:${item.market}`;
+    try {
+      const result = await request(`/v1/admin/models/${encodeURIComponent(item.model_name)}/${encodeURIComponent(item.model_version)}/${encodeURIComponent(item.market)}/history`);
+      setModelHistory(current=>({...current,[key]:result.items ?? []}));
+    } catch (e) { setError(e instanceof Error ? e.message : "Model history could not be loaded."); }
+  }
+
   async function registerModelCandidate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setError(""); setNotice("");
     try {
@@ -353,6 +381,7 @@ export default function AdminPage() {
         method: "POST", body: JSON.stringify({
           next_state: nextState, reason,
           evidence_experiment_id: item.experiment_id || null,
+          comparison_id: modelComparisons.find(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)?.comparison_id || null,
           calibration_status: item.calibration_status,
         }),
       });
@@ -726,6 +755,17 @@ export default function AdminPage() {
           <label>Completed experiment ID (optional)<input maxLength={120} value={registryExperiment} onChange={e=>setRegistryExperiment(e.target.value)} placeholder="Persisted experiment identifier" /></label>
           <button className="checkoutButton" disabled={saving || !registryName.trim() || !registryVersion.trim()}>{saving?"Saving…":"Register candidate"}</button>
         </form>
+        <form className="adminCampaignForm" onSubmit={compareModelExperiments}>
+          <h4>Matched-cohort champion / challenger comparison</h4>
+          <p className="sectionLead">Use completed experiment IDs. The API verifies market, holdout dates, sample size, data snapshot and feature snapshot before comparing.</p>
+          <label>Champion experiment ID<input required value={championExperimentId} onChange={e=>setChampionExperimentId(e.target.value)} placeholder="Persisted baseline experiment ID" /></label>
+          <label>Challenger experiment ID<input required value={challengerExperimentId} onChange={e=>setChallengerExperimentId(e.target.value)} placeholder="Persisted candidate experiment ID" /></label>
+          <button className="checkoutButton" disabled={saving || !championExperimentId.trim() || !challengerExperimentId.trim()}>Compare matched experiments</button>
+        </form>
+        <h4>Comparison evidence history</h4>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Market</th><th>Champion / challenger</th><th>Common sample</th><th>Brier improvement</th><th>Log-loss change</th><th>Decision</th></tr></thead><tbody>
+          {modelComparisons.map((item:any)=><tr key={item.comparison_id}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.market}</td><td>{item.champion_experiment_id}<small>vs {item.challenger_experiment_id}</small></td><td>{item.evidence?.n_test ?? "—"}</td><td>{item.evidence?.brier_improvement==null?"—":Number(item.evidence.brier_improvement).toFixed(4)}</td><td>{item.evidence?.log_loss_regression==null?"—":Number(item.evidence.log_loss_regression).toFixed(4)}</td><td><span className="adminStatus">{item.status}</span></td></tr>)}
+        </tbody></table>{modelComparisons.length===0&&<p className="empty">No persisted comparison evidence yet.</p>}</div>
         <h4>Model versions and evaluation evidence</h4>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Model / version</th><th>Market</th><th>Lifecycle</th><th>Calibration</th><th>Experiment / holdout</th><th>Evidence metrics</th><th>Governance actions</th></tr></thead><tbody>
           {registeredModels.map((item:any,index:number)=><tr key={`${item.model_name}:${item.model_version}:${item.market}:${index}`}>
@@ -733,10 +773,12 @@ export default function AdminPage() {
             <td>{item.experiment_id||"—"}<small>{item.holdout_n!=null?`n=${item.holdout_n}`:"No linked sample"}</small></td>
             <td>{item.experiment_metrics?Object.entries(item.experiment_metrics).filter(([k,v])=>typeof v==="number" && ["brier_score","log_loss","accuracy","ece"].includes(k)).map(([k,v])=><small key={k}>{k}: {Number(v).toFixed(4)} </small>):"No persisted metrics"}</td>
             <td><div className="adminActions">
-              {summary?.role==="super_admin" && item.state==="candidate" && <><button disabled={saving} onClick={()=>void transitionModel(item,"approved")}>Approve</button><button disabled={saving} onClick={()=>void transitionModel(item,"rejected")}>Reject</button></>}
-              {summary?.role==="super_admin" && item.state==="approved" && <button disabled={saving} onClick={()=>void transitionModel(item,"production")}>Set production</button>}
+              {summary?.role==="super_admin" && item.state==="candidate" && <><button disabled={saving || !modelComparisons.some(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)} onClick={()=>void transitionModel(item,"approved")}>Approve</button><button disabled={saving} onClick={()=>void transitionModel(item,"rejected")}>Reject</button></>}
+              {summary?.role==="super_admin" && item.state==="approved" && <button disabled={saving || !modelComparisons.some(x=>x.challenger_experiment_id===item.experiment_id && x.status==="evidence_passed" && x.evidence?.cohort_match===true)} onClick={()=>void transitionModel(item,"production")}>Set production</button>}
               {summary?.role==="super_admin" && ["candidate","approved","production"].includes(item.state) && <button disabled={saving} onClick={()=>void transitionModel(item,"retired")}>Retire</button>}
-            </div></td>
+              <button disabled={saving} onClick={()=>void loadModelHistory(item)}>View history</button>
+            </div>
+            {(modelHistory[`${item.model_name}:${item.model_version}:${item.market}`] ?? []).length>0 && <details><summary>Audit history ({modelHistory[`${item.model_name}:${item.model_version}:${item.market}`].length})</summary>{modelHistory[`${item.model_name}:${item.model_version}:${item.market}`].map((event:any)=><small key={event.audit_id}>{new Date(event.created_at).toLocaleString()} · {event.prior_state??"new"} → {event.new_state} · {event.actor} · {event.reason}</small>)}</details>}</td>
           </tr>)}
         </tbody></table>{registeredModels.length===0&&<p className="empty">No model versions are registered. Register a candidate above after persisting its experiment evidence.</p>}</div>
         <p className="fine">Approval and production actions are super-admin-only and revalidated by the API. Production requires a completed same-cohort champion/challenger evidence record and passed calibration or an audited waiver. The registry does not load model artifacts or switch serving traffic. Rollback and automated serving integration remain separate controlled operations.</p>
