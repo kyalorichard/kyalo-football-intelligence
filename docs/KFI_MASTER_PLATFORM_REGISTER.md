@@ -333,3 +333,10 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 - Forecast generation now attaches the versioned `kfi_match_context` point-in-time snapshot hash, values and source references to its existing evidence-quality payload. The validated prediction engine and probability outputs are unchanged.
 - The public Match Centre API now projects only approved team-strength fields from that evidence; the Match Centre UI displays Elo, recent form, source count and cutoff while explicitly distinguishing these pre-match inputs from calibrated feature attribution.
 - Regression tests were added for snapshot lineage, fail-closed evidence handling and the public allowlist. CI execution is still pending; code commits are not treated as passed tests or operational acceptance.
+
+
+### Governed serving-pointer foundation (migration 021)
+- Migration 021 adds one desired serving-artifact pointer per market, tied by foreign keys to an immutable validated artifact and registered model version.
+- Serving audit actions now include activation/deactivation events.
+- This is control-plane state only. It does not claim that live inference traffic has switched; the runtime adapter must explicitly read and enforce the pointer before activation can be considered operational.
+- Apply and verify migration 021 in staging before enabling any serving-control API.
