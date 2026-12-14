@@ -123,6 +123,18 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(football_data_row["source_home_id"], 10)
         self.assertEqual(football_data_row["source_away_id"], 20)
 
+    def test_openfootball_records_http_404_as_missing_dataset(self):
+        class NotFoundResponse:
+            status_code = 404
+
+        class NotFoundSession:
+            def get(self, *args, **kwargs):
+                return NotFoundResponse()
+
+        client = OpenFootballClient(session=NotFoundSession())
+        result = client._load("https://example.test/2025-26/en.1.json")
+        self.assertEqual(result["_kfi_http_status"], 404)
+
     def test_openfootball_counts_only_successfully_parsed_datasets(self):
         from unittest.mock import patch
 
