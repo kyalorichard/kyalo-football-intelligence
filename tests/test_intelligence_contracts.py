@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from kfi.intelligence_contracts import (
     build_experiment_record, build_feature_snapshot, build_model_registry_record,
-    build_provenance_record, canonical_hash,
+    build_provenance_record, canonical_hash,\n    assess_challenger, validate_model_transition,
 )
 
 T0 = "2025-01-01T00:00:00Z"
@@ -78,6 +78,63 @@ class IntelligenceContractTests(unittest.TestCase):
             model_name="candidate", model_version="v1", market="1x2",
         )
         self.assertEqual(candidate["state"], "candidate")
+
+
+    def test_challenger_comparison_requires_same_cohort_and_reports_gates(self):
+        champion = {
+            "model_version": "baseline-v1", "brier_score": 0.22,
+            "log_loss": 0.71, "n_test": 250,
+            "evaluation_id": "eval-2026-01", "evaluation_end": T3,
+        }
+        challenger = {
+            "model_version": "candidate-v2", "brier_score": 0.20,
+            "log_loss": 0.70, "n_test": 250,
+            "evaluation_id": "eval-2026-01", "evaluation_end": T3,
+        }
+        result = assess_challenger(
+            market="1x2", champion=champion, challenger=challenger,
+            minimum_test_n=200, minimum_brier_improvement=0.01,
+        )
+        self.assertEqual(result["status"], "evidence_passed")
+        self.assertTrue(all(result["gates"].values()))
+        self.assertFalse(result["promotion_eligible"])
+
+        challenger["evaluation_id"] = "different-window"
+        incomparable = assess_challenger(
+            market="1x2", champion=champion, challenger=challenger,
+        )
+        self.assertEqual(incomparable["status"], "incomparable_evaluation_cohort")
+
+    def test_model_transition_requires_evidence_and_calibration_before_production(self):
+        with self.assertRaisesRegex(ValueError, "evidence review"):
+            validate_model_transition(
+                current_state="candidate", next_state="approved",
+                actor="admin-1", changed_at=T2,
+            )
+        with self.assertRaisesRegex(ValueError, "calibration gate"):
+            validate_model_transition(
+                current_state="approved", next_state="production",
+                actor="admin-1", changed_at=T3,
+                evidence_status="evidence_passed",
+                calibration_status="not_evaluated",
+            )
+        valid = validate_model_transition(
+            current_state="approved", next_state="production",
+            actor="admin-1", changed_at=T3,
+            evidence_status="evidence_passed",
+            calibration_status="passed",
+        )
+        self.assertTrue(valid["requires_persistence_audit"])
+        self.assertFalse(valid["promotion_eligible"])
+
+    def test_model_transition_rejects_skipping_approval(self):
+        with self.assertRaisesRegex(ValueError, "Invalid model transition"):
+            validate_model_transition(
+                current_state="candidate", next_state="production",
+                actor="admin-1", changed_at=T3,
+                evidence_status="evidence_passed",
+                calibration_status="passed",
+            )
 
 
 if __name__ == "__main__":
