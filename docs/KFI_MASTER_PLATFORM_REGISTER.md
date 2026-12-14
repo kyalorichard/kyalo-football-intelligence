@@ -340,3 +340,10 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 - Serving audit actions now include activation/deactivation events.
 - This is control-plane state only. It does not claim that live inference traffic has switched; the runtime adapter must explicitly read and enforce the pointer before activation can be considered operational.
 - Apply and verify migration 021 in staging before enabling any serving-control API.
+
+
+## Finalisation correction — migration sequence
+
+The repository migration sequence has been normalised to unique, ordered versions 001–024. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake and 024 model serving pointers. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
+
+The model serving pointer is currently a control-plane schema only. ONNX artifacts can be validated and staged, but no live inference adapter consumes the pointer; existing prediction serving remains unchanged until that integration is implemented and separately validated.
