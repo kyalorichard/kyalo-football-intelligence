@@ -2045,7 +2045,7 @@ def admin_ai_intelligence(
     conn=Depends(db_connection),
 ):
     """Read-only AI configuration, source registry and persisted research diagnostics."""
-    from kfi.ai_intelligence import source_registry
+    from kfi.ai_intelligence import GPT_PROMPT_VERSION, source_registry
     sources = source_registry()
     table_names = ("kfi_ai_news_evidence", "kfi_ai_events", "kfi_ml_experiment_runs")
     table_state = {}
@@ -2112,6 +2112,7 @@ def admin_ai_intelligence(
         "openai": {
             "configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
             "model": os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini"),
+            "prompt_version": GPT_PROMPT_VERSION,
             "role": "evidence-bounded enrichment; never the statistical prediction engine",
         },
         "experimental_models": [
