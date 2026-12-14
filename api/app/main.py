@@ -2165,8 +2165,12 @@ def admin_ai_entity_review(
         event = row["payload"] or {}
         source_url = event.get("source_url")
         parsed = urlparse(str(source_url or ""))
+        try:
+            safe_port = parsed.port in (None, 443)
+        except ValueError:
+            safe_port = False
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username
-                or parsed.password or parsed.port not in (None, 443)):
+                or parsed.password or not safe_port):
             source_url = None
         items.append({
             "event_type": event.get("event_type"),
