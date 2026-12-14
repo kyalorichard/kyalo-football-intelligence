@@ -17,10 +17,10 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 | Provider registry and coverage | Provider metadata, freshness/health status, historical completeness and reconciliation reporting implemented | Current completeness is bounded by configured source inventories; it is not a claim of worldwide coverage. |
 | Historical recovery | Bounded preview, explicit staging-only execution, persistent campaigns, dataset checkpoints and structured outcomes implemented | Apply migrations 018–019 to staging, preview the plan, then execute only against a verified staging database. No historical recovery is claimed complete. |
 | Fixture identity and result governance | Conflict evidence and append-only, auditable result adjudications implemented | Apply migration 020 before using the adjudication controls. Adjudications do not rewrite provider payloads or historical predictions. |
-| Feature snapshots | Deterministic, kickoff-aware feature snapshot generation and idempotent persistence implemented | Full source-availability-time audit, feature missingness diagnostics and a reproducible training-data build remain open. No staging snapshots are claimed written. |
+| Feature snapshots | Deterministic, kickoff-aware generation, idempotent persistence, feature missingness diagnostics, source timestamp availability reporting and reproducible experiment persistence implemented | Source publication/retrieval times are available only when providers supply them. Staging snapshots and experiment manifests have not yet been generated. |
 | Market evaluation | Research-only chronological specialist evaluation for 1X2, totals, BTTS, Double Chance and Correct Score implemented | Calibration, common holdout comparison across all candidate families and production promotion evidence remain separate gates. Corners/cards require validated event data. |
-| Model governance | Registry lifecycle, comparison evidence, audit trail, ONNX validation/intake and serving-pointer schema implemented | ONNX artifacts are staged only. The serving-pointer table is not consumed by the live inference path; existing forecast serving remains unchanged. |
-| GPT match intelligence | Not accepted as complete | Approved-source ingestion, publication/retrieval lineage, evidence-linked extraction, entity resolution, grounded Match Centre explanations and injection/cost controls remain to be implemented and tested. |
+| Model governance | Registry lifecycle, comparison evidence, audit trail, ONNX validation/intake and serving-pointer schema implemented | Live ONNX inference remains intentionally disconnected: no validated model artifact with an agreed feature/output contract has been accepted, and the serving pointer is not consumed by forecast generation. Existing baseline serving remains unchanged. |
+| GPT match intelligence | Stored-evidence API and Match Centre panel implemented; not accepted as complete | Approved-source ingestion, publication/retrieval lineage, evidence-linked extraction, entity resolution, grounded Match Centre explanations and injection/cost controls remain to be implemented and tested. Current panel is read-only and only renders matching stored events. |
 | Monitoring and backup | Workflow definitions exist for refresh, commercial workers and PostgreSQL backup | Secrets, AWS OIDC role, bucket, provider credentials and successful run/restore evidence must be verified in the target account. |
 
 ## 2. Canonical database migration order
@@ -104,3 +104,10 @@ Run locally only with an explicitly designated staging target:
 ```bash
 KFI_ENVIRONMENT=staging KFI_STAGING_API_URL=https://your-staging-api.example.com python api/scripts/staging_api_smoke.py
 ```
+
+
+## 9. Final code-side release gate added
+
+A read-only HTTP smoke runner is available at `api/scripts/staging_api_smoke.py`. Its unit tests are in the shared root `tests/` suite so the quality workflow executes them. It verifies the health, readiness, fixture, competition, coverage, prediction and performance API response contracts without writes. The manual workflow `.github/workflows/staging-api-smoke.yml` requires the `KFI_STAGING_API_URL` secret and explicitly rejects the known production hosts.
+
+This smoke runner does not replace the database audit or browser-level tests. Its workflow has been added but has not yet been run against a configured staging API.
