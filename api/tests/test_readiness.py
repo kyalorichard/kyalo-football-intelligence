@@ -16,7 +16,10 @@ REQUIRED_TABLES = {
     "kfi_marketing_campaigns", "kfi_marketing_events",
     "kfi_marketing_preferences", "kfi_marketing_unsubscribe_tokens",
     "kfi_marketing_consent_events", "kfi_referral_codes",
-    "kfi_referral_redemptions",
+    "kfi_user_watchlist", "kfi_user_alert_preferences",
+    "kfi_fixture_alert_state", "kfi_user_prediction_alert_state",
+    "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
+    "kfi_user_saved_predictions",
 }
 
 
