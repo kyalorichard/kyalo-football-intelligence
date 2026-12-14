@@ -271,6 +271,9 @@ A module is complete only when:
 - [x] Add regression tests for deterministic hashes, point-in-time feature cutoffs, chronological holdout windows and explicit model approval/calibration gates.
 - [ ] Apply migration 016 on staging and verify schema before wiring persistence or admin promotion workflows.
 - [ ] WP1 — Complete historical dataset recovery, connector expansion, provenance and data-quality acceptance.
+  - [x] Capture source IDs, provider-match payload hashes, hash basis, retrieval time, licence/terms reference and ingestion run ID for OpenFootball and football-data.org fixtures.
+  - [x] Preserve source provenance through cross-provider merge and JSONB fixture deduplication.
+  - [ ] Apply migration 016 on staging, backfill embedded provenance idempotently and verify source-level coverage.
 - [ ] WP2 — Deliver versioned feature store, market-specific model experiments and ensemble evaluation.
 - [ ] WP3 — Deliver evidence-grounded GPT news intelligence, prediction explanations and KFI research assistant.
 - [ ] WP4 — Deliver model registry, calibration/drift gates, candidate retraining, admin approvals, audit and rollback.
