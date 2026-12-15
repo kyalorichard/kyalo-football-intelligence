@@ -230,6 +230,8 @@ def test_model_serving_diagnostics_reports_shadow_readiness_only_for_supported_c
             "feature_set_version": "1.0.0",
             "features": ["home_elo", "away_elo"],
             "input_name": "features",
+            "preprocessing": "median_imputer_standard_scaler_logistic_regression",
+            "imputation_values": {"home_elo": 1500.0, "away_elo": 1500.0},
         },
         "output_schema": {
             "output_name": "probabilities",
@@ -266,6 +268,8 @@ def test_onnx_serving_contract_matches_market_labels_and_versioned_feature_schem
         "feature_set_version": "1.0.0",
         "features": list(EXPECTED_FEATURES),
         "input_name": "features",
+        "preprocessing": "median_imputer_standard_scaler_logistic_regression",
+        "imputation_values": {name: 0.0 for name in EXPECTED_FEATURES},
     }
     for market, labels in (
         ("1x2", ["home", "draw", "away"]),
