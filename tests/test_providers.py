@@ -80,6 +80,8 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(client._last_rows_report["records_skipped"], 2)
         self.assertEqual(client._last_rows_report["record_errors"][0]["record_index"], 1)
         self.assertIn("must be an object", client._last_rows_report["record_errors"][0]["error_message"])
+        self.assertEqual(client._last_rows_report["record_errors"][1]["record_index"], 2)
+        self.assertEqual(client._last_rows_report["record_errors"][1]["error_type"], "ValueError")
 
     def test_openfootball_root_list_keeps_valid_rows_when_other_items_are_malformed(self):
         client = OpenFootballClient()
