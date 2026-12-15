@@ -25,10 +25,11 @@ jobs:
           KFI_DEV_E2E_BASE_URL: https://kyalo-football-intelligence-atsq6llkj.vercel.app
           KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
           KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
+          KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
         run: |
-          if [ -z "$KFI_DEV_E2E_BASE_URL" ] || [ -z "$KFI_DEV_E2E_ADMIN_EMAIL" ] || [ -z "$KFI_DEV_E2E_ADMIN_PASSWORD" ]; then
+          if [ -z "$KFI_DEV_E2E_BASE_URL" ] || [ -z "$KFI_DEV_E2E_ADMIN_EMAIL" ] || [ -z "$KFI_DEV_E2E_ADMIN_PASSWORD" ] || [[ "$KFI_DEV_E2E_BASE_URL" == *".vercel.app"* && -z "$KFI_DEV_VERCEL_BYPASS_SECRET" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "Development browser tests skipped: configure KFI_DEV_E2E_BASE_URL, KFI_DEV_E2E_ADMIN_EMAIL and KFI_DEV_E2E_ADMIN_PASSWORD repository secrets."
+            echo "Development browser tests skipped: configure the development URL, admin credentials and (for Vercel-protected previews) KFI_DEV_VERCEL_BYPASS_SECRET repository secrets."
           elif [[ "$KFI_DEV_E2E_BASE_URL" == *"football.richardkyalo.com"* ]]; then
             echo "Production URL is not permitted for development browser acceptance." >&2
             exit 1
@@ -58,4 +59,5 @@ jobs:
           KFI_DEV_E2E_BASE_URL: https://kyalo-football-intelligence-atsq6llkj.vercel.app
           KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
           KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
+          KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
         run: npx playwright test
