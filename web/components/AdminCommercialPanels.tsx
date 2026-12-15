@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { supabaseBrowser } from "@/lib/supabase";
 
 type Tab = "invoices" | "revenue" | "support" | "admins" | "settings";
 type Ticket = {id:string;ticket_number:string;user_id:string;subject:string;category:string;priority:string;status:string;updated_at:string};
@@ -11,8 +10,8 @@ type Setting = {setting_key:string;setting_value:any;description:string;updated_
 type Message = {author_role:string;message:string;created_at:string};
 type Revenue = {subscriptions:any[];advertising:any[];monthly_subscriptions:any[];note:string};
 
-export default function AdminCommercialPanels(){
- const [tab,setTab]=useState<Tab>("invoices"),[token,setToken]=useState(""),[role,setRole]=useState("");
+export default function AdminCommercialPanels({ role, token }: { role: string; token: string }){
+ const [tab,setTab]=useState<Tab>("invoices");
  const [invoices,setInvoices]=useState<Invoice[]>([]),[revenue,setRevenue]=useState<Revenue|null>(null),[tickets,setTickets]=useState<Ticket[]>([]),[admins,setAdmins]=useState<Admin[]>([]),[settings,setSettings]=useState<Setting[]>([]);
  const [ticket,setTicket]=useState<Ticket|null>(null),[messages,setMessages]=useState<Message[]>([]),[reply,setReply]=useState("");
  const [advertiser,setAdvertiser]=useState(""),[description,setDescription]=useState(""),[amount,setAmount]=useState(""),[currency,setCurrency]=useState("KES"),[due,setDue]=useState("");
@@ -30,14 +29,13 @@ export default function AdminCommercialPanels(){
    if(!token)return;
    setError("");
    try{
-    const s=await request("/v1/admin/summary");setRole(s.role);
     const tasks:Promise<any>[]=[];const keys:string[]=[];
     const add=(k:string,p:string)=>{keys.push(k);tasks.push(request(p));};
-    if(tab==="invoices"&&["super_admin","finance_admin","operations_admin"].includes(s.role))add("invoices","/v1/admin/advertiser-invoices");
-    if(tab==="revenue"&&["super_admin","finance_admin","operations_admin"].includes(s.role))add("revenue","/v1/admin/revenue");
-    if(tab==="support"&&["super_admin","operations_admin","support_admin"].includes(s.role))add("tickets","/v1/admin/support/tickets");
-    if(tab==="admins"&&s.role==="super_admin")add("admins","/v1/admin/users");
-    if(tab==="settings"&&s.role==="super_admin")add("settings","/v1/admin/settings");
+    if(tab==="invoices"&&["super_admin","finance_admin","operations_admin"].includes(role))add("invoices","/v1/admin/advertiser-invoices");
+    if(tab==="revenue"&&["super_admin","finance_admin","operations_admin"].includes(role))add("revenue","/v1/admin/revenue");
+    if(tab==="support"&&["super_admin","operations_admin","support_admin"].includes(role))add("tickets","/v1/admin/support/tickets");
+    if(tab==="admins"&&role==="super_admin")add("admins","/v1/admin/users");
+    if(tab==="settings"&&role==="super_admin")add("settings","/v1/admin/settings");
     const setters:Record<string,(value:any)=>void>={
       invoices:value=>setInvoices(value.items??[]),
       revenue:value=>setRevenue(value),
@@ -49,8 +47,7 @@ export default function AdminCommercialPanels(){
     const failed=keys.filter((key,index)=>results[index].status==="rejected");
     if(failed.length) setError(`Some commercial panels could not load: ${failed.join(", ")}. Other available panels remain usable. Use Refresh to retry.`);
    }catch(e){setError(e instanceof Error?e.message:"Could not load commercial workspaces.");}
- },[request,token,tab]);
- useEffect(()=>{let active=true;(async()=>{try{const {data}=await supabaseBrowser().auth.getSession();if(!data.session?.access_token){window.location.assign("/login");return;}if(active)setToken(data.session.access_token);}catch(e){if(active)setError("Sign-in is required.");}})();return()=>{active=false;};},[]);
+ },[request,token,tab,role]);
  useEffect(()=>{if(token)void load();},[token,load]);
  const act=async(fn:()=>Promise<void>,success:string)=>{setBusy(true);setError("");setNotice("");try{await fn();setNotice(success);await load();}catch(e){setError(e instanceof Error?e.message:"Action failed.");}finally{setBusy(false);}};
  const money=(n:number,c:string)=>new Intl.NumberFormat("en",{style:"currency",currency:c}).format(n/100);
