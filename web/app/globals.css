@@ -585,3 +585,15 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 /* Explicitly unavailable market explanations in the subscriber prediction centre */
 .premiumUnavailableMarkets{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
 .premiumUnavailableMarkets span{display:inline-flex;max-width:100%;padding:7px 9px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:10px;line-height:1.5}
+
+
+/* Account watchlist and notification preference layout */
+.watchlistForm{display:grid;grid-template-columns:minmax(150px,.65fr) minmax(220px,1.5fr) auto;gap:12px;align-items:center;margin:18px 0 20px;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.watchlistForm select,.watchlistForm input,.timezoneField input{width:100%;min-width:0;padding:12px 13px;border:1px solid var(--line);border-radius:8px;background:#07131d;color:var(--text);font:inherit}
+.watchlistForm button{min-height:44px;white-space:nowrap}
+.watchlistItems{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.watchlistItems .marketProbability{min-width:0}
+.preferenceActions{display:grid;grid-template-columns:minmax(220px,1fr) auto;align-items:end;gap:16px;margin-top:18px}
+.timezoneField{display:flex;flex-direction:column;gap:8px;color:var(--muted);font-size:12px}
+.preferenceActions button{min-height:44px}
+@media(max-width:700px){.watchlistForm{grid-template-columns:1fr}.watchlistForm button{width:100%}.watchlistItems{grid-template-columns:1fr}.preferenceActions{grid-template-columns:1fr}.preferenceActions button{width:100%}}
