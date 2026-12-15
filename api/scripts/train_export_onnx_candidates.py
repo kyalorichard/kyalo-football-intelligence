@@ -198,6 +198,9 @@ def build_baseline_experiment(fixtures, market, train, calibration, test,
             probability_rows.append(probabilities)
             y_values.append(int(item[target]))
         probs = np.asarray(probability_rows, dtype=float)
+        if (not np.isfinite(probs).all() or (probs < 0).any() or (probs > 1).any()
+                or not np.allclose(probs.sum(axis=1), 1.0, atol=1e-5)):
+            raise ValueError(f"Existing baseline returned invalid {market} probabilities on the holdout cohort.")
         metrics = probability_metrics(y_values, probs, classes)
         metrics["accuracy"] = float(np.mean(np.argmax(probs, axis=1) == np.asarray(y_values)))
         return metrics
