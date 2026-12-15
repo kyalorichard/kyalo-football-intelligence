@@ -20,6 +20,8 @@ REQUIRED_TABLES = (
     "kfi_payment_reconciliations", "kfi_admin_users", "kfi_admin_audit_log",
     "kfi_ad_campaigns", "kfi_ad_events", "kfi_advertiser_invoices",
     "kfi_user_watchlist", "kfi_user_alert_preferences",
+    "kfi_fixture_alert_state", "kfi_user_prediction_alert_state",
+    "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
     "kfi_user_saved_predictions", "kfi_notifications", "kfi_email_outbox",
     "kfi_ai_team_aliases", "kfi_coverage_alert_state",
 )
@@ -234,6 +236,47 @@ def main():
             "latest_notification_queued_at": coverage_alerts["latest_notification_queued_at"],
             "status": "alerts_require_review" if int(coverage_alerts["active_alerts"] or 0) else "no_active_alerts",
             "acceptance_note": "A zero-alert state is not proof of provider health unless recent provider runs and coverage evidence are also present.",
+        }
+
+        subscription_states = conn.execute(
+            """SELECT status, COUNT(*) AS n FROM kfi_subscriptions
+               GROUP BY status ORDER BY status"""
+        ).fetchall()
+        payment_states = conn.execute(
+            """SELECT status, COUNT(*) AS n FROM kfi_payment_orders
+               GROUP BY status ORDER BY status"""
+        ).fetchall()
+        email_states = conn.execute(
+            """SELECT status, COUNT(*) AS n FROM kfi_email_outbox
+               GROUP BY status ORDER BY status"""
+        ).fetchall()
+        admin_roles = conn.execute(
+            """SELECT role, status, COUNT(*) AS n FROM kfi_admin_users
+               GROUP BY role, status ORDER BY role, status"""
+        ).fetchall()
+        campaign_states = conn.execute(
+            """SELECT status, COUNT(*) AS n FROM kfi_ad_campaigns
+               GROUP BY status ORDER BY status"""
+        ).fetchall()
+        pending_alerts = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      COUNT(*) FILTER (WHERE deliver_after <= NOW()) AS due_now,
+                      MIN(deliver_after) AS next_delivery_at
+               FROM kfi_pending_alerts"""
+        ).fetchone()
+        report["checks"]["commercial_operations"] = {
+            "subscription_states": [dict(row) for row in subscription_states],
+            "payment_order_states": [dict(row) for row in payment_states],
+            "email_outbox_states": [dict(row) for row in email_states],
+            "admin_role_states": [dict(row) for row in admin_roles],
+            "advert_campaign_states": [dict(row) for row in campaign_states],
+            "deferred_alerts": {
+                "total": int(pending_alerts["total"] or 0),
+                "due_now": int(pending_alerts["due_now"] or 0),
+                "next_delivery_at": pending_alerts["next_delivery_at"],
+            },
+            "status": "review_required",
+            "acceptance_note": "These are aggregate staging records only. Verify transaction callbacks, entitlement transitions, role-scoped actions, consent and actual email delivery separately.",
         }
 
     # Only core database evidence can be assessed by this read-only utility.
