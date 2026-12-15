@@ -140,3 +140,45 @@ def test_data_freshness_does_not_report_future_timestamp_as_negative_age():
     result = _data_freshness(now + timedelta(minutes=5), now)
     assert result["status"] == "fresh"
     assert result["age_hours"] == 0.0
+
+
+def test_super_admin_cannot_suspend_own_account():
+    import uuid
+    from app.main import AdminUserUpdate, update_admin_user
+
+    user_id = uuid.UUID("00000000-0000-0000-0000-000000000010")
+    admin = UserContext(id=str(user_id), plan="super_admin")
+    conn = FakeAdminConnection()
+    with pytest.raises(HTTPException) as exc:
+        update_admin_user(user_id, AdminUserUpdate(status="suspended"), admin, conn)
+    assert exc.value.status_code == 409
+    assert not conn.calls
+    assert not conn.committed
+
+
+def test_super_admin_cannot_promote_scoped_admin_to_super_admin():
+    import uuid
+    from app.main import AdminUserUpdate, update_admin_user
+
+    user_id = uuid.UUID("00000000-0000-0000-0000-000000000011")
+    admin = UserContext(id="00000000-0000-0000-0000-000000000012", plan="super_admin")
+    conn = FakeAdminConnection()
+    with pytest.raises(HTTPException) as exc:
+        update_admin_user(user_id, AdminUserUpdate(role="super_admin"), admin, conn)
+    assert exc.value.status_code == 422
+    assert not conn.calls
+    assert not conn.committed
+
+
+def test_super_admin_cannot_change_admin_to_unsupported_status():
+    import uuid
+    from app.main import AdminUserUpdate, update_admin_user
+
+    user_id = uuid.UUID("00000000-0000-0000-0000-000000000013")
+    admin = UserContext(id="00000000-0000-0000-0000-000000000014", plan="super_admin")
+    conn = FakeAdminConnection()
+    with pytest.raises(HTTPException) as exc:
+        update_admin_user(user_id, AdminUserUpdate(status="deleted"), admin, conn)
+    assert exc.value.status_code == 422
+    assert not conn.calls
+    assert not conn.committed
