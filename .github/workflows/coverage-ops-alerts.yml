@@ -1,6 +1,8 @@
 name: KFI coverage operations alerts
 
 on:
+  schedule:
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -12,8 +14,10 @@ concurrency:
 
 jobs:
   coverage-alerts:
+    if: github.event_name == 'workflow_dispatch' || vars.KFI_ENABLE_STAGING_COVERAGE_ALERTS == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment: staging
     env:
       KFI_ENVIRONMENT: staging
       DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
