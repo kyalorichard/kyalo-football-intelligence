@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
 
 import psycopg
 from psycopg.rows import dict_row
@@ -202,12 +201,14 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
             elif previous["fingerprint"] != alert["fingerprint"]:
                 changed += 1
             if admins:
-                notified += _notify_admins(conn, admins, alert)
-                conn.execute(
-                    """UPDATE kfi_coverage_alert_state
-                       SET last_notified_at=NOW() WHERE alert_key=%s""",
-                    (key,),
-                )
+                queued_for_alert = _notify_admins(conn, admins, alert)
+                notified += queued_for_alert
+                if queued_for_alert:
+                    conn.execute(
+                        """UPDATE kfi_coverage_alert_state
+                           SET last_notified_at=NOW() WHERE alert_key=%s""",
+                        (key,),
+                    )
 
     for key, previous in prior.items():
         if key in current:
