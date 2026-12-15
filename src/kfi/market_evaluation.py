@@ -85,9 +85,9 @@ def _wilson_interval(successes: int, n: int, z: float = 1.96):
 
 
 COUNT_MARKETS = {
-    "Total corners": ("home_corners", "away_corners", "corners_distribution", "corners"),
-    "Total yellow cards": ("home_yellow_cards", "away_yellow_cards", "yellow_cards_distribution", "yellow_cards"),
-    "Total red cards": ("home_red_cards", "away_red_cards", "red_cards_distribution", "red_cards"),
+    "Total corners": ("home_corners", "away_corners", "corners_distribution"),
+    "Total yellow cards": ("home_yellow_cards", "away_yellow_cards", "yellow_cards_distribution"),
+    "Total red cards": ("home_red_cards", "away_red_cards", "red_cards_distribution"),
 }
 
 def _historical_stat_context(train: pd.DataFrame) -> pd.DataFrame | None:
@@ -96,7 +96,7 @@ def _historical_stat_context(train: pd.DataFrame) -> pd.DataFrame | None:
         return None
     context = pd.DataFrame({"fixture_id": train["fixture_id"]})
     included = False
-    for _, (home_key, away_key, _, output_key) in COUNT_MARKETS.items():
+    for _, (home_key, away_key, output_key) in COUNT_MARKETS.items():
         if home_key not in train.columns or away_key not in train.columns:
             continue
         home = pd.to_numeric(train[home_key], errors="coerce")
@@ -212,7 +212,7 @@ def walk_forward_specialist_market_backtest(
                 base, "Correct Score", score_probs, actual_score, score_labels
             ))
 
-        for market, (home_key, away_key, prediction_key, context_key) in COUNT_MARKETS.items():
+        for market, (home_key, away_key, prediction_key) in COUNT_MARKETS.items():
             actual_home = pd.to_numeric(pd.Series([target.get(home_key)]), errors="coerce").iloc[0]
             actual_away = pd.to_numeric(pd.Series([target.get(away_key)]), errors="coerce").iloc[0]
             distribution = forecast.get(prediction_key)
