@@ -198,3 +198,49 @@ def test_model_serving_diagnostics_rejects_uncalibrated_registry_model():
     assert result["checks"]["calibration_eligible"] is False
     assert result["inference_adapter_enabled"] is False
     assert result["traffic_changed"] is False
+
+def test_model_serving_diagnostics_reports_shadow_readiness_only_for_supported_contract():
+    import hashlib
+    from unittest.mock import patch
+    from app.main import assess_model_serving_pointer
+
+    artifact = b"valid-model-bytes"
+    pointer = {
+        "pointer_market": "1x2",
+        "pointer_model_name": "kfi-model",
+        "pointer_model_version": "v2",
+        "artifact_id": "artifact-1",
+        "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+        "artifact_bytes": artifact,
+        "artifact_format": "onnx",
+        "artifact_model_name": "kfi-model",
+        "artifact_model_version": "v2",
+        "artifact_market": "1x2",
+        "artifact_experiment_id": "experiment-1",
+        "validation_status": "validated",
+        "registry_model_name": "kfi-model",
+        "registry_model_version": "v2",
+        "registry_market": "1x2",
+        "registry_experiment_id": "experiment-1",
+        "registry_state": "approved",
+        "calibration_status": "passed",
+        "experiment_status": "completed",
+        "input_schema": {
+            "feature_set": "kfi_match_context",
+            "feature_set_version": "1.0.0",
+            "features": ["home_elo", "away_elo"],
+            "input_name": "features",
+        },
+        "output_schema": {
+            "output_name": "probabilities",
+            "labels": ["home", "draw", "away"],
+        },
+    }
+    with patch("importlib.util.find_spec", return_value=object()):
+        result = assess_model_serving_pointer(pointer)
+    assert result["control_plane_valid"] is True
+    assert result["adapter_contract_supported"] is True
+    assert result["onnxruntime_available"] is True
+    assert result["shadow_inference_ready"] is True
+    assert result["production_traffic_routed"] is False
+
