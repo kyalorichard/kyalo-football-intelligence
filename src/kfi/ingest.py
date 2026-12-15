@@ -275,6 +275,7 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                 "dataset_outcomes": report.get("dataset_outcomes", []),
                 "datasets_empty": report.get("empty_datasets", 0),
                 "error_count": report.get("error_count", len(report.get("errors", []))),
+                "record_error_count": report.get("record_error_count", report.get("records_skipped", 0)),
                 "seasons_requested": report.get("seasons_requested", []),
                 "catalogue_fixture_rows": report.get("fixture_rows", len(rows)),
                 "errors": "; ".join(report.get("errors", [])),
