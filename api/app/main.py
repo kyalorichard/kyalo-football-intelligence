@@ -3715,11 +3715,27 @@ def admin_commercial_analytics(
            GROUP BY plan,status ORDER BY plan,status"""
     ).fetchall()
     monthly_revenue = conn.execute(
-        """SELECT date_trunc('month',paid_at)::date AS month,currency,
-                  COUNT(*) AS paid_orders,SUM(amount_minor) AS revenue_minor
-           FROM kfi_payment_orders
-           WHERE status='paid' AND paid_at >= date_trunc('month',NOW()) - INTERVAL '11 months'
-           GROUP BY 1,2 ORDER BY 1,2"""
+        """WITH months AS (
+               SELECT generate_series(
+                   date_trunc('month',NOW()) - INTERVAL '11 months',
+                   date_trunc('month',NOW()), INTERVAL '1 month'
+               )::date AS month
+           ), currencies AS (
+               SELECT DISTINCT currency FROM kfi_payment_orders
+               WHERE status='paid' AND paid_at >= date_trunc('month',NOW()) - INTERVAL '11 months'
+           ), totals AS (
+               SELECT date_trunc('month',paid_at)::date AS month,currency,
+                      COUNT(*) AS paid_orders,SUM(amount_minor) AS revenue_minor
+               FROM kfi_payment_orders
+               WHERE status='paid' AND paid_at >= date_trunc('month',NOW()) - INTERVAL '11 months'
+               GROUP BY 1,2
+           )
+           SELECT months.month,currencies.currency,
+                  COALESCE(totals.paid_orders,0) AS paid_orders,
+                  COALESCE(totals.revenue_minor,0) AS revenue_minor
+           FROM months CROSS JOIN currencies
+           LEFT JOIN totals ON totals.month=months.month AND totals.currency=currencies.currency
+           ORDER BY months.month,currencies.currency"""
     ).fetchall()
     campaigns = conn.execute(
         """SELECT id,name,advertiser,status,placement,impressions,clicks,
@@ -3798,7 +3814,7 @@ def admin_commercial_analytics(
                         duration_ms,records_processed,error_summary,
                         ROW_NUMBER() OVER (PARTITION BY operation ORDER BY started_at DESC) AS row_number
                  FROM kfi_operation_runs
-                 WHERE operation ILIKE '%prediction%' OR operation ILIKE '%forecast%'
+                 WHERE operation ILIKE '%prediction%' OR operation ILIKE '%forecast%' OR operation='daily_pipeline'
                ) latest
                WHERE row_number=1
                ORDER BY started_at DESC LIMIT 20"""
