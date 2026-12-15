@@ -156,6 +156,7 @@ export default function AdminPage() {
       }
       if (tab === "audit" && ["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
       if ((tab === "analytics" || tab === "overview") && ["super_admin", "operations_admin", "finance_admin"].includes(role)) add("analytics", "/v1/admin/analytics");
+      if (tab === "overview" && ["super_admin", "operations_admin"].includes(role)) add("modelMonitoring", "/v1/admin/model-monitoring?window_days=30&minimum_sample=30");
       if (tab === "requests") {
         if (["super_admin", "operations_admin", "finance_admin", "support_admin"].includes(role)) add("cancellations", "/v1/admin/cancellation-requests");
         if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("refunds", "/v1/admin/refund-requests");
@@ -728,6 +729,7 @@ export default function AdminPage() {
           <article className="adminMetric"><small>Calibration metadata</small><strong>{(analytics?.model_performance?.calibration_status_counts??[]).length}</strong><small>Distinct status labels in prediction ledger</small></article>
         </div>
         <p className="fine">{analytics?.model_performance?.note ?? "Model performance is unavailable."}</p>
+        {modelMonitoring && <div className="adminInfo"><strong>Rolling model drift review</strong><p>{Number(modelMonitoring.drift_alerts??0).toLocaleString()} competition/model combinations flagged for review across the last {modelMonitoring.window_days} days. {modelMonitoring.note}</p></div>}
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Calibration status</th><th>Prediction records</th><th>Settled, scoreable</th></tr></thead><tbody>
           {(analytics?.model_performance?.calibration_status_counts??[]).map((row:any,index:number)=><tr key={index}><td>{row.calibration_status||"Not labelled"}</td><td>{Number(row.total??0).toLocaleString()}</td><td>{Number(row.scored??0).toLocaleString()}</td></tr>)}
         </tbody></table></div>
