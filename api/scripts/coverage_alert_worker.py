@@ -165,7 +165,7 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
         should_notify = is_new_version or (
             previous is not None and previous.get("last_notified_at") is None
         )
-        conn.execute(
+        state_row = conn.execute(
             """INSERT INTO kfi_coverage_alert_state
                (alert_key, fingerprint, severity, title, message, href,
                 first_seen_at, last_seen_at, resolved_at, last_notified_at)
@@ -200,9 +200,6 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
                 previous.get("last_notified_at") if previous and not is_new_version else None,
             ),
         )
-        state_row = conn.execute(
-            "SELECT episode_id FROM kfi_coverage_alert_state WHERE alert_key=%s",
-            (key,),
         ).fetchone()
         alert_for_episode = {**alert, "episode_id": state_row["episode_id"]}
         if should_notify:
