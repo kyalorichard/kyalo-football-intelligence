@@ -296,3 +296,35 @@ def test_every_mutating_admin_route_writes_audit_and_commits():
             missing.append((path, sorted(methods.intersection(mutations))))
     assert checked, "Expected to discover mutating administrator API routes."
     assert not missing, f"Mutating administrator routes must audit and commit: {missing}"
+
+
+def test_admin_audit_log_supports_parameterized_filters_and_pagination():
+    from app.main import admin_audit_log
+
+    class AuditReadConnection(FakeAdminConnection):
+        def fetchall(self):
+            return []
+
+    admin = UserContext(id="00000000-0000-0000-0000-000000000041", plan="finance_admin")
+    conn = AuditReadConnection()
+    result = admin_audit_log(
+        limit=25,
+        offset=50,
+        action="subscription.updated",
+        entity_type="subscription",
+        actor_user_id="00000000-0000-0000-0000-000000000042",
+        admin=admin,
+        conn=conn,
+    )
+    query, params = conn.calls[0]
+    assert "action = %s" in query
+    assert "entity_type = %s" in query
+    assert "actor_user_id::text = %s" in query
+    assert "LIMIT %s OFFSET %s" in query
+    assert params == (
+        "subscription.updated", "subscription.updated",
+        "subscription", "subscription",
+        "00000000-0000-0000-0000-000000000042",
+        "00000000-0000-0000-0000-000000000042", 25, 50,
+    )
+    assert result == {"items": [], "limit": 25, "offset": 50}
