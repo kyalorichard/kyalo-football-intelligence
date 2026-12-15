@@ -98,6 +98,8 @@ The following route families are present in `api/app/main.py`. Exact methods and
 - Cancellation/refund requests and payment reconciliation
 - Announcements, audit log, users, settings and support ticket management
 
+**Administrator overview analytics:** `GET /v1/admin/analytics` now supplies daily and 12-month revenue series grouped by currency, Supabase Auth registration and active/suspended account counts (when the database role can read `auth.users`), 30-day resolved payment success/failure rates, fixture freshness, latest provider ingestion attempts, prediction pipeline telemetry, settled 1X2 accuracy/Brier score and calibration metadata, plus outstanding/high-priority support ticket counts. The overview presents daily/monthly revenue and member-registration charts, provider run status, prediction generation status and rolling model drift indicators. Calibration labels are explicitly metadata; they are not presented as proof of empirical calibration. Currency series are never aggregated across currencies.
+
 **Integration requirement:** every visible frontend control must map to a documented endpoint/action and a defined success, empty, loading and error state. Every privileged API route must enforce the relevant admin role or subscription entitlement server-side.
 
 ## 4. Core data and model register
