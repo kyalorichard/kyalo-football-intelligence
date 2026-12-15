@@ -22,7 +22,7 @@ export default function AdminCommercialPanels({ role, token }: { role: string; t
    if(!api) throw new Error("KFI API URL is not configured.");
    const r=await fetch(api+path,{...options,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",...(options.headers??{})},signal:options.signal??AbortSignal.timeout(15000)});
    const data=await r.json().catch(()=>({}));
-   if(!r.ok) throw new Error(data.detail??"Request failed.");
+   if(!r.ok) throw new Error(`${r.status} ${path}: ${data.detail??"Request failed."}`);
    return data;
  },[api,token]);
  const load=useCallback(async()=>{
