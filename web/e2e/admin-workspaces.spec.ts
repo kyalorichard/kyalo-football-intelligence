@@ -1,5 +1,18 @@
 import { test, expect } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  const secret = process.env.KFI_DEV_VERCEL_BYPASS_SECRET;
+  const baseURL = process.env.KFI_DEV_E2E_BASE_URL?.trim();
+  if (!secret || !baseURL) return;
+  const previewOrigin = new URL(baseURL).origin;
+  // Apply the protection bypass only to the protected Vercel preview host.
+  // Never leak this Vercel-specific header to the Render API or font/CDN hosts.
+  await page.route(`${previewOrigin}/**`, async route => {
+    const headers = { ...route.request().headers(), "x-vercel-protection-bypass": secret };
+    await route.continue({ headers });
+  });
+});
+
 test("administrator workspaces load progressively and retain access", async ({ page }) => {
   const email = process.env.KFI_DEV_E2E_ADMIN_EMAIL;
   const password = process.env.KFI_DEV_E2E_ADMIN_PASSWORD;
