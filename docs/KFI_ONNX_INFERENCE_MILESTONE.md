@@ -3,6 +3,8 @@
 ## Scope delivered in this change
 
 - Adds reusable, market-specific ONNX adapters for 1X2, Over/Under 2.5 and BTTS.
+- Adds a staging-only candidate training/export workflow using the exact versioned 14-feature contract, whole-date chronological splits, ONNX graph/runtime smoke tests, candidate experiment persistence and authenticated artifact staging.
+- Validates staged artifacts against the exact KFI feature list, tensor names and market-specific output label order.
 - Loads only per-market serving pointers whose artifact, registry state, calibration status and experiment status pass the governance query.
 - Runs eligible artifacts in shadow mode during forecast generation and stores model identity, artifact hash, market outputs and inference status in the prediction evidence payload.
 - Keeps the existing baseline probabilities authoritative; shadow outputs do not change public or premium prediction fields.
@@ -53,3 +55,8 @@ python -m unittest discover -s tests -v
 
 Run the full repository CI and staging release audit after applying the change.
 A passing unit suite is not evidence that a real artifact is approved, a serving pointer is active, or production inference has switched. The pipeline now consumes eligible serving pointers for shadow inference only. Production cutover, live market-field replacement, browser acceptance and staging parity remain separate release gates.
+
+
+## Candidate training workflow
+
+Run the manual GitHub Actions workflow **KFI staging ONNX candidate training** from `development` after configuring `KFI_STAGING_DATABASE_URL`, `KFI_STAGING_API_URL` and `KFI_STAGING_ADMIN_TOKEN` secrets. The script requires explicit staging environment/write flags and will not use a generic production database URL. It trains 1X2, Over/Under 2.5 and BTTS models, writes a manifest plus ONNX files, persists candidate experiments and stages artifacts through the API. It does not approve candidates, mark calibration as passed, create serving pointers or change production traffic.
