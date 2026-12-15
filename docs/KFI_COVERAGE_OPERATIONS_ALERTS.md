@@ -7,7 +7,7 @@
 - Provider failures are critical.
 - Provider partial runs and stale provider data are warnings.
 - Historical dataset download/parse failures are critical.
-- Missing or empty configured historical datasets are warnings.
+- Missing, empty, or unrepresented configured historical datasets are warnings.
 - A healthy subsequent coverage snapshot resolves an active alert and queues a recovery notification.
 
 Recipients are active `super_admin` and `operations_admin` accounts only. In-app notices use the existing `kfi_notifications` table. Email is queued only where the administrator has explicitly enabled email in `kfi_user_alert_preferences`; the existing email outbox worker remains responsible for delivery. The worker does not send email directly.
