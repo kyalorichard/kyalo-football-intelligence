@@ -1,0 +1,309 @@
+name: KFI consolidated staging completion
+
+on:
+  workflow_dispatch:
+    inputs:
+      execute_historical_recovery:
+        description: "Execute the bounded OpenFootball recovery plan against the isolated staging database"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-staging-completion
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Verify isolated staging services
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      staging_api: ${{ steps.config.outputs.staging_api }}
+    steps:
+      - name: Validate staging-only configuration
+        id: config
+        shell: bash
+        env:
+          STAGING_DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+          STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+          STAGING_ADMIN_TOKEN: ${{ secrets.KFI_STAGING_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "$STAGING_DATABASE_URL" ]] || missing+=("KFI_STAGING_DATABASE_URL")
+          [[ -n "$STAGING_API_URL" ]] || missing+=("KFI_STAGING_API_URL")
+          [[ -n "$STAGING_ADMIN_TOKEN" ]] || missing+=("KFI_STAGING_ADMIN_TOKEN")
+          if (( ${#missing[@]} )); then
+            printf 'Missing repository secrets: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+          case "$STAGING_API_URL" in
+            https://*.onrender.com) ;;
+            *) echo "KFI_STAGING_API_URL must be the HTTPS Render staging hostname." >&2; exit 1 ;;
+          esac
+          if [[ "$STAGING_API_URL" == *"kyalo-football-intelligence-1.onrender.com"* || "$STAGING_API_URL" == *"football.richardkyalo.com"* ]]; then
+            echo "Production API hostname rejected." >&2
+            exit 1
+          fi
+          if [[ "$STAGING_DATABASE_URL" == *"production"* ]]; then
+            echo "Database URL appears to identify production; refusing to continue." >&2
+            exit 1
+          fi
+          echo "staging_api=${STAGING_API_URL%/}" >> "$GITHUB_OUTPUT"
+      - name: Verify staging API health and readiness
+        env:
+          STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 20 "$STAGING_API_URL/health"
+          curl --fail --silent --show-error --max-time 20 "$STAGING_API_URL/ready"
+
+  data_refresh:
+    name: Refresh staging fixtures and plan history
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      KFI_ENVIRONMENT: staging
+      DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+      FOOTBALL_DATA_TOKEN: ${{ secrets.KFI_STAGING_FOOTBALL_DATA_TOKEN }}
+      KFI_DATA_PROVIDERS: ${{ vars.KFI_DATA_PROVIDERS || 'openfootball' }}
+      DEFAULT_TIMEZONE: Africa/Nairobi
+      SYNC_DAYS_AHEAD: "14"
+      REFRESH_FULL_CATALOGUE: "true"
+      KFI_ALLOW_HISTORICAL_BACKFILL: ${{ inputs.execute_historical_recovery && 'true' || 'false' }}
+      HISTORY_LAST_MATCHES: "8"
+      MAX_TEAMS_PER_RUN: "20"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install ingestion dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Refresh staging fixture catalogue
+        env:
+          PYTHONPATH: src
+        run: python -m kfi.scheduler --run-once
+      - name: Preview historical recovery
+        env:
+          PYTHONPATH: api:.
+        run: python api/scripts/plan_historical_recovery.py --max-datasets 1000 > historical-recovery-plan.json
+      - name: Execute explicitly requested staging historical recovery
+        if: inputs.execute_historical_recovery
+        env:
+          PYTHONPATH: api:.
+          KFI_ALLOW_HISTORICAL_BACKFILL: "true"
+          REFRESH_FULL_CATALOGUE: "true"
+        run: python api/scripts/plan_historical_recovery.py --max-datasets 1000 --execute --confirm-staging
+      - name: Retain historical recovery plan
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-staging-historical-recovery-plan
+          path: historical-recovery-plan.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  feature_store:
+    name: Build and audit staging feature snapshots
+    needs: data_refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KFI_ENVIRONMENT: staging
+      KFI_ALLOW_FEATURE_SNAPSHOT_WRITES: "true"
+      DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: api/requirements.txt
+      - name: Install API and shared dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt -r api/requirements.txt
+      - name: Build bounded leakage-aware feature snapshots
+        env:
+          PYTHONPATH: api:.
+        run: python api/scripts/build_feature_snapshots.py --limit 5000 --confirm-staging
+      - name: Audit feature snapshot lineage
+        env:
+          PYTHONPATH: api:.
+        run: python api/scripts/build_feature_snapshots.py --report-only --limit 5000 > feature-snapshot-audit.json
+      - name: Retain feature diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-staging-feature-audit
+          path: feature-snapshot-audit.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  ml_candidates:
+    name: Evaluate and stage governed ML candidates
+    needs: feature_store
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      KFI_ENVIRONMENT: staging
+      KFI_ALLOW_MODEL_EXPERIMENT_WRITES: "true"
+      KFI_STAGING_DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+      KFI_STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+      KFI_STAGING_ADMIN_TOKEN: ${{ secrets.KFI_STAGING_ADMIN_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: training/requirements.txt
+      - name: Install training, ONNX and database dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r training/requirements.txt "psycopg[binary]>=3.2,<4" "requests>=2.31,<3"
+      - name: Train, compare and stage 1X2, totals and BTTS candidates
+        run: |
+          python api/scripts/train_export_onnx_candidates.py \
+            --confirm-staging --stage-artifacts \
+            --max-training-fixtures 5000 \
+            --minimum-train-rows 120 \
+            --minimum-calibration-rows 60 \
+            --minimum-test-rows 100 \
+            --output-dir artifacts/onnx-candidates
+      - name: Retain ONNX candidates and evaluation manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-staging-onnx-candidates
+          path: artifacts/onnx-candidates/
+          if-no-files-found: warn
+          retention-days: 30
+
+  commercial_validation:
+    name: Validate commercial API, payments and subscription controls
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install API test dependencies
+        run: python -m pip install --upgrade pip && pip install -r api/requirements-dev.txt
+      - name: Run API, payment and subscription regression tests
+        env:
+          PYTHONPATH: api
+          PAYMENTS_ENABLED: "false"
+        run: pytest -q api/tests
+
+  browser_acceptance:
+    name: Validate staging web journeys
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Require a non-production Vercel preview and test account
+        working-directory: .
+        env:
+          BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+          ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
+          VERCEL_BYPASS: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ -n "$BASE_URL" && -n "$ADMIN_EMAIL" && -n "$ADMIN_PASSWORD" ]] || { echo "Configure KFI_DEV_E2E_BASE_URL and staging admin test credentials." >&2; exit 1; }
+          [[ "$BASE_URL" == https://kyalo-football-intelligence-*.vercel.app ]] || { echo "Only this project's HTTPS Vercel preview is allowed." >&2; exit 1; }
+          [[ "$BASE_URL" != *"football.richardkyalo.com"* ]] || { echo "Production domain is prohibited." >&2; exit 1; }
+          if [[ "$BASE_URL" == *".vercel.app"* && -z "$VERCEL_BYPASS" ]]; then echo "KFI_DEV_VERCEL_BYPASS_SECRET is required for protected previews." >&2; exit 1; fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend and Playwright dependencies
+        run: npm ci && npm install --no-save --package-lock=false @playwright/test@1.55.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run browser acceptance
+        env:
+          KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+          KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
+          KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
+          KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
+        run: npx playwright test
+
+  final_staging_audit:
+    name: Produce consolidated staging acceptance report
+    if: always()
+    needs: [preflight, data_refresh, feature_store, ml_candidates, commercial_validation, browser_acceptance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KFI_ENVIRONMENT: staging
+      DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+      PAYMENTS_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit dependencies
+        run: python -m pip install -r api/requirements.txt
+      - name: Run read-only staging release audit
+        shell: bash
+        run: |
+          set -o pipefail
+          PYTHONPATH=api:. python api/scripts/audit_staging_release.py | tee kfi-staging-completion-audit.json
+      - name: Record stage outcomes
+        if: always()
+        env:
+          DATA_REFRESH: ${{ needs.data_refresh.result }}
+          FEATURE_STORE: ${{ needs.feature_store.result }}
+          ML_CANDIDATES: ${{ needs.ml_candidates.result }}
+          COMMERCIAL: ${{ needs.commercial_validation.result }}
+          BROWSER: ${{ needs.browser_acceptance.result }}
+        run: |
+          python - <<'PY'
+          import json, os
+          p = "kfi-staging-completion-audit.json"
+          try:
+              d = json.load(open(p, encoding="utf-8"))
+          except Exception:
+              d = {"environment": "staging", "audit_status": "not_generated"}
+          d["workflow_stages"] = {
+              "data_refresh": os.environ["DATA_REFRESH"],
+              "feature_store": os.environ["FEATURE_STORE"],
+              "ml_candidates": os.environ["ML_CANDIDATES"],
+              "commercial_validation": os.environ["COMMERCIAL"],
+              "browser_acceptance": os.environ["BROWSER"],
+          }
+          json.dump(d, open(p, "w", encoding="utf-8"), indent=2, default=str)
+          PY
+      - name: Retain consolidated completion report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-staging-completion-audit
+          path: kfi-staging-completion-audit.json
+          if-no-files-found: warn
+          retention-days: 30
