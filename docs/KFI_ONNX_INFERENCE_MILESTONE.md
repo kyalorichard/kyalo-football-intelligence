@@ -60,3 +60,6 @@ A passing unit suite is not evidence that a real artifact is approved, a serving
 ## Candidate training workflow
 
 Run the manual GitHub Actions workflow **KFI staging ONNX candidate training** from `development` after configuring `KFI_STAGING_DATABASE_URL`, `KFI_STAGING_API_URL` and `KFI_STAGING_ADMIN_TOKEN` secrets. The script requires explicit staging environment/write flags and will not use a generic production database URL. It trains 1X2, Over/Under 2.5 and BTTS models, writes a manifest plus ONNX files, persists candidate experiments and stages artifacts through the API. It does not approve candidates, mark calibration as passed, create serving pointers or change production traffic.
+
+
+Migration 028 adds a default-off `traffic_enabled` gate. A super-admin first selects an artifact for shadow inference, then separately enables production traffic only after matched-cohort evidence, passed calibration, at least 100 successful shadow observations, zero unavailable results, p95 latency within the configured limit, runtime parity, fallback and rollback acceptance. Disabling traffic, registry retirement and rollback return forecasts to the baseline. Neither pointer selection nor registry production state alone switches user-facing traffic.
