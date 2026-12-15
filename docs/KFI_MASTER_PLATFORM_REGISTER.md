@@ -157,7 +157,7 @@ Repository migrations currently present:
 25. `025_ai_team_alias_registry.sql`
 26. `026_coverage_operations_alerts.sql`
 
-**Release gate:** compare the deployed database against all 26 migrations (001–026). The API readiness probe checks the core commercial, model, identity and customer workflow schema; the read-only staging release audit additionally requires the persistent coverage alert state introduced in migration 026. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
+**Release gate:** compare the deployed database against all 27 migrations (001–027). The API readiness probe checks the core commercial, model, identity and customer workflow schema; the read-only staging release audit additionally requires the persistent coverage alert state introduced in migration 027. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
 ## 7. CI, deployment and operations register
 
@@ -189,11 +189,11 @@ Do not repeatedly trigger preview deployments while Vercel deployment quotas are
 ### P0 — Integration and release safety
 - [ ] Establish a single source of truth for branch and PR history.
 - [ ] Map frontend pages to API contracts and access rules.
-- [ ] Verify migrations 001–026 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
+- [ ] Verify migrations 001–027 against the connected database; `/ready` checks core commercial tables plus all customer watchlist/alert/saved-prediction tables.
 - [ ] Confirm public/premium/admin data boundaries with regression tests.
 - [ ] Reconcile README and deployment documentation with the current architecture.
 - [ ] Confirm latest CI and deployment status for exact commits.
-- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–026 migration sequence.
+- [x] Align staging deployment instructions with the sole active `development` branch and document the complete 001–027 migration sequence.
 - [x] Extend API readiness to fail closed when migration 012–015 customer workflow tables are missing; add regression coverage.
 
 ### P1 — Data and prediction reliability
@@ -358,7 +358,7 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 
 ## Finalisation correction — migration sequence
 
-The repository migration sequence has been normalised to unique, ordered versions 001–026. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers, 025 operator-approved AI team aliases and 026 persistent coverage operations alert episodes. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
+The repository migration sequence has been normalised to unique, ordered versions 001–027. Migration 027 adds indexed worker execution telemetry. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers, 025 operator-approved AI team aliases and 026 persistent coverage operations alert episodes. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
 
 The model serving pointer is currently a control-plane schema only. ONNX artifacts can be validated and staged, but no live inference adapter consumes the pointer; existing prediction serving remains unchanged until that integration is implemented and separately validated.
 
@@ -378,14 +378,14 @@ The remaining work is being delivered as one integrated programme on `developmen
 | 2. Prediction intelligence | Feature snapshots, chronological/season holdouts, market backtests, model registry, comparison evidence and serving-pointer diagnostics | Complete separate calibration cohorts, empirical uncertainty, identical-cohort comparisons, minimum sample gates and event-data validation for corners/cards. Keep live inference unchanged until adapter contracts and parity validation pass. |
 | 3. Football experience | Fixtures, Match Centre, public/premium predictions, team intelligence, performance, coverage, saved teams and alert preferences | Complete route-to-API journeys, sparse/live/postponed fixture states, multi-season context, market availability explanations, responsive accessibility and account-scoped alert delivery. |
 | 4. Commercial and administration | Authentication, plans, payment/IPN code, entitlements, admin panels, adverts, marketing, referrals, support and audit | Complete payment sandbox matrix, subscription lifecycle, advertiser billing reconciliation, admin role/action verification, customer support and marketing/referral workflows. Keep live payments disabled until approved. |
-| 5. Production operations | CI, fixture refresh, email/match-alert/subscription workers, backups, staging audit and release runbooks | Reconcile migrations 001–026, validate staging-only worker schedules and secrets, monitor execution/retries, perform backup restore rehearsal, security/licensing review and exact-release acceptance. |
+| 5. Production operations | CI, fixture refresh, email/match-alert/subscription workers, backups, staging audit and release runbooks | Reconcile migrations 001–027, validate staging-only worker schedules and secrets, monitor execution/retries, perform backup restore rehearsal, security/licensing review and exact-release acceptance. |
 
 ### Changes included in this finalisation pass
 
 - Migration 026 is now included in the staging and deployment migration inventories.
 - The read-only staging release audit now requires `kfi_coverage_alert_state` and reports total alert episodes, active critical/warning alerts, latest observation and notification queue timestamps.
 - The audit explicitly warns that zero active alerts does not establish provider health without recent provider-run and coverage evidence.
-- The master register, README and deployment runbooks now reference the current 001–026 migration sequence.
+- The master register, README and deployment runbooks now reference the current 001–027 migration sequence.
 
 ### Completion policy
 
