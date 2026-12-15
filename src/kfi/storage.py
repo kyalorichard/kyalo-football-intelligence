@@ -239,7 +239,13 @@ def _merge_fixture_frames(old, incoming):
 
 
 def _save_fixture_rows_postgres_once(incoming):
-    """Persist a fixture subset in one atomic transaction."""
+    """Merge fixture records outside a transaction, then persist atomically.
+
+    A session-level advisory lock serializes KFI fixture writers while allowing
+    the read transaction to commit before the CPU-intensive pandas merge. This
+    prevents large historical catalogues from sitting idle in an open
+    PostgreSQL transaction long enough to hit idle_in_transaction_session_timeout.
+    """
     import psycopg
 
     incoming_records = incoming.astype(object).where(pd.notna(incoming), None).to_dict(orient="records")
@@ -248,8 +254,6 @@ def _save_fixture_rows_postgres_once(incoming):
         str(row["match_key"]) for row in incoming_records
         if row.get("match_key") not in (None, "", "nan")
     })
-    # Legacy keys used date + provider display labels. Query every reviewed
-    # alias spelling so renamed provider labels can still upgrade old rows.
     legacy_match_keys = sorted({
         key
         for row in incoming_records
@@ -259,49 +263,69 @@ def _save_fixture_rows_postgres_once(incoming):
         )
     })
 
-    with psycopg.connect(_database_url(), connect_timeout=20, application_name="kfi-fixture-ingest") as conn:
+    values = []
+    with psycopg.connect(
+        _database_url(), connect_timeout=20, application_name="kfi-fixture-ingest"
+    ) as conn:
+        # Session-level lock survives commits, protecting the read/merge/write
+        # sequence without holding an open transaction during pandas work.
         with conn.cursor() as cur:
-            cur.execute("SET LOCAL statement_timeout = '300s'")
-            # Wait longer for competing dashboard/refresh transactions before retrying.
-            cur.execute("SET LOCAL lock_timeout = '60s'")
-            cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
-            cur.execute("SELECT pg_advisory_xact_lock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
-            cur.execute("""CREATE TABLE IF NOT EXISTS kfi_fixtures (
-                record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
-            cur.execute(
-                """SELECT record_key, payload FROM kfi_fixtures
-                   WHERE record_key = ANY(%s)
-                      OR (payload->>'match_key') = ANY(%s)
-                      OR (payload->>'match_key') = ANY(%s)""",
-                (fixture_ids, match_keys, legacy_match_keys),
-            )
-            existing_rows = cur.fetchall()
+            cur.execute("SELECT pg_advisory_lock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
+        conn.commit()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '300s'")
+                cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
+                cur.execute("""CREATE TABLE IF NOT EXISTS kfi_fixtures (
+                    record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+                cur.execute(
+                    """SELECT record_key, payload FROM kfi_fixtures
+                       WHERE record_key = ANY(%s)
+                          OR (payload->>'match_key') = ANY(%s)
+                          OR (payload->>'match_key') = ANY(%s)""",
+                    (fixture_ids, match_keys, legacy_match_keys),
+                )
+                existing_rows = cur.fetchall()
+            conn.commit()
+
+            # CPU-heavy canonicalization, provenance reconciliation and JSON
+            # serialization happen with no transaction open.
             existing_record_keys = [row[0] for row in existing_rows]
             existing = pd.DataFrame([row[1] for row in existing_rows])
             merged = _merge_fixture_frames(existing, incoming)
             records = merged.astype(object).where(pd.notna(merged), None).to_dict(orient="records")
-
-            if existing_record_keys:
-                cur.execute(
-                    "DELETE FROM kfi_fixtures WHERE record_key = ANY(%s)",
-                    (existing_record_keys,),
-                )
-            values = []
             for record in records:
                 if record.get("fixture_id") is None:
                     raise ValueError("kfi_fixtures record missing fixture_id")
                 values.append((str(record["fixture_id"]), json.dumps(record, default=str)))
-            for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
-                cur.executemany(
-                    """INSERT INTO kfi_fixtures (record_key, payload, updated_at)
-                       VALUES (%s, %s::jsonb, NOW())
-                       ON CONFLICT (record_key) DO UPDATE
-                       SET payload = EXCLUDED.payload, updated_at = NOW()""",
-                    values[start:start + DB_WRITE_BATCH_SIZE],
-                )
-    return len(incoming)
 
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '300s'")
+                cur.execute("SET LOCAL lock_timeout = '60s'")
+                cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
+                if existing_record_keys:
+                    cur.execute(
+                        "DELETE FROM kfi_fixtures WHERE record_key = ANY(%s)",
+                        (existing_record_keys,),
+                    )
+                for batch_start in range(0, len(values), DB_WRITE_BATCH_SIZE):
+                    cur.executemany(
+                        """INSERT INTO kfi_fixtures (record_key, payload, updated_at)
+                           VALUES (%s, %s::jsonb, NOW())
+                           ON CONFLICT (record_key) DO UPDATE
+                           SET payload = EXCLUDED.payload, updated_at = NOW()""",
+                        values[batch_start:batch_start + DB_WRITE_BATCH_SIZE],
+                    )
+            conn.commit()
+        finally:
+            # Recover from any failed transaction before releasing the
+            # session-level lock, otherwise subsequent writers could block.
+            conn.rollback()
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_unlock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
+            conn.commit()
+    return len(incoming)
 
 def _save_fixture_rows_postgres(incoming, *, max_attempts=8):
     """Retry the entire atomic fixture transaction when PostgreSQL reports transient contention."""
