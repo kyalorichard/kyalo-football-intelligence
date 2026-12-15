@@ -2687,7 +2687,7 @@ def admin_model_monitoring(
                END
            ) AS market
            LEFT JOIN kfi_model_serving_pointers sp
-             ON sp.market=market.key AND sp.artifact_sha256=market.value->>'artifact_sha256'
+             ON sp.market=market.key AND BTRIM(sp.artifact_sha256)=market.value->>'artifact_sha256'
            LEFT JOIN kfi_model_registry sr
              ON sr.model_name=sp.model_name AND sr.model_version=sp.model_version
             AND sr.market=sp.market
@@ -5735,7 +5735,7 @@ def control_model_production_traffic(
                END
            ) AS market
            WHERE market.key=%s
-             AND market.value->>'artifact_sha256'=%s
+             AND market.value->>'artifact_sha256'=BTRIM(%s)
              AND NULLIF(p.payload->>'generated_at_utc','')::timestamptz >= NOW() - INTERVAL '30 days'""",
         (market, pointer["artifact_sha256"]),
     ).fetchone()
