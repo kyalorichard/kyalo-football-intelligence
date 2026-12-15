@@ -24,7 +24,7 @@
 - API: FastAPI in `api/`; production API URL documented as `https://kyalo-football-intelligence-1.onrender.com`.
 - Shared intelligence: `src/kfi/` contains provider, ingestion, identity, storage, model and operational code.
 - Research workspace: Streamlit in `app/`; retain separately from the commercial deployment.
-- Database: PostgreSQL/Supabase migrations `001–027` are present in the repository; deployed migration state must be verified. Migration 016 creates shared intelligence contracts; 017 links subscription terms to payment orders; 026 adds coverage alert episodes; 027 adds worker execution telemetry. Migration 016 creates the shared intelligence contracts; migration 017 links each subscription to its originating payment order.
+- Database: PostgreSQL/Supabase migrations `001–027` are present in the repository; deployed migration state must be verified. Migration 016 creates shared intelligence contracts; 017 links subscription terms to payment orders; 026 adds coverage alert episodes; 027 adds worker execution telemetry. 
 - Existing API surfaces include fixtures, competitions, coverage, overview, predictions, match intelligence, performance/backtests, premium predictions, accounts, watchlists, alerts, saved predictions, subscriptions, payments, administration, advertising, marketing, referrals and support.
 - Existing automated checks cover API compilation/tests, frontend type checking, production build and dependency audit.
 
