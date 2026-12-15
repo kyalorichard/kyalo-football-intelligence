@@ -160,3 +160,12 @@ A priority is complete only when its code, database, API, frontend, automated te
 - The admin page retains a structured list of failed panel keys and HTTP/API error details, separate from action-level errors.
 - Administrators can retry the active workspace from the failure notice. The retry re-runs only the requests associated with the selected tab and preserves the existing role-based API gates.
 - During local acceptance, deliberately deny or break one secondary endpoint and confirm the other panels remain visible, the failed endpoint is identified, and retry clears the failure after the endpoint recovers.
+
+
+## System health diagnostics acceptance
+
+- [ ] The Platform Operations Centre reports database, fixture freshness, prediction freshness, provider telemetry, worker telemetry, coverage-alert schema, authentication configuration and payment-processing state.
+- [ ] Healthy, warning, critical, unknown and intentionally disabled states remain distinct; missing telemetry must never be presented as healthy.
+- [ ] The overall status is derived from component checks and is explicitly not a production release acceptance decision.
+- [ ] Deliberately remove or withhold optional telemetry evidence and confirm the UI reports unknown rather than zero failures or healthy status.
+- [ ] Confirm payments disabled is informational and does not trigger a critical operational failure.
