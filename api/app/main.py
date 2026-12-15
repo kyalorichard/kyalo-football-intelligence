@@ -2686,7 +2686,8 @@ def admin_model_monitoring(
                    ELSE '{}'::jsonb
                END
            ) AS market
-           LEFT JOIN kfi_model_serving_pointers sp ON sp.market=market.key
+           LEFT JOIN kfi_model_serving_pointers sp
+             ON sp.market=market.key AND sp.artifact_sha256=market.value->>'artifact_sha256'
            LEFT JOIN kfi_model_registry sr
              ON sr.model_name=sp.model_name AND sr.model_version=sp.model_version
             AND sr.market=sp.market
