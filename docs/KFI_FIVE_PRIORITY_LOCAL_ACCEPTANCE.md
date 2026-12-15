@@ -63,6 +63,7 @@ These commands are provided for the final local pass; no tests are represented a
 - [ ] Migration 026 is applied locally; the coverage alert worker creates, deduplicates, changes and resolves alert episodes.
 - [ ] In-app notices are queued for active operations administrators; email is queued only with explicit email opt-in.
 - [ ] Recovery after resolution creates a new episode; repeat unchanged alerts do not spam administrators.
+- [ ] Coverage-alert, customer match-alert, email-outbox and subscription-reminder runs create records in `kfi_operation_runs` and appear in the Administrator Operations Centre after execution.
 
 Suggested worker command after migrations and a local test administrator are configured:
 
@@ -117,6 +118,7 @@ Test at desktop, tablet and narrow mobile widths.
 - [ ] All migrations 001–026 are applied in order to the dedicated staging database.
 - [ ] API `/health` and `/ready` pass against staging.
 - [ ] Fixture ingestion, prediction generation, match alerts, coverage alerts, email outbox and subscription lifecycle workers have recorded successful runs.
+- [ ] Read-only staging audit reports grouped worker run history, latest run times, durations and error summaries; missing history is treated as awaiting evidence, not healthy.
 - [ ] Retry, deduplication, failure and stale-data behaviours are reviewed.
 - [ ] The coverage alert schedule is enabled only after staging is configured, using repository variable `KFI_ENABLE_STAGING_COVERAGE_ALERTS=true` and secret `KFI_STAGING_DATABASE_URL`.
 - [ ] Email delivery uses a verified staging sender and respects channel preferences.
