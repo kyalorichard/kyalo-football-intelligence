@@ -93,6 +93,9 @@ def test_duplicate_pesapal_callback_is_acknowledged_without_reprocessing(monkeyp
             }
 
     class FakeHttpClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
         async def __aenter__(self):
             return self
 
