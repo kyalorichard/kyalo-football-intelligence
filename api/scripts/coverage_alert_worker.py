@@ -99,7 +99,7 @@ def _notify_admins(conn, admins: list[dict], alert: dict, *, recovered: bool = F
         if recovered else alert["message"]
     )[:1000]
     event_prefix = "coverage-recovered" if recovered else "coverage-alert"
-    event_key = f"{event_prefix}:{alert['alert_key']}:{alert['fingerprint']}"
+    event_key = f"{event_prefix}:{alert['alert_key']}:{alert['fingerprint']}:{alert['episode_id']}"
     queued = 0
     web_base = os.getenv("KFI_WEB_BASE_URL", "http://localhost:3000").rstrip("/")
     for admin in admins:
@@ -147,7 +147,7 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
     admins = [dict(row) for row in admins]
     current = {item["alert_key"]: item for item in build_coverage_alerts(coverage)}
     prior_rows = conn.execute(
-        """SELECT alert_key, fingerprint, severity, title, message, href, last_notified_at
+        """SELECT alert_key, fingerprint, episode_id, severity, title, message, href, last_notified_at
            FROM kfi_coverage_alert_state
            WHERE resolved_at IS NULL
            FOR UPDATE"""
@@ -172,6 +172,10 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
                VALUES (%s,%s,%s,%s,%s,%s,NOW(),NOW(),NULL,%s)
                ON CONFLICT (alert_key) DO UPDATE SET
                  fingerprint=EXCLUDED.fingerprint,
+                 episode_id=CASE
+                   WHEN kfi_coverage_alert_state.resolved_at IS NOT NULL
+                     OR kfi_coverage_alert_state.fingerprint <> EXCLUDED.fingerprint
+                   THEN gen_random_uuid() ELSE kfi_coverage_alert_state.episode_id END,
                  severity=EXCLUDED.severity,
                  title=EXCLUDED.title,
                  message=EXCLUDED.message,
@@ -187,7 +191,8 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
                      OR kfi_coverage_alert_state.fingerprint <> EXCLUDED.fingerprint
                    THEN EXCLUDED.last_notified_at
                    ELSE COALESCE(kfi_coverage_alert_state.last_notified_at,
-                                  EXCLUDED.last_notified_at) END""",
+                                  EXCLUDED.last_notified_at) END
+               RETURNING episode_id""",
             (
                 key, alert["fingerprint"], alert["severity"], alert["title"],
                 alert["message"], alert["href"],
@@ -195,13 +200,18 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
                 previous.get("last_notified_at") if previous and not is_new_version else None,
             ),
         )
+        state_row = conn.execute(
+            "SELECT episode_id FROM kfi_coverage_alert_state WHERE alert_key=%s",
+            (key,),
+        ).fetchone()
+        alert_for_episode = {**alert, "episode_id": state_row["episode_id"]}
         if should_notify:
             if previous is None:
                 opened += 1
             elif previous["fingerprint"] != alert["fingerprint"]:
                 changed += 1
             if admins:
-                queued_for_alert = _notify_admins(conn, admins, alert)
+                queued_for_alert = _notify_admins(conn, admins, alert_for_episode)
                 notified += queued_for_alert
                 if queued_for_alert:
                     conn.execute(
