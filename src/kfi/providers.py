@@ -182,11 +182,34 @@ class OpenFootballClient:
                 home, away = match.get("team1"), match.get("team2")
                 if not day or not isinstance(home, str) or not home.strip() or not isinstance(away, str) or not away.strip():
                     raise ValueError("match record is missing a valid date, team1 or team2")
-                score = match.get("score") or {}
-                if not isinstance(score, dict):
-                    raise ValueError("score field must be an object")
-                ft = score.get("ft")
-                hg, ag = (ft[0], ft[1]) if isinstance(ft, (list, tuple)) and len(ft) >= 2 else (None, None)
+                score = match.get("score")
+                hg = ag = None
+                if score is None or score == {}:
+                    # Unplayed fixtures may omit score or publish an empty object.
+                    pass
+                elif isinstance(score, dict):
+                    ft = score.get("ft")
+                    if ft is not None:
+                        if (
+                            not isinstance(ft, (list, tuple)) or len(ft) != 2
+                            or any(isinstance(value, bool) or not isinstance(value, int) or value < 0
+                                   for value in ft)
+                        ):
+                            raise ValueError("score.ft must contain exactly two non-negative integer goals")
+                        hg, ag = ft
+                elif isinstance(score, (list, tuple)):
+                    # Some current OpenFootball files use [0, 0] as an
+                    # unplayed-match placeholder. Do not misclassify it as a
+                    # completed 0-0 draw; completed scores use score.ft.
+                    if len(score) != 2 or any(
+                        isinstance(value, bool) or not isinstance(value, int) or value < 0
+                        for value in score
+                    ):
+                        raise ValueError("score array must contain exactly two non-negative integer goals")
+                    if score != [0, 0] and tuple(score) != (0, 0):
+                        hg, ag = score
+                else:
+                    raise ValueError("score must be an object, a two-goal array, or null")
                 identity = f"openfootball|{code}|{season}|{day}|{_name_key(home)}|{_name_key(away)}"
                 source_payload_hash = hashlib.sha256(
                     json.dumps(match, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
