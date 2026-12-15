@@ -2,7 +2,10 @@
 
 ## Scope delivered in this change
 
-- Adds a reusable, market-specific 1X2 ONNX adapter.
+- Adds reusable, market-specific ONNX adapters for 1X2, Over/Under 2.5 and BTTS.
+- Loads only per-market serving pointers whose artifact, registry state, calibration status and experiment status pass the governance query.
+- Runs eligible artifacts in shadow mode during forecast generation and stores model identity, artifact hash, market outputs and inference status in the prediction evidence payload.
+- Keeps the existing baseline probabilities authoritative; shadow outputs do not change public or premium prediction fields.
 - Binds model inputs to the existing `kfi_match_context@1.0.0` feature contract.
 - Enforces exact feature ordering, finite numeric inputs, tensor names/shapes,
   artifact SHA-256 integrity and the `home, draw, away` output order.
@@ -14,8 +17,7 @@
 ## Activation boundary
 
 This change does **not** activate a model or change live prediction traffic.
-The production forecast generator continues to use the existing validated
-baseline until all of the following have been completed in staging:
+The production forecast generator now executes eligible ONNX pointers in shadow mode alongside the existing validated baseline. Baseline probabilities remain authoritative; no serving traffic is switched. A production cutover remains blocked until all of the following have been completed in staging:
 
 1. A real ONNX artifact is linked to a completed experiment and approved
    registry version for the same market.
@@ -31,17 +33,14 @@ baseline until all of the following have been completed in staging:
 
 ## Environment and dependencies
 
-The adapter imports `onnxruntime` lazily. Install a compatible CPU runtime in
-the API deployment environment before staging inference tests. Do not enable
+The adapter imports `onnxruntime` lazily. Install a compatible CPU runtime in the environment that runs the forecast worker and the API deployment environment before staging inference tests. If the runtime is unavailable, the shadow result is recorded as unavailable and baseline forecasts continue. Do not enable
 `KFI_ONNX_SERVING_ENABLED` as a deployment switch: activation is deliberately
 controlled by the approved serving workflow, not an environment flag alone.
 
 ## Market rollout
 
-1. 1X2: adapter contract implemented; real artifact and staging acceptance pending.
-2. Over/Under (2.5) and BTTS: separate binary-market adapters now enforce ordered
-   two-class outputs and probability-simplex checks; real artifacts and independent
-   calibration/acceptance evidence remain pending.
+1. 1X2: adapter and shadow-pipeline integration implemented; real artifact and staging acceptance pending.
+2. Over/Under (2.5) and BTTS: separate binary adapters and shadow-pipeline integration enforce ordered two-class outputs and probability-simplex checks; real artifacts and independent calibration/acceptance evidence remain pending.
 3. Correct Score: requires a separately specified score-grid contract.
 4. Corners/cards: remain unavailable until validated event-stat labels, sufficient
    cohort sizes and out-of-time specialist evaluation pass.
@@ -49,12 +48,8 @@ controlled by the approved serving workflow, not an environment flag alone.
 ## Acceptance commands
 
 ```bash
-PYTHONPATH=src pytest -q tests/test_onnx_serving.py
+python -m unittest discover -s tests -v
 ```
 
 Run the full repository CI and staging release audit after applying the change.
-A passing unit suite is not evidence that a real artifact is approved, a serving
-pointer is active, or production inference has switched. The adapters are reusable
-inference components; the live prediction pipeline has intentionally not been wired
-to consume serving pointers until real market artifacts, feature schemas and staging
-parity evidence are accepted.
+A passing unit suite is not evidence that a real artifact is approved, a serving pointer is active, or production inference has switched. The pipeline now consumes eligible serving pointers for shadow inference only. Production cutover, live market-field replacement, browser acceptance and staging parity remain separate release gates.
