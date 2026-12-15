@@ -157,7 +157,7 @@ Repository migrations currently present:
 25. `025_ai_team_alias_registry.sql`
 26. `026_coverage_operations_alerts.sql`
 
-**Release gate:** compare the deployed database against all 27 migrations (001–027). The API readiness probe checks the core commercial, model, identity and customer workflow schema; the read-only staging release audit additionally requires the persistent coverage alert state introduced in migration 027. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
+**Release gate:** compare the deployed database against all 27 migrations (001–027). The API readiness probe checks the core commercial, model, identity and customer workflow schema; the read-only staging release audit additionally requires persistent coverage alert state from migration 026 and worker execution telemetry from migration 027. Do not assume a migration is applied because its SQL file exists. Back up first, test on staging, record applied versions, and verify schema readiness after migration. Preserve existing user, metrics and enquiry tables.
 
 ## 7. CI, deployment and operations register
 
