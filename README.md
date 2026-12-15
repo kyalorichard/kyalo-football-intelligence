@@ -40,7 +40,7 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - Calibration experiments split strictly between distinct kickoff timestamps, keeping simultaneous fixtures together and preventing timestamp overlap between calibration and later holdout samples.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
 - Multi-provider fixture/result ingestion through OpenFootball, football-data.org and the retained opt-in API-Football adapter.
-- Corners/cards count distributions using Poisson or moment-matched Negative Binomial only when at least 20 fixture-level observations are available. These are global descriptive baselines, not yet team-specific or calibrated.
+- Corners/cards count distributions using Poisson or moment-matched Negative Binomial only when at least 20 fixture-level observations are available. The specialist walk-forward evaluator now scores total corners, yellow cards and red cards from strictly prior same-competition observations where complete event labels exist, reporting MAE, RMSE and count-distribution log loss. These remain pooled descriptive baselines, not team-specific or calibrated market models.
 
 ## Multi-provider football data layer
 
