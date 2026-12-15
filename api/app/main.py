@@ -3714,15 +3714,218 @@ def admin_commercial_analytics(
         """SELECT plan,status,COUNT(*) AS total FROM kfi_subscriptions
            GROUP BY plan,status ORDER BY plan,status"""
     ).fetchall()
+    monthly_revenue = conn.execute(
+        """SELECT date_trunc('month',paid_at)::date AS month,currency,
+                  COUNT(*) AS paid_orders,SUM(amount_minor) AS revenue_minor
+           FROM kfi_payment_orders
+           WHERE status='paid' AND paid_at >= date_trunc('month',NOW()) - INTERVAL '11 months'
+           GROUP BY 1,2 ORDER BY 1,2"""
+    ).fetchall()
+    subscriptions = conn.execute(
+        """SELECT plan,status,COUNT(*) AS total FROM kfi_subscriptions
+           GROUP BY plan,status ORDER BY plan,status"""
+    ).fetchall()
     campaigns = conn.execute(
         """SELECT id,name,advertiser,status,placement,impressions,clicks,
                   CASE WHEN impressions>0 THEN ROUND(clicks::numeric/impressions*100,2) ELSE 0 END AS ctr_percent,
                   budget_minor,currency
            FROM kfi_ad_campaigns ORDER BY impressions DESC LIMIT 100"""
     ).fetchall()
-    return {"days":days,"revenue":[dict(row) for row in revenue],
-            "subscriptions":[dict(row) for row in subscriptions],
-            "campaigns":[dict(row) for row in campaigns]}
+
+    payment_outcomes = conn.execute(
+        """SELECT COUNT(*) AS total_orders,
+                  COUNT(*) FILTER (WHERE status='paid') AS successful,
+                  COUNT(*) FILTER (WHERE status='failed') AS failed,
+                  COUNT(*) FILTER (WHERE status='pending') AS pending,
+                  COUNT(*) FILTER (WHERE status NOT IN ('paid','failed','pending')) AS other
+           FROM kfi_payment_orders
+           WHERE created_at >= NOW() - INTERVAL '30 days'"""
+    ).fetchone()
+    payment_total = int(payment_outcomes["total_orders"] or 0)
+    payment_successful = int(payment_outcomes["successful"] or 0)
+    payment_failed = int(payment_outcomes["failed"] or 0)
+    payment_resolved = payment_successful + payment_failed
+
+    support = conn.execute(
+        """SELECT COUNT(*) FILTER (WHERE status IN ('open','in_progress','waiting_customer')) AS outstanding,
+                  COUNT(*) FILTER (WHERE status='open') AS open,
+                  COUNT(*) FILTER (WHERE status='in_progress') AS in_progress,
+                  COUNT(*) FILTER (WHERE status='waiting_customer') AS waiting_customer,
+                  COUNT(*) FILTER (WHERE priority IN ('high','urgent')
+                                      AND status IN ('open','in_progress','waiting_customer')) AS high_priority
+           FROM kfi_support_tickets"""
+    ).fetchone()
+
+    fixture_state = conn.execute(
+        "SELECT MAX(updated_at) AS last_updated, COUNT(*) AS total FROM kfi_fixtures"
+    ).fetchone()
+    now_row = conn.execute("SELECT NOW() AS checked_at").fetchone()
+    fixture_age_hours = (
+        max(0.0, (now_row["checked_at"] - fixture_state["last_updated"]).total_seconds() / 3600)
+        if fixture_state["last_updated"] else None
+    )
+    freshness_threshold = float(os.getenv("KFI_ADMIN_FIXTURE_FRESHNESS_HOURS", "8"))
+    fixture_freshness = {
+        "status": "unknown" if fixture_age_hours is None else (
+            "fresh" if fixture_age_hours <= freshness_threshold else "stale"
+        ),
+        "last_updated": fixture_state["last_updated"].isoformat() if fixture_state["last_updated"] else None,
+        "age_hours": round(fixture_age_hours, 2) if fixture_age_hours is not None else None,
+        "threshold_hours": freshness_threshold,
+        "fixture_count": int(fixture_state["total"] or 0),
+    }
+
+    provider_table = conn.execute(
+        "SELECT to_regclass('public.kfi_provider_runs') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    provider_runs = []
+    if provider_table:
+        provider_runs = conn.execute(
+            """SELECT DISTINCT ON (provider)
+                      provider,operation,status,started_at,finished_at,
+                      duration_ms,fixtures_returned,error_summary
+               FROM kfi_provider_runs
+               WHERE operation='fixture_catalogue'
+               ORDER BY provider,started_at DESC LIMIT 30"""
+        ).fetchall()
+
+    operation_table = conn.execute(
+        "SELECT to_regclass('public.kfi_operation_runs') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    latest_operations = []
+    if operation_table:
+        latest_operations = conn.execute(
+            """SELECT DISTINCT ON (operation) service,operation,status,started_at,
+                      finished_at,duration_ms,records_processed,error_summary
+               FROM kfi_operation_runs
+               WHERE operation ILIKE '%prediction%' OR operation ILIKE '%forecast%'
+               ORDER BY operation,started_at DESC LIMIT 20"""
+        ).fetchall()
+
+    model_rows = conn.execute(
+        """SELECT payload->>'calibration_status' AS calibration_status,
+                  COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE payload->>'settlement_status' IN ('settled','corrected')
+                                    AND payload->>'actual_1x2' IN ('Home','Draw','Away')
+                                    AND NULLIF(payload->>'p_home','') IS NOT NULL
+                                    AND NULLIF(payload->>'p_draw','') IS NOT NULL
+                                    AND NULLIF(payload->>'p_away','') IS NOT NULL) AS scored
+           FROM kfi_prediction_ledger GROUP BY 1 ORDER BY 1"""
+    ).fetchall()
+    scored_metrics = conn.execute(
+        """WITH scored AS (
+             SELECT payload->>'actual_1x2' AS actual,
+                    (payload->>'p_home')::float8 AS ph,
+                    (payload->>'p_draw')::float8 AS pd,
+                    (payload->>'p_away')::float8 AS pa
+             FROM kfi_prediction_ledger
+             WHERE payload->>'settlement_status' IN ('settled','corrected')
+               AND payload->>'actual_1x2' IN ('Home','Draw','Away')
+               AND NULLIF(payload->>'p_home','') IS NOT NULL
+               AND NULLIF(payload->>'p_draw','') IS NOT NULL
+               AND NULLIF(payload->>'p_away','') IS NOT NULL
+           )
+           SELECT COUNT(*) AS sample_size,
+                  AVG(CASE WHEN (actual='Home' AND ph>=GREATEST(pd,pa))
+                                  OR (actual='Draw' AND pd>=GREATEST(ph,pa))
+                                  OR (actual='Away' AND pa>=GREATEST(ph,pd))
+                           THEN 1.0 ELSE 0.0 END) AS accuracy,
+                  AVG(POWER(ph-CASE WHEN actual='Home' THEN 1 ELSE 0 END,2)
+                    + POWER(pd-CASE WHEN actual='Draw' THEN 1 ELSE 0 END,2)
+                    + POWER(pa-CASE WHEN actual='Away' THEN 1 ELSE 0 END,2)) AS brier
+           FROM scored"""
+    ).fetchone()
+
+    member_metrics = {
+        "available": False, "total": None, "active": None, "suspended": None,
+        "new_last_30_days": None, "registrations_daily": [], "registrations_monthly": [],
+        "note": "Supabase Auth user metrics are unavailable to this database role.",
+    }
+    # Supabase Auth is the source of truth for registrations and bans. Use a savepoint
+    # so restricted auth-schema permissions do not abort the surrounding read-only request.
+    conn.execute("SAVEPOINT admin_auth_metrics")
+    try:
+        auth_counts = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      COUNT(*) FILTER (WHERE banned_until IS NULL OR banned_until <= NOW()) AS active,
+                      COUNT(*) FILTER (WHERE banned_until > NOW()) AS suspended,
+                      COUNT(*) FILTER (WHERE created_at >= NOW()-INTERVAL '30 days') AS new_last_30_days
+               FROM auth.users"""
+        ).fetchone()
+        auth_daily = conn.execute(
+            """SELECT created_at::date AS day,COUNT(*) AS registrations
+               FROM auth.users WHERE created_at >= NOW()-(%s*INTERVAL '1 day')
+               GROUP BY 1 ORDER BY 1""", (days,),
+        ).fetchall()
+        auth_monthly = conn.execute(
+            """SELECT date_trunc('month',created_at)::date AS month,COUNT(*) AS registrations
+               FROM auth.users
+               WHERE created_at >= date_trunc('month',NOW())-INTERVAL '11 months'
+               GROUP BY 1 ORDER BY 1"""
+        ).fetchall()
+        member_metrics = {
+            "available": True, "total": int(auth_counts["total"] or 0),
+            "active": int(auth_counts["active"] or 0),
+            "suspended": int(auth_counts["suspended"] or 0),
+            "new_last_30_days": int(auth_counts["new_last_30_days"] or 0),
+            "registrations_daily": [dict(row) for row in auth_daily],
+            "registrations_monthly": [dict(row) for row in auth_monthly],
+            "note": "Counts are based on Supabase Auth users; active means not currently banned.",
+        }
+        conn.execute("RELEASE SAVEPOINT admin_auth_metrics")
+    except Exception:
+        conn.execute("ROLLBACK TO SAVEPOINT admin_auth_metrics")
+        conn.execute("RELEASE SAVEPOINT admin_auth_metrics")
+
+    return {
+        "days": days,
+        "revenue": [dict(row) for row in revenue],
+        "monthly_revenue": [dict(row) for row in monthly_revenue],
+        "subscriptions": [dict(row) for row in subscriptions],
+        "campaigns": [dict(row) for row in campaigns],
+        "members": member_metrics,
+        "payments": {
+            "window_days": 30, "total_orders": payment_total,
+            "successful": payment_successful, "failed": payment_failed,
+            "pending": int(payment_outcomes["pending"] or 0),
+            "other": int(payment_outcomes["other"] or 0),
+            "success_rate_pct": round(payment_successful / payment_resolved * 100, 2) if payment_resolved else None,
+            "failure_rate_pct": round(payment_failed / payment_resolved * 100, 2) if payment_resolved else None,
+            "resolved_orders": payment_resolved,
+            "note": "Success and failure rates use resolved paid/failed orders; pending and other states are excluded from the denominator.",
+        },
+        "fixture_freshness": fixture_freshness,
+        "provider_ingestion": {
+            "available": bool(provider_table),
+            "providers": [
+                {**dict(row), "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+                 "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None}
+                for row in provider_runs
+            ],
+            "note": "Latest recorded fixture-catalogue attempt per provider. Missing telemetry is not treated as healthy.",
+        },
+        "prediction_generation": {
+            "telemetry_available": bool(operation_table),
+            "latest_runs": [
+                {**dict(row), "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+                 "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None}
+                for row in latest_operations
+            ],
+            "latest_prediction_at": conn.execute(
+                """SELECT MAX(NULLIF(payload->>'generated_at_utc','')::timestamptz) AS latest
+                   FROM kfi_prediction_ledger"""
+            ).fetchone()["latest"],
+            "note": "Generation status uses tracked prediction/forecast operations and the latest ledger timestamp.",
+        },
+        "model_performance": {
+            "sample_size": int(scored_metrics["sample_size"] or 0),
+            "accuracy": float(scored_metrics["accuracy"]) if scored_metrics["accuracy"] is not None else None,
+            "brier_score": float(scored_metrics["brier"]) if scored_metrics["brier"] is not None else None,
+            "calibration_status_counts": [dict(row) for row in model_rows],
+            "note": "Performance is computed only from settled 1X2 records. Calibration status labels are model metadata, not proof of empirical calibration.",
+        },
+        "support": {key: int(support[key] or 0) for key in ("outstanding","open","in_progress","waiting_customer","high_priority")},
+    }
 
 
 
