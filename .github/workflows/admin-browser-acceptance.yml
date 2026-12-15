@@ -34,7 +34,6 @@ jobs:
             exit 1
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
           fi
       - uses: actions/checkout@v4
         if: steps.config.outputs.configured == 'true'
