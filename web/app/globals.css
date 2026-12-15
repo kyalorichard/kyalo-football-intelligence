@@ -597,3 +597,17 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .timezoneField{display:flex;flex-direction:column;gap:8px;color:var(--muted);font-size:12px}
 .preferenceActions button{min-height:44px}
 @media(max-width:700px){.watchlistForm{grid-template-columns:1fr}.watchlistForm button{width:100%}.watchlistItems{grid-template-columns:1fr}.preferenceActions{grid-template-columns:1fr}.preferenceActions button{width:100%}}
+
+
+/* Administrator overview: revenue, membership and operational KPI charts */
+.adminAnalyticsGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0 22px}
+.adminAnalyticsCard{min-width:0;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.adminAnalyticsCard h4{margin:0 0 14px;font:750 15px Manrope}
+.adminBarGroup{display:grid;gap:9px;margin:12px 0}
+.adminBarGroup>strong{font-size:11px;color:var(--green);letter-spacing:.04em}
+.adminBarRow{display:grid;grid-template-columns:58px minmax(45px,1fr) minmax(74px,auto);gap:9px;align-items:center;min-width:0}
+.adminBarRow small{color:var(--muted);font-size:10px;white-space:nowrap}
+.adminBarRow b{font-size:10px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.adminBarTrack{height:9px;min-width:0;overflow:hidden;border-radius:20px;background:rgba(128,150,160,.16)}
+.adminBarTrack span{display:block;height:100%;min-width:0;border-radius:20px;background:var(--green)}
+@media(max-width:760px){.adminAnalyticsGrid{grid-template-columns:1fr}.adminBarRow{grid-template-columns:52px minmax(35px,1fr) minmax(65px,auto);gap:6px}.adminBarRow b{font-size:9px}}
