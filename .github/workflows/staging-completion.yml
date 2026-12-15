@@ -31,12 +31,16 @@ jobs:
           STAGING_DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
           STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
           STAGING_ADMIN_TOKEN: ${{ secrets.KFI_STAGING_ADMIN_TOKEN }}
+          STAGING_DEPLOY_HOOK: ${{ secrets.KFI_STAGING_RENDER_DEPLOY_HOOK_URL }}
+          PREVIEW_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
         run: |
           set -euo pipefail
           missing=()
           [[ -n "$STAGING_DATABASE_URL" ]] || missing+=("KFI_STAGING_DATABASE_URL")
           [[ -n "$STAGING_API_URL" ]] || missing+=("KFI_STAGING_API_URL")
           [[ -n "$STAGING_ADMIN_TOKEN" ]] || missing+=("KFI_STAGING_ADMIN_TOKEN")
+          [[ -n "$STAGING_DEPLOY_HOOK" ]] || missing+=("KFI_STAGING_RENDER_DEPLOY_HOOK_URL")
+          [[ -n "$PREVIEW_URL" ]] || missing+=("KFI_DEV_E2E_BASE_URL")
           if (( ${#missing[@]} )); then
             printf 'Missing repository secrets: %s\n' "${missing[*]}" >&2
             exit 1
@@ -53,14 +57,55 @@ jobs:
             echo "Database URL appears to identify production; refusing to continue." >&2
             exit 1
           fi
+          [[ "$STAGING_DEPLOY_HOOK" == https://api.render.com/deploy/* ]] || { echo "Invalid Render staging deploy hook." >&2; exit 1; }
+          [[ "$PREVIEW_URL" == https://kyalo-football-intelligence-*.vercel.app ]] || { echo "Only this project's HTTPS Vercel preview is allowed." >&2; exit 1; }
+          [[ "$PREVIEW_URL" != *"football.richardkyalo.com"* ]] || { echo "Production web domain rejected." >&2; exit 1; }
           echo "staging_api=${STAGING_API_URL%/}" >> "$GITHUB_OUTPUT"
-      - name: Verify staging API health and readiness
+      - name: Deploy the staging API
+        env:
+          STAGING_DEPLOY_HOOK: ${{ secrets.KFI_STAGING_RENDER_DEPLOY_HOOK_URL }}
+        run: curl --fail --silent --show-error --request POST "$STAGING_DEPLOY_HOOK"
+      - name: Wait for staging API health
         env:
           STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+        shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --max-time 20 "$STAGING_API_URL/health"
-          curl --fail --silent --show-error --max-time 20 "$STAGING_API_URL/ready"
+          for attempt in $(seq 1 40); do
+            response="$(curl --silent --show-error --fail "$STAGING_API_URL/health" || true)"
+            if [[ -n "$response" ]] && python -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("status") == "ok" else 1)' "$response"; then
+              curl --fail --silent --show-error --max-time 20 "$STAGING_API_URL/ready"
+              exit 0
+            fi
+            echo "Waiting for staging API health ($attempt/40)..."
+            sleep 15
+          done
+          echo "Staging API did not become healthy within 10 minutes." >&2
+          exit 1
+      - name: Verify preview-origin CORS preflight
+        env:
+          STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+          PREVIEW_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          headers="$(curl --silent --show-error --dump-header - --output /dev/null --request OPTIONS "$STAGING_API_URL/v1/admin/summary" --header "Origin: $PREVIEW_URL" --header "Access-Control-Request-Method: GET" --header "Access-Control-Request-Headers: authorization,content-type,apikey")"
+          printf '%s\\n' "$headers"
+          printf '%s\\n' "$headers" | grep -i -F "access-control-allow-origin: $PREVIEW_URL" >/dev/null || { echo "Staging API CORS does not allow the configured preview origin." >&2; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install staging audit dependencies
+        run: python -m pip install -r api/requirements.txt
+      - name: Verify staging migrations and schema before writes
+        env:
+          KFI_ENVIRONMENT: staging
+          DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+          PYTHONPATH: api:.
+        run: python api/scripts/audit_staging_release.py
 
   data_refresh:
     name: Refresh staging fixtures and plan history
