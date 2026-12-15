@@ -611,3 +611,8 @@ html{scroll-padding-top:90px}body{-webkit-font-smoothing:antialiased}a,button{tr
 .adminBarTrack{height:9px;min-width:0;overflow:hidden;border-radius:20px;background:rgba(128,150,160,.16)}
 .adminBarTrack span{display:block;height:100%;min-width:0;border-radius:20px;background:var(--green)}
 @media(max-width:760px){.adminAnalyticsGrid{grid-template-columns:1fr}.adminBarRow{grid-template-columns:52px minmax(35px,1fr) minmax(65px,auto);gap:6px}.adminBarRow b{font-size:9px}}
+
+
+.adminStatus-success{color:#64d6a3;border-color:rgba(100,214,163,.35)}
+.adminStatus-partial{color:#f0c36b;border-color:rgba(240,195,107,.4)}
+.adminStatus-failed{color:#ff8585;border-color:rgba(255,133,133,.4)}
