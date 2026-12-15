@@ -9,7 +9,7 @@ This plan does not authorize a production deployment, production database migrat
 ## 1. Safe local setup
 
 1. Use a disposable local PostgreSQL database and local Supabase/test-auth configuration where needed.
-2. Apply database migrations `001` through `026` in ascending numeric order. Migration 026 creates `kfi_coverage_alert_state`.
+2. Apply database migrations `001` through `027` in ascending numeric order. Migration 026 creates `kfi_coverage_alert_state`; migration 027 creates indexed `kfi_operation_runs` telemetry used by the staging audit and administrator operations centre.
 3. Keep `PAYMENTS_ENABLED=false`; do not configure live Pesapal credentials.
 4. Keep `KFI_ENVIRONMENT=local` for local worker tests. The staging audit script intentionally refuses to run unless `KFI_ENVIRONMENT=staging`.
 5. Do not point local or staging ingestion, recovery or audit commands at production.
