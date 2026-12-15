@@ -22,6 +22,9 @@ export default defineConfig({
   use: {
     baseURL: parsedBaseURL.toString(),
     browserName: "chromium",
+    extraHTTPHeaders: process.env.KFI_DEV_VERCEL_BYPASS_SECRET
+      ? { "x-vercel-protection-bypass": process.env.KFI_DEV_VERCEL_BYPASS_SECRET }
+      : {},
     headless: true,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
