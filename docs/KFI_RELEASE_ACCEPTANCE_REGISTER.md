@@ -129,3 +129,19 @@ A separate production-safe audit is available at `api/scripts/audit_production_r
 - The workflow is manual and retains a JSON artifact for 14 days.
 
 The audit has been committed to `development`, but has **not yet been executed against the production database**. A workflow run and its artifact are required before reporting production database findings. A successful database audit is not full production acceptance; API health, browser journeys, provider freshness, security and backup restoration remain separate gates.
+
+## 7. Consolidated staging completion workflow — 2026-12-16
+
+The manual GitHub Actions workflow **KFI consolidated staging completion** (`.github/workflows/staging-completion.yml`) now runs the staging release sequence as one controlled pipeline:
+
+1. Verify isolated staging database/API/admin configuration and `/health` plus `/ready`.
+2. Refresh the staging fixture catalogue and produce a bounded OpenFootball historical-recovery plan. Historical recovery execution is an explicit workflow input and defaults to off.
+3. Generate up to 5,000 leakage-aware feature snapshots and retain feature-lineage diagnostics.
+4. Train, compare and stage ONNX candidates for 1X2, Over/Under 2.5 and BTTS, retaining model artifacts and evaluation evidence. Candidate calibration remains pending; no serving pointer or production traffic is activated.
+5. Run API, payment and subscription regression tests with `PAYMENTS_ENABLED=false`.
+6. Run administrator browser acceptance only against the configured Vercel preview origin, never the production domain.
+7. Produce a final read-only staging acceptance report containing stage outcomes.
+
+Required GitHub Actions secrets: `KFI_STAGING_DATABASE_URL`, `KFI_STAGING_API_URL`, `KFI_STAGING_ADMIN_TOKEN`, `KFI_DEV_E2E_BASE_URL`, `KFI_DEV_E2E_ADMIN_EMAIL`, and `KFI_DEV_E2E_ADMIN_PASSWORD`; set `KFI_DEV_VERCEL_BYPASS_SECRET` when preview protection is enabled. `KFI_STAGING_FOOTBALL_DATA_TOKEN` is optional when the selected provider requires it. The staging API URL must be the separate Render staging service; the browser URL must be this project's Vercel preview. Do not paste secrets into chat or commit them.
+
+The workflow does not apply SQL migrations, deploy or modify production services, enable production payments, activate model traffic, or run real-money transactions. Staging migrations 001–028 must already be applied to the isolated staging database. Payment regression tests are simulated/unit tests; Pesapal sandbox checkout and callback verification remain a separate explicit staging acceptance gate. A successful workflow is necessary evidence, not by itself a production release approval.
