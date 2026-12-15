@@ -649,11 +649,11 @@ export default function AdminPage() {
   async function transitionModel(item: any, nextState: string) {
     const reason = window.prompt(`Reason for ${nextState.replaceAll("_", " ")} transition:`)?.trim();
     if (!reason) return;
-    const calibrationStatus = nextState === "production"
-      ? window.prompt("Calibration status: enter passed or waived_with_audit. An audited waiver requires a documented reason.", item.calibration_status || "not_evaluated")?.trim()
+    const calibrationStatus = ["approved", "production"].includes(nextState)
+      ? window.prompt("Calibration status: enter passed or waived_with_audit. An audited waiver requires a documented reason.", item.calibration_status || "pending")?.trim()
       : item.calibration_status;
-    if (nextState === "production" && !["passed", "waived_with_audit"].includes(calibrationStatus || "")) {
-      setError("Production requires passed calibration or an audited waiver.");
+    if (["approved", "production"].includes(nextState) && !["passed", "waived_with_audit"].includes(calibrationStatus || "")) {
+      setError("Model approval requires passed calibration or an audited waiver before shadow activation.");
       return;
     }
     setSaving(true); setError(""); setNotice("");
