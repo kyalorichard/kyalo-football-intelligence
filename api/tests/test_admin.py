@@ -182,3 +182,45 @@ def test_super_admin_cannot_change_admin_to_unsupported_status():
     assert exc.value.status_code == 422
     assert not conn.calls
     assert not conn.committed
+
+
+@pytest.mark.parametrize(
+    "allowed_role,denied_role",
+    [
+        ("operations_admin", "support_admin"),
+        ("finance_admin", "content_admin"),
+        ("content_admin", "finance_admin"),
+        ("support_admin", "content_admin"),
+    ],
+)
+def test_scoped_admin_roles_are_isolated(allowed_role, denied_role):
+    from app.main import require_admin_roles
+
+    dependency = require_admin_roles(allowed_role)
+    allowed_user = UserContext(
+        id="00000000-0000-0000-0000-000000000021",
+        plan=allowed_role,
+    )
+    denied_user = UserContext(
+        id="00000000-0000-0000-0000-000000000022",
+        plan=denied_role,
+    )
+    assert dependency(admin=allowed_user).id == allowed_user.id
+    with pytest.raises(HTTPException) as exc:
+        dependency(admin=denied_user)
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["operations_admin", "finance_admin", "content_admin", "support_admin"],
+)
+def test_super_admin_bypasses_each_scoped_role(role):
+    from app.main import require_admin_roles
+
+    dependency = require_admin_roles(role)
+    super_user = UserContext(
+        id="00000000-0000-0000-0000-000000000023",
+        plan="super_admin",
+    )
+    assert dependency(admin=super_user).id == super_user.id
