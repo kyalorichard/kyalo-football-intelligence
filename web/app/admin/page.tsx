@@ -63,6 +63,7 @@ export default function AdminPage() {
   const [reconciliation, setReconciliation] = useState<any[]>([]);
   const [unmatchedOrders, setUnmatchedOrders] = useState(0);
   const [error, setError] = useState("");
+  const [panelFailures, setPanelFailures] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const hasLoadedSummary = useRef(false);
@@ -109,6 +110,7 @@ export default function AdminPage() {
     if (!token) return;
     if (!hasLoadedSummary.current) setLoading(true);
     setError("");
+    setPanelFailures([]);
     try {
       const cachedSummary = summaryCache.current?.token === token ? summaryCache.current.value : null;
       const summaryResponse = cachedSummary ?? await request("/v1/admin/summary");
@@ -210,9 +212,7 @@ export default function AdminPage() {
           ? [`${job.key}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
           : [];
       });
-      if (failed.length) {
-        setError(`Some administrator panels could not load. ${failed.join(" | ")}. Other available panels remain usable. Use Refresh data to retry.`);
-      }
+      setPanelFailures(failed);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the administration centre.");
     } finally {
@@ -676,6 +676,11 @@ export default function AdminPage() {
     <WorkspaceNav />
     <div className="adminHeading"><div><div className="eyebrow">PLATFORM OPERATIONS</div><h2>Administrator Control Centre</h2><p className="sectionLead">Manage subscriptions, payments, advertising campaigns and KFI services.</p></div><button className="adminRefresh" onClick={() => void load()} disabled={loading}>Refresh data</button></div>
     {error && <div className="error" role="alert">{error}</div>}
+    {panelFailures.length > 0 && <div className="error adminPanelFailures" role="status" aria-live="polite">
+      <div><strong>Some administrator panels are unavailable.</strong> Other panels remain usable. Review the affected requests below and retry after checking API permissions, deployment version and database schema.</div>
+      <ul>{panelFailures.map((failure, index) => <li key={String(index) + failure}>{failure}</li>)}</ul>
+      <button className="adminRefresh" onClick={() => void load()} disabled={loading}>Retry unavailable panels</button>
+    </div>}
     {notice && <div className="adminNotice" role="status">{notice}</div>}
     {loading ? <div className="empty"><h3>Verifying administrator access…</h3></div> : error && !summary ? <div className="empty"><h3>Administrator access unavailable</h3><p>Your account must be provisioned in the KFI administrator registry. Contact the platform owner if you believe this is an error.</p></div> :
     <>
