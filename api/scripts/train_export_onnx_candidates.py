@@ -167,7 +167,72 @@ def train_market(frame, market, minimum_train, minimum_calibration, minimum_test
         "calibration_status": "pending_manual_governance_review",
         "promotion_eligible": False,
     }
-    return model, report
+    return model, report, train, calibration, test
+
+
+def build_baseline_experiment(fixtures, market, train, calibration, test,
+                              data_hash, feature_hash):
+    """Evaluate the existing leakage-aware Poisson baseline on the identical cohorts."""
+    from src.kfi.models import predict_match
+
+    target, labels, classes = MARKETS[market]
+    history = completed_fixtures(fixtures)
+    fixture_lookup = {str(row["fixture_id"]): row.to_dict()
+                      for _, row in history.iterrows()}
+
+    def evaluate(part):
+        y_values, probability_rows = [], []
+        for _, item in part.iterrows():
+            fixture = fixture_lookup[str(item["fixture_id"])]
+            forecast = predict_match(fixture, history, None)
+            if market == "1x2":
+                probabilities = [forecast["home_win"], forecast["draw"], forecast["away_win"]]
+            elif market == "totals":
+                probabilities = [forecast["over_2_5"], forecast["under_2_5"]]
+            else:
+                probabilities = [forecast["btts_yes"], forecast["btts_no"]]
+            probability_rows.append(probabilities)
+            y_values.append(int(item[target]))
+        probs = np.asarray(probability_rows, dtype=float)
+        metrics = probability_metrics(y_values, probs, classes)
+        metrics["accuracy"] = float(np.mean(np.argmax(probs, axis=1) == np.asarray(y_values)))
+        return metrics
+
+    calibration_metrics = evaluate(calibration)
+    holdout_metrics = evaluate(test)
+    version = "baseline-poisson-v1"
+    windows = {
+        "train_start": train.date.min().isoformat(),
+        "train_end": calibration.date.max().isoformat(),
+        "calibration_start": calibration.date.min().isoformat(),
+        "calibration_end": calibration.date.max().isoformat(),
+        "test_start": test.date.min().isoformat(),
+        "test_end": test.date.max().isoformat(),
+    }
+    experiment_id = "exp-baseline-" + stable_hash({
+        "market": market, "model": "KFI_Baseline_Poisson",
+        "data_hash": data_hash, "feature_hash": feature_hash, "windows": windows,
+    })[:24]
+    return {
+        "market": market, "model_name": "KFI_Baseline_Poisson",
+        "model_version": version, "experiment_id": experiment_id,
+        "train_start": windows["train_start"], "train_end": windows["train_end"],
+        "test_start": windows["test_start"], "test_end": windows["test_end"],
+        "train_n": int(len(train) + len(calibration)), "test_n": int(len(test)),
+        "metrics": {
+            "brier_score": holdout_metrics["brier_score"],
+            "log_loss": holdout_metrics["log_loss"],
+            "ece": holdout_metrics["ece"],
+            "accuracy": holdout_metrics["accuracy"],
+            "n_test": holdout_metrics["n"],
+            "calibration": calibration_metrics,
+            "holdout": holdout_metrics,
+            "evaluation": "existing_poisson_baseline_same_chronological_cohort",
+            "promotion_eligible": False,
+        },
+        "data_snapshot_hash": data_hash, "feature_snapshot_hash": feature_hash,
+        "artifact_ref": None, "is_candidate": False,
+    }
 
 
 def export_onnx(model, market, output_path: Path):
@@ -243,23 +308,24 @@ def persist_candidates(staging_url, records):
                     feature_snapshot_hash,artifact_ref,status,promotion_eligible)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,'completed',FALSE)
                    ON CONFLICT (experiment_id) DO NOTHING""",
-                (item["experiment_id"], item["market"], MODEL_NAME, item["model_version"],
+                (item["experiment_id"], item["market"], item["model_name"], item["model_version"],
                  item["train_start"], item["train_end"], item["test_start"], item["test_end"],
                  item["train_n"], item["test_n"], json.dumps(item["metrics"]),
-                 item["data_snapshot_hash"], item["feature_snapshot_hash"],
-                 f"sha256:{item['artifact_sha256']}"),
+                 item["data_snapshot_hash"], item["feature_snapshot_hash"], item.get("artifact_ref")),
             )
+            if not item.get("is_candidate"):
+                continue
             conn.execute(
                 """INSERT INTO kfi_model_registry
                    (model_name,model_version,market,state,experiment_id,calibration_status)
                    VALUES (%s,%s,%s,'candidate',%s,'pending')
                    ON CONFLICT (model_name,model_version,market) DO NOTHING""",
-                (MODEL_NAME, item["model_version"], item["market"], item["experiment_id"]),
+                (item["model_name"], item["model_version"], item["market"], item["experiment_id"]),
             )
             existing = conn.execute(
                 """SELECT state,experiment_id FROM kfi_model_registry
                    WHERE model_name=%s AND model_version=%s AND market=%s""",
-                (MODEL_NAME, item["model_version"], item["market"]),
+                (item["model_name"], item["model_version"], item["market"]),
             ).fetchone()
             if not existing or existing["experiment_id"] != item["experiment_id"]:
                 raise RuntimeError(f"Candidate registry conflict for {item['market']}.")
@@ -267,7 +333,7 @@ def persist_candidates(staging_url, records):
                 """SELECT 1 FROM kfi_model_registry_audit
                    WHERE model_name=%s AND model_version=%s AND market=%s
                      AND new_state='candidate' AND reason=%s LIMIT 1""",
-                (MODEL_NAME, item["model_version"], item["market"],
+                (item["model_name"], item["model_version"], item["market"],
                  "Reproducible chronological ONNX candidate export; awaiting independent governance review"),
             ).fetchone()
             if not audit_exists:
@@ -341,11 +407,16 @@ def main():
 
     output_dir = Path(args.output_dir)
     records = []
+    experiment_records = []
     for market in MARKETS:
-        model, report = train_market(
+        model, report, train, calibration, test = train_market(
             frame, market, args.minimum_train_rows,
             args.minimum_calibration_rows, args.minimum_test_rows,
         )
+        baseline = build_baseline_experiment(
+            fixtures, market, train, calibration, test, data_hash, feature_hash
+        )
+        baseline["model_name"] = "KFI_Baseline_Poisson"
         version = f"v1-{data_hash[:10]}-{feature_hash[:8]}"
         artifact = export_onnx(model, market, output_dir / f"{market}.onnx")
         experiment_id = "exp-" + stable_hash({
@@ -353,8 +424,13 @@ def main():
             "data_hash": data_hash, "feature_hash": feature_hash,
             "windows": report["windows"],
         })[:24]
-        records.append({
-            "market": market, "model_version": version, "experiment_id": experiment_id,
+        holdout_metrics = report["metrics"]["test"]
+        holdout_accuracy = float(np.mean(
+            model.predict(test[list(EXPECTED_FEATURES)].astype(float)) == test[target].astype(int)
+        ))
+        candidate_record = {
+            "market": market, "model_name": MODEL_NAME, "model_version": version,
+            "experiment_id": experiment_id, "is_candidate": True,
             "train_start": report["windows"]["train_start"],
             "train_end": report["windows"]["train_end"],
             "test_start": report["windows"]["test_start"],
@@ -362,8 +438,13 @@ def main():
             "train_n": report["train_rows"], "test_n": report["test_rows"],
             "metrics": {
                 "evaluation": "chronological_train_calibration_test",
+                "brier_score": holdout_metrics["brier_score"],
+                "log_loss": holdout_metrics["log_loss"],
+                "ece": holdout_metrics["ece"],
+                "accuracy": holdout_accuracy,
+                "n_test": report["test_rows"],
                 "calibration": report["metrics"]["calibration"],
-                "holdout": report["metrics"]["test"],
+                "holdout": holdout_metrics,
                 "calibration_status": "pending_manual_governance_review",
                 "promotion_eligible": False,
                 "feature_set": FEATURE_SET, "feature_set_version": FEATURE_SET_VERSION,
@@ -371,10 +452,15 @@ def main():
             },
             "data_snapshot_hash": data_hash, "feature_snapshot_hash": feature_hash,
             "calibration_status": "pending_manual_governance_review",
-            "promotion_eligible": False, **artifact,
-        })
+            "promotion_eligible": False,
+            "artifact_ref": f"sha256:{artifact['artifact_sha256']}",
+            **artifact,
+        }
+        baseline["model_name"] = "KFI_Baseline_Poisson"
+        records.append(candidate_record)
+        experiment_records.extend([baseline, candidate_record])
 
-    persist_candidates(staging_url, records)
+    persist_candidates(staging_url, experiment_records)
     if args.stage_artifacts:
         stage_artifacts(os.environ["KFI_STAGING_API_URL"],
                         os.environ["KFI_STAGING_ADMIN_TOKEN"], records)
@@ -383,7 +469,14 @@ def main():
         "status": "candidate_artifacts_staged" if args.stage_artifacts else "candidate_artifacts_exported",
         "environment": "staging", "model_name": MODEL_NAME,
         "feature_set": FEATURE_SET, "feature_set_version": FEATURE_SET_VERSION,
-        "records": records, "production_traffic_changed": False,
+        "records": records,
+        "baseline_experiments": [
+            {"market": item["market"], "experiment_id": item["experiment_id"],
+             "model_name": item["model_name"], "model_version": item["model_version"],
+             "metrics": item["metrics"]}
+            for item in experiment_records if not item.get("is_candidate")
+        ],
+        "production_traffic_changed": False,
         "automatic_promotion": False,
     }
     path = output_dir / "manifest.json"
