@@ -279,6 +279,34 @@ def main():
             "acceptance_note": "These are aggregate staging records only. Verify transaction callbacks, entitlement transitions, role-scoped actions, consent and actual email delivery separately.",
         }
 
+        operation_runs_available = conn.execute(
+            "SELECT to_regclass('public.kfi_operation_runs') IS NOT NULL AS available"
+        ).fetchone()["available"]
+        operation_run_summary = []
+        latest_operation_runs = []
+        if operation_runs_available:
+            operation_run_summary = conn.execute(
+                """SELECT service, operation, status, COUNT(*) AS runs,
+                          MAX(started_at) AS latest_started_at,
+                          MAX(finished_at) AS latest_finished_at
+                   FROM kfi_operation_runs
+                   GROUP BY service, operation, status
+                   ORDER BY operation, status"""
+            ).fetchall()
+            latest_operation_runs = conn.execute(
+                """SELECT service, operation, status, started_at, finished_at,
+                          duration_ms, records_processed, error_summary
+                   FROM kfi_operation_runs
+                   ORDER BY started_at DESC LIMIT 50"""
+            ).fetchall()
+        report["checks"]["worker_execution_telemetry"] = {
+            "available": bool(operation_runs_available),
+            "operation_groups": [dict(row) for row in operation_run_summary],
+            "latest_runs": [dict(row) for row in latest_operation_runs],
+            "status": "records_present" if latest_operation_runs else "awaiting_first_run",
+            "acceptance_note": "A missing telemetry table or empty history means no tracked worker execution has yet been recorded; verify each scheduled job independently.",
+        }
+
     # Only core database evidence can be assessed by this read-only utility.
     # A green schema/data audit must never be represented as full release acceptance.
     core_checks = ("required_schema", "data_volume", "feature_store")
@@ -298,7 +326,7 @@ def main():
             "approved model inference adapter and safe fallback validation",
             "authentication, entitlement and administrator browser journeys",
             "payment sandbox success, pending, failure, duplicate notification and reversal tests",
-            "scheduled worker evidence and backup restore rehearsal",
+            "scheduled worker execution telemetry, delivery evidence and backup restore rehearsal",
             "security checks and explicit release decision",
         ],
     }
