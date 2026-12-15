@@ -9,6 +9,8 @@ on:
       - "web/components/AdminCommercialPanels.tsx"
       - "web/e2e/**"
       - "web/playwright.config.ts"
+      - "api/app/main.py"
+      - "api/requirements.txt"
       - ".github/workflows/admin-browser-acceptance.yml"
 
 jobs:
