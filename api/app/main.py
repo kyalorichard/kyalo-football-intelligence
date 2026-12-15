@@ -5604,10 +5604,15 @@ def control_model_production_traffic(
         raise HTTPException(status_code=422, detail="A concise traffic-control reason is required.")
 
     pointer = conn.execute(
-        """SELECT p.market, p.artifact_id, p.model_name, p.model_version,
+        """SELECT p.market AS pointer_market, p.artifact_id,
+                  p.model_name AS pointer_model_name,
+                  p.model_version AS pointer_model_version,
                   p.artifact_sha256, p.traffic_enabled,
+                  a.model_name AS artifact_model_name,
+                  a.model_version AS artifact_model_version,
+                  a.market AS artifact_market,
+                  a.experiment_id AS artifact_experiment_id,
                   a.artifact_bytes, a.input_schema, a.output_schema, a.validation_status,
-                  a.experiment_id AS artifact_experiment_id, a.market AS artifact_market,
                   r.model_name AS registry_model_name, r.model_version AS registry_model_version,
                   r.market AS registry_market, r.experiment_id AS registry_experiment_id,
                   r.state AS registry_state, r.calibration_status,
