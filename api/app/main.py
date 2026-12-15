@@ -3721,10 +3721,6 @@ def admin_commercial_analytics(
            WHERE status='paid' AND paid_at >= date_trunc('month',NOW()) - INTERVAL '11 months'
            GROUP BY 1,2 ORDER BY 1,2"""
     ).fetchall()
-    subscriptions = conn.execute(
-        """SELECT plan,status,COUNT(*) AS total FROM kfi_subscriptions
-           GROUP BY plan,status ORDER BY plan,status"""
-    ).fetchall()
     campaigns = conn.execute(
         """SELECT id,name,advertiser,status,placement,impressions,clicks,
                   CASE WHEN impressions>0 THEN ROUND(clicks::numeric/impressions*100,2) ELSE 0 END AS ctr_percent,
@@ -3795,10 +3791,16 @@ def admin_commercial_analytics(
     latest_operations = []
     if operation_table:
         latest_operations = conn.execute(
-            """SELECT DISTINCT ON (operation) service,operation,status,started_at,
-                      finished_at,duration_ms,records_processed,error_summary
-               FROM kfi_operation_runs
-               WHERE operation ILIKE '%prediction%' OR operation ILIKE '%forecast%'
+            """SELECT service,operation,status,started_at,finished_at,
+                      duration_ms,records_processed,error_summary
+               FROM (
+                 SELECT service,operation,status,started_at,finished_at,
+                        duration_ms,records_processed,error_summary,
+                        ROW_NUMBER() OVER (PARTITION BY operation ORDER BY started_at DESC) AS row_number
+                 FROM kfi_operation_runs
+                 WHERE operation ILIKE '%prediction%' OR operation ILIKE '%forecast%'
+               ) latest
+               WHERE row_number=1
                ORDER BY started_at DESC LIMIT 20"""
         ).fetchall()
 
