@@ -1,4 +1,4 @@
-import { defineConfig, test as base } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 
 const baseURL = process.env.KFI_DEV_E2E_BASE_URL?.trim();
 if (!baseURL) throw new Error("KFI_DEV_E2E_BASE_URL is required.");
@@ -30,18 +30,3 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
 });
-import { test as base } from "@playwright/test";
-
-base.beforeEach(async ({ page }) => {
-  const secret = process.env.KFI_DEV_VERCEL_BYPASS_SECRET;
-  if (!secret) return;
-  const previewOrigin = parsedBaseURL.origin;
-  // Scope the Vercel bypass header to requests for the protected preview only.
-  // Sending it globally causes CORS preflights to third-party fonts and the
-  // Render API, which do not need or accept this Vercel-specific header.
-  await page.route(`${previewOrigin}/**`, async route => {
-    const headers = { ...route.request().headers(), "x-vercel-protection-bypass": secret };
-    await route.continue({ headers });
-  });
-});
-
