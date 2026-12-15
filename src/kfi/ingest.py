@@ -315,6 +315,23 @@ def sync_fixture_catalog(days_back: int = 365, days_forward: int = 180):
                  "seasons_requested": getattr(client, "last_report", {}).get("seasons_requested"),
                  "fixture_rows": getattr(client, "last_report", {}).get("fixture_rows"),
                  "dataset_outcomes": getattr(client, "last_report", {}).get("dataset_outcomes", []),
+                 "diagnostics": json.dumps({
+                     "record_error_count": getattr(client, "last_report", {}).get("record_error_count", 0),
+                     "datasets_with_record_errors": [
+                         {
+                             "season": item.get("season"),
+                             "competition_code": item.get("competition_code"),
+                             "dataset_url": item.get("dataset_url"),
+                             "records_received": item.get("records_received", 0),
+                             "records_skipped": item.get("records_skipped", 0),
+                             "record_errors": item.get("record_errors", [])[:5],
+                         }
+                         for item in getattr(client, "last_report", {}).get("dataset_outcomes", [])
+                         if item.get("records_skipped")
+                     ][:12],
+                     "dataset_errors": getattr(client, "last_report", {}).get("errors", [])[:10],
+                     "rejected_fixture_rows": rejected_rows[:10],
+                 }, default=str)[:2400],
                  "fixtures_rejected": len(rejected_rows),
                  "rejection_reasons": sorted({item["reason"] for item in rejected_rows})}
             )
