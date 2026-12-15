@@ -5271,6 +5271,22 @@ class ModelArtifactCreate(BaseModel):
     output_schema: dict = {}
 
 
+class ModelServingActivate(BaseModel):
+    artifact_id: str
+    reason: str
+
+
+class ModelServingTrafficApproval(BaseModel):
+    enabled: bool
+    reason: str
+    comparison_id: str | None = None
+    runtime_parity_passed: bool = False
+    fallback_test_passed: bool = False
+    rollback_test_passed: bool = False
+    staging_release_id: str | None = None
+    evidence_report_sha256: str | None = None
+
+
 
 def validate_onnx_serving_contract(
     market: str,
