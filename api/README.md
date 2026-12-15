@@ -95,3 +95,10 @@ The artifact API validates the declared feature-set version, exact ordered featu
 
 
 The super-admin endpoint `POST /v1/admin/model-serving/{market}/activate` selects a validated, approved artifact for shadow inference only. The separate `POST /v1/admin/model-serving/{market}/production-traffic` endpoint enables or disables user-facing ONNX traffic. Enabling requires a production registry state, passed/audited calibration, a passing matched-cohort comparison, at least 100 successful shadow inferences in 30 days, zero unavailable results, p95 latency within `KFI_ONNX_MAX_P95_LATENCY_MS`, and explicit runtime-parity, fallback and rollback acceptance attestations. Migration 028 adds the default-off traffic gate. Registry rollback and retirement disable traffic and fall back to the baseline.
+
+
+## Production read-only readiness audit
+
+A manual GitHub Actions workflow, **KFI production read-only readiness audit**, runs `api/scripts/audit_production_readonly.py` using the existing `DATABASE_URL` repository secret. It requires `KFI_ENVIRONMENT=production` and `KFI_AUDIT_ACKNOWLEDGE_READ_ONLY=true`. The script starts a PostgreSQL READ ONLY transaction, verifies that the database confirms read-only mode, applies statement/lock timeouts and emits aggregate-only results. It does not write data, apply migrations, run workers, initiate payments or change model serving. The report is retained as a GitHub Actions artifact for 14 days.
+
+Run it manually from GitHub Actions on the `development` branch after reviewing the workflow. Do not replace `DATABASE_URL` with an unverified value. A green database audit does not establish full production readiness.
