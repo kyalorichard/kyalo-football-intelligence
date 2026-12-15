@@ -103,7 +103,12 @@ export default function AdminPage() {
       signal: options.signal ?? AbortSignal.timeout(15000),
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`${response.status} ${path}: ${body.detail ?? "Administrator request failed."}`);
+    if (!response.ok) {
+      const detail = typeof body.detail === "string"
+        ? body.detail
+        : JSON.stringify(body.detail ?? "Administrator request failed.");
+      throw new Error(`${response.status} ${path}: ${detail}`);
+    }
     return body;
   }, [api, token]);
 
@@ -585,7 +590,7 @@ export default function AdminPage() {
     }
     setSaving(true); setError(""); setNotice("");
     try {
-      const result = await request(
+      await request(
         `/v1/admin/model-serving/${encodeURIComponent(item.market)}/production-traffic`,
         { method: "POST", body: JSON.stringify(payload) },
       );
