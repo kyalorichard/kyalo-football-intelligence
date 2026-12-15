@@ -43,7 +43,7 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 - `database/migrations/027_worker_execution_telemetry.sql`
 - `database/migrations/028_model_serving_traffic_approval.sql`
 
-Verify all 28 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts; 025 is the operator-approved AI team alias registry. Do not apply these migrations to production as part of this runbook.
+Verify all 28 migrations are applied in order and confirm `/ready` returns `status: ready`. Migration 028 adds the explicit default-off production traffic gate; it is separate from shadow pointer selection. The canonical tail is 018–020 historical recovery/adjudication, 021–024 model governance and artifact/serving contracts, 025 AI team aliases, 026 coverage alert episodes, 027 worker telemetry and 028 production traffic approval. Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
 
