@@ -5692,6 +5692,15 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
     input_schema = pointer.get("input_schema")
     output_schema = pointer.get("output_schema")
     feature_names = input_schema.get("features") if isinstance(input_schema, dict) else None
+    imputation_values = input_schema.get("imputation_values") if isinstance(input_schema, dict) else None
+    try:
+        imputation_values_valid = (
+            isinstance(imputation_values, dict)
+            and set(imputation_values) == set(feature_names or [])
+            and all(math.isfinite(float(value)) for value in imputation_values.values())
+        )
+    except (TypeError, ValueError):
+        imputation_values_valid = False
     adapter_contract_supported = bool(
         expected_labels
         and isinstance(feature_names, list)
@@ -5702,12 +5711,7 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
         and str(input_schema.get("feature_set_version")) == "1.0.0"
         and input_schema.get("input_name")
         and input_schema.get("preprocessing") == "median_imputer_standard_scaler_logistic_regression"
-        and isinstance(input_schema.get("imputation_values"), dict)
-        and set(input_schema.get("imputation_values") or {}) == set(feature_names or [])
-        and all(
-            math.isfinite(float(value))
-            for value in (input_schema.get("imputation_values") or {}).values()
-        )
+        and imputation_values_valid
         and isinstance(output_schema, dict)
         and output_schema.get("output_name")
         and output_schema.get("labels") == expected_labels
