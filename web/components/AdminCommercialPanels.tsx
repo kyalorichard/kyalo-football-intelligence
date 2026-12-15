@@ -36,8 +36,14 @@ export default function AdminCommercialPanels(){
     if(["super_admin","finance_admin","operations_admin"].includes(s.role)){add("invoices","/v1/admin/advertiser-invoices");add("revenue","/v1/admin/revenue");}
     if(["super_admin","operations_admin","support_admin"].includes(s.role))add("tickets","/v1/admin/support/tickets");
     if(s.role==="super_admin"){add("admins","/v1/admin/users");add("settings","/v1/admin/settings");}
-    const values=await Promise.all(tasks),m=Object.fromEntries(keys.map((k,i)=>[k,values[i]]));
+    const results=await Promise.allSettled(tasks);
+    const m=Object.fromEntries(keys.flatMap((key,index)=>{
+      const result=results[index];
+      return result.status==="fulfilled"?[[key,result.value]]:[];
+    }));
+    const failed=keys.filter((key,index)=>results[index].status==="rejected");
     setInvoices(m.invoices?.items??[]);setRevenue(m.revenue??null);setTickets(m.tickets?.items??[]);setAdmins(m.admins?.items??[]);setSettings(m.settings?.items??[]);
+    if(failed.length) setError(`Some commercial panels could not load: ${failed.join(", ")}. Other available panels remain usable.`);
    }catch(e){setError(e instanceof Error?e.message:"Could not load commercial workspaces.");}
  },[request,token]);
  useEffect(()=>{let active=true;(async()=>{try{const {data}=await supabaseBrowser().auth.getSession();if(!data.session?.access_token){window.location.assign("/login");return;}if(active)setToken(data.session.access_token);}catch(e){if(active)setError("Sign-in is required.");}})();return()=>{active=false;};},[]);
