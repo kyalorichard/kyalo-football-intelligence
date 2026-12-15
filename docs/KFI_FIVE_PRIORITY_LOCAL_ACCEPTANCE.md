@@ -65,7 +65,7 @@ npm run build
 
 These commands are provided for the final local pass; no tests are represented as having been run by this implementation update.
 
-## 3. Priority 1 — Data intelligence
+## 4. Priority 1 — Data intelligence
 
 - [ ] Provider adapters return valid, normalized records and retain provider/source identifiers.
 - [ ] Failed, partial, empty, missing and successful dataset outcomes remain distinguishable.
@@ -76,7 +76,7 @@ These commands are provided for the final local pass; no tests are represented a
 - [ ] Migration 026 is applied locally; the coverage alert worker creates, deduplicates, changes and resolves alert episodes.
 - [ ] In-app notices are queued for active operations administrators; email is queued only with explicit email opt-in.
 - [ ] Recovery after resolution creates a new episode; repeat unchanged alerts do not spam administrators.
-- [ ] Coverage-alert, customer match-alert, email-outbox and subscription-reminder runs create records in `kfi_operation_runs` and appear in the Administrator Operations Centre after execution.
+- [ ] Prediction generation, fixture refresh, coverage-alert, customer match-alert, email-outbox and subscription-reminder runs create records in `kfi_operation_runs` and appear in the Administrator Operations Centre after execution.
 
 Suggested worker command after migrations and a local test administrator are configured:
 
@@ -85,7 +85,7 @@ KFI_ENVIRONMENT=local DATABASE_URL="$KFI_LOCAL_DATABASE_URL" \
   PYTHONPATH=api python api/scripts/coverage_alert_worker.py
 ```
 
-## 4. Priority 2 — Prediction intelligence
+## 5. Priority 2 — Prediction intelligence
 
 - [ ] Feature snapshots use only information available before kickoff; simultaneous kickoff times remain in the same evaluation split.
 - [ ] Each experiment records market, cohort, feature version, training window, calibration window and holdout window.
@@ -96,7 +96,7 @@ KFI_ENVIRONMENT=local DATABASE_URL="$KFI_LOCAL_DATABASE_URL" \
 - [ ] ONNX artifact hashes, input/output names, shapes, feature ordering, preprocessing and runtime parity are validated before any serving change.
 - [ ] Model promotion and live inference remain disabled unless separately approved.
 
-## 5. Priority 3 — Football experience
+## 6. Priority 3 — Football experience
 
 Test at desktop, tablet and narrow mobile widths.
 
@@ -112,7 +112,7 @@ Test at desktop, tablet and narrow mobile widths.
 - [ ] Alert preferences, channel opt-ins and quiet hours are respected by the worker.
 - [ ] Keyboard navigation, visible focus, labels, contrast and responsive tables/cards are reviewed.
 
-## 6. Priority 4 — Commercial and administrator operations
+## 7. Priority 4 — Commercial and administrator operations
 
 - [ ] Signup, email confirmation, login, logout, expiry and password recovery work on the intended domain.
 - [ ] Free and paid service entitlements are enforced by the API, not only hidden in the UI.
@@ -126,7 +126,7 @@ Test at desktop, tablet and narrow mobile widths.
 - [ ] Customer support ticket and reply workflows work for both customer and authorised administrator.
 - [ ] No live payment activation occurs during local acceptance.
 
-## 7. Priority 5 — Production operations and release readiness
+## 8. Priority 5 — Production operations and release readiness
 
 - [ ] All migrations 001–027 are applied in order to the dedicated staging database.
 - [ ] API `/health` and `/ready` pass against staging.
@@ -149,6 +149,6 @@ KFI_ENVIRONMENT=staging DATABASE_URL="$KFI_STAGING_DATABASE_URL" \
 
 The audit reports schema, data depth, feature snapshots, experiments, model serving metadata, AI event records, payment configuration, coverage alert episodes and aggregate commercial/notification states. It does not verify browser journeys, real provider availability, payment sandbox success, email delivery, security or backup restoration. A green database audit is not production acceptance.
 
-## 8. Final release decision
+## 9. Final release decision
 
 A priority is complete only when its code, database, API, frontend, automated tests and operational evidence agree. Mark each checklist item with the exact staging commit/run evidence. Do not mark the platform production-ready solely because the repository builds or CI passes.
