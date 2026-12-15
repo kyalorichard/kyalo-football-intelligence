@@ -14,7 +14,20 @@ This plan does not authorize a production deployment, production database migrat
 4. Keep `KFI_ENVIRONMENT=local` for local worker tests. The staging audit script intentionally refuses to run unless `KFI_ENVIRONMENT=staging`.
 5. Do not point local or staging ingestion, recovery or audit commands at production.
 
-## 2. Automated checks
+## 2. Administrator overview analytics acceptance
+
+Using a staging database with synthetic/test data only, verify the administrator overview:
+
+- Daily and monthly revenue are grouped by currency; confirm KES, USD and ETB are never summed together and months with zero receipts appear as zero.
+- Supabase Auth registration totals and daily/monthly registration counts match the Auth user records; active/suspended counts reflect `banned_until`. If the API database role cannot read `auth.users`, the UI must show unavailable rather than zero.
+- Payment success/failure percentages use resolved paid/failed orders only; pending, cancelled, expired, refunded and reversed orders remain separately visible or excluded from the denominator as documented.
+- Fixture freshness shows age, threshold and unknown/stale states; provider status reflects the latest recorded attempt and never assumes an unobserved provider is healthy.
+- Prediction generation status distinguishes missing worker telemetry from a successful run; compare its latest ledger timestamp with the scheduler run history.
+- Model accuracy and multiclass Brier score use settled, scoreable 1X2 records; calibration metadata and rolling drift are labelled descriptive/review signals, not proof of calibration or automatic promotion.
+- Outstanding support counts include open, in-progress and waiting-customer tickets, with high/urgent tickets counted separately.
+- Test empty datasets, restricted Auth schema permissions, mixed currencies, failed provider runs, missing worker history and mobile layout.
+
+## 3. Automated checks
 
 ### API and worker regression suite
 
