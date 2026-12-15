@@ -35,8 +35,9 @@ The repository contains one unique, ordered migration sequence, 001–028. Apply
 | 025 | Operator-approved AI team alias registry |
 | 026 | Persistent coverage operations alert episodes |
 | 027 | Durable background-worker execution telemetry |
+| 028 | Default-off production model-serving traffic approval |
 
-The former duplicate-numbered model migrations have been replaced by canonical versions 021–024. Do not assume a database has been migrated merely because the SQL files exist. Verify each staging migration and retain the application evidence.
+The former duplicate-numbered model migrations have been replaced by canonical versions 021–024. Migration 028 separates shadow pointer activation from production traffic approval and defaults traffic to off. Do not assume a database has been migrated merely because the SQL files exist. Verify each staging migration and retain the application evidence.
 
 ## 3.1 ML integration update — 2026-12-16
 
