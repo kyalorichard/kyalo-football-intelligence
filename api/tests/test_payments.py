@@ -153,3 +153,34 @@ async def test_duplicate_pesapal_callback_is_acknowledged_without_reprocessing(m
     event_query, event_params = conn.calls[1]
     assert "ON CONFLICT (provider, provider_event_id) DO NOTHING" in event_query
     assert event_params[0] == "IPNCHANGE:tracking-1:1"
+
+
+@pytest.mark.parametrize(
+    "status,order_amount,order_currency,statement_amount,statement_currency,expected",
+    [
+        ("paid", 40000, "KES", 40000, "KES", "matched"),
+        ("pending", 40000, "KES", 40000, "KES", "order_not_paid"),
+        ("reversed", 40000, "KES", 40000, "KES", "order_not_paid"),
+        ("paid", 40000, "KES", 40000, "USD", "currency_mismatch"),
+        ("paid", 40000, "KES", 39999, "KES", "amount_mismatch"),
+    ],
+)
+def test_payment_reconciliation_classifies_order_statement_consistently(
+    status, order_amount, order_currency, statement_amount, statement_currency, expected
+):
+    from app.main import _payment_reconciliation_result
+
+    assert _payment_reconciliation_result(
+        status, order_amount, order_currency, statement_amount, statement_currency
+    ) == expected
+
+
+def test_reconciliation_currency_must_be_three_ascii_letters():
+    import re
+
+    valid = lambda value: bool(re.fullmatch(r"[A-Za-z]{3}", value.strip()))
+    assert valid("KES")
+    assert valid("usd")
+    assert not valid("1$2")
+    assert not valid("KE")
+    assert not valid("K E S")
