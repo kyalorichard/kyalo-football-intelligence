@@ -1,0 +1,139 @@
+# KFI five-priority local and staging acceptance plan
+
+**Branch:** `development`  
+**Prepared:** 2026-12-15  
+**Purpose:** One consolidated verification pass across data intelligence, prediction intelligence, football experience, commercial administration and production operations.
+
+This plan does not authorize a production deployment, production database migration, live payment activation or model inference activation. Do not put production credentials in local shells, test fixtures or chat.
+
+## 1. Safe local setup
+
+1. Use a disposable local PostgreSQL database and local Supabase/test-auth configuration where needed.
+2. Apply database migrations `001` through `026` in ascending numeric order. Migration 026 creates `kfi_coverage_alert_state`.
+3. Keep `PAYMENTS_ENABLED=false`; do not configure live Pesapal credentials.
+4. Keep `KFI_ENVIRONMENT=local` for local worker tests. The staging audit script intentionally refuses to run unless `KFI_ENVIRONMENT=staging`.
+5. Do not point local or staging ingestion, recovery or audit commands at production.
+
+## 2. Automated checks
+
+### API and worker regression suite
+
+From the repository root:
+
+```bash
+python -m pip install -r api/requirements-dev.txt
+python -m compileall -q api/app api/scripts
+PYTHONPATH=api pytest -q api/tests
+```
+
+Targeted coverage operations checks:
+
+```bash
+PYTHONPATH=api pytest -q api/tests/test_coverage.py api/tests/test_coverage_alert_worker.py
+```
+
+### Shared model and data-engine suite
+
+```bash
+python -m pip install -r requirements.txt
+python -m compileall -q app src tests
+python -m unittest discover -s tests -v
+```
+
+### Next.js frontend
+
+From `web/`:
+
+```bash
+npm ci
+npm run lint
+npm run build
+```
+
+These commands are provided for the final local pass; no tests are represented as having been run by this implementation update.
+
+## 3. Priority 1 — Data intelligence
+
+- [ ] Provider adapters return valid, normalized records and retain provider/source identifiers.
+- [ ] Failed, partial, empty, missing and successful dataset outcomes remain distinguishable.
+- [ ] Historical recovery preview shows the intended season/competition scope before execution.
+- [ ] Resume/retry does not duplicate fixtures or skip failed datasets.
+- [ ] Expected versus represented competition-season datasets are reconciled.
+- [ ] Provider freshness is based on recorded runs and configured source SLAs, not assumed uptime.
+- [ ] Migration 026 is applied locally; the coverage alert worker creates, deduplicates, changes and resolves alert episodes.
+- [ ] In-app notices are queued for active operations administrators; email is queued only with explicit email opt-in.
+- [ ] Recovery after resolution creates a new episode; repeat unchanged alerts do not spam administrators.
+
+Suggested worker command after migrations and a local test administrator are configured:
+
+```bash
+KFI_ENVIRONMENT=local DATABASE_URL="$KFI_LOCAL_DATABASE_URL" \
+  PYTHONPATH=api python api/scripts/coverage_alert_worker.py
+```
+
+## 4. Priority 2 — Prediction intelligence
+
+- [ ] Feature snapshots use only information available before kickoff; simultaneous kickoff times remain in the same evaluation split.
+- [ ] Each experiment records market, cohort, feature version, training window, calibration window and holdout window.
+- [ ] Calibration observations are separate from final holdout observations.
+- [ ] Champion and challenger are evaluated on identical chronological observations.
+- [ ] Brier score, log loss, ECE, sample count, reliability bins and uncertainty are reviewed per market/cohort.
+- [ ] Markets without adequate labelled event statistics remain unavailable.
+- [ ] ONNX artifact hashes, input/output names, shapes, feature ordering, preprocessing and runtime parity are validated before any serving change.
+- [ ] Model promotion and live inference remain disabled unless separately approved.
+
+## 5. Priority 3 — Football experience
+
+Test at desktop, tablet and narrow mobile widths.
+
+- [ ] Homepage links and fixture/prediction summaries resolve to the correct detail pages.
+- [ ] Fixture filters combine correctly across country, competition, season, date and status.
+- [ ] Pagination, page-size changes, clear filters, zero-result and API-error states work.
+- [ ] Match Centre works for upcoming, completed, live, postponed and sparse-data fixtures.
+- [ ] Form, standings and head-to-head context respect competition/season scope and kickoff chronology.
+- [ ] Missing lineups, xG, shots, corners or cards are shown as unavailable, never silently as zero.
+- [ ] Public prediction fields remain restricted to the public contract.
+- [ ] Premium prediction markets respect server-side entitlements and show unavailable markets clearly.
+- [ ] Saved teams, competitions and predictions persist to the signed-in owner.
+- [ ] Alert preferences, channel opt-ins and quiet hours are respected by the worker.
+- [ ] Keyboard navigation, visible focus, labels, contrast and responsive tables/cards are reviewed.
+
+## 6. Priority 4 — Commercial and administrator operations
+
+- [ ] Signup, email confirmation, login, logout, expiry and password recovery work on the intended domain.
+- [ ] Free and paid service entitlements are enforced by the API, not only hidden in the UI.
+- [ ] Pesapal sandbox initiation, success, pending, failure, duplicate IPN, delayed IPN and status lookup are reconciled.
+- [ ] Payment amount, currency, merchant reference and provider transaction ID are checked server-side.
+- [ ] Subscription activation, expiry, cancellation, renewal and refund review produce correct entitlements and audit events.
+- [ ] Administrator role matrix is verified for read, create, update, approve and restricted actions.
+- [ ] Advert campaigns respect placement, start/end times, impression/click idempotency and invoice reconciliation.
+- [ ] Marketing requires consent; unsubscribe tokens are one-time/expiry checked.
+- [ ] Referral qualification and reward fulfilment are audited.
+- [ ] Customer support ticket and reply workflows work for both customer and authorised administrator.
+- [ ] No live payment activation occurs during local acceptance.
+
+## 7. Priority 5 — Production operations and release readiness
+
+- [ ] All migrations 001–026 are applied in order to the dedicated staging database.
+- [ ] API `/health` and `/ready` pass against staging.
+- [ ] Fixture ingestion, prediction generation, match alerts, coverage alerts, email outbox and subscription lifecycle workers have recorded successful runs.
+- [ ] Retry, deduplication, failure and stale-data behaviours are reviewed.
+- [ ] The coverage alert schedule is enabled only after staging is configured, using repository variable `KFI_ENABLE_STAGING_COVERAGE_ALERTS=true` and secret `KFI_STAGING_DATABASE_URL`.
+- [ ] Email delivery uses a verified staging sender and respects channel preferences.
+- [ ] Database backup artifacts, retention and a restore rehearsal are evidenced.
+- [ ] Security, access control, secrets, CORS, dependency and provider licensing reviews are completed.
+- [ ] Rollback steps and an incident owner are documented.
+- [ ] The exact release candidate has passing CI and a signed staging acceptance decision.
+
+Read-only staging database audit:
+
+```bash
+KFI_ENVIRONMENT=staging DATABASE_URL="$KFI_STAGING_DATABASE_URL" \
+  PYTHONPATH=api:. python api/scripts/audit_staging_release.py
+```
+
+The audit reports schema, data depth, feature snapshots, experiments, model serving metadata, AI event records, payment configuration, coverage alert episodes and aggregate commercial/notification states. It does not verify browser journeys, real provider availability, payment sandbox success, email delivery, security or backup restoration. A green database audit is not production acceptance.
+
+## 8. Final release decision
+
+A priority is complete only when its code, database, API, frontend, automated tests and operational evidence agree. Mark each checklist item with the exact staging commit/run evidence. Do not mark the platform production-ready solely because the repository builds or CI passes.
