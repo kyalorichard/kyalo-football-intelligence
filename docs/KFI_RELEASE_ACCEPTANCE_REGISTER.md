@@ -1,7 +1,7 @@
 # KFI consolidated release acceptance register
 
 **Branch:** `development`  
-**Assessment date:** 2026-12-14  
+**Assessment date:** 2026-12-16  
 **Purpose:** one release-control view separating repository implementation from production evidence.
 
 This register is intentionally conservative. A route, migration, workflow or UI in GitHub is evidence of implementation only; it is not proof that a database migration has been applied, a worker has run, a provider has returned data, or a deployment is healthy.
@@ -18,8 +18,8 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 | Historical recovery | Bounded preview, explicit staging-only execution, persistent campaigns, dataset checkpoints and structured outcomes implemented | Apply migrations 018–019 to staging, preview the plan, then execute only against a verified staging database. No historical recovery is claimed complete. |
 | Fixture identity and result governance | Conflict evidence and append-only, auditable result adjudications implemented | Apply migration 020 before using the adjudication controls. Adjudications do not rewrite provider payloads or historical predictions. |
 | Feature snapshots | Deterministic, kickoff-aware generation, idempotent persistence, feature missingness diagnostics, source timestamp availability reporting and reproducible experiment persistence implemented | Source publication/retrieval times are available only when providers supply them. Staging snapshots and experiment manifests have not yet been generated. |
-| Market evaluation | Research-only chronological specialist evaluation for 1X2, totals, BTTS, Double Chance and Correct Score implemented | Calibration, common holdout comparison across all candidate families and production promotion evidence remain separate gates. Corners/cards require validated event data. |
-| Model governance | Registry lifecycle, comparison evidence, audit trail, ONNX validation/intake and serving-pointer schema implemented | Live ONNX inference remains intentionally disconnected: no validated model artifact with an agreed feature/output contract has been accepted, and the serving pointer is not consumed by forecast generation. Existing baseline serving remains unchanged. |
+| Market evaluation | Research-only chronological specialist evaluation for 1X2, totals, BTTS, Double Chance and Correct Score implemented; scheduled ML cycle now also records a disjoint train/calibration/final-test evaluation for 1X2, Over 2.5 and BTTS Yes, with raw versus calibrated Brier/log-loss/ECE diagnostics and fail-closed handling | Latest development quality checks pass. Actual fixture-catalogue evaluation, common holdout comparison across all candidate families and production promotion evidence remain separate gates. Corners/cards require validated event data. |
+| Model governance | Registry lifecycle, comparison evidence, audit trail, ONNX validation/intake and serving-pointer schema implemented; scheduled research reports persist both chronological experiment and three-window calibration records | Live ONNX inference remains intentionally disconnected: no validated model artifact with an agreed feature/output contract has been accepted, and the serving pointer is not consumed by forecast generation. No real-data candidate has been independently accepted. Existing baseline serving remains unchanged. |
 | GPT match intelligence | Opt-in allowlisted RSS/Atom ingestion, publication/retrieval/extraction lineage, strict structured extraction, prompt-injection guard, prompt/model versioning, successful-result cache, token/latency/source-link diagnostics, exact canonical team identity matching, administrator entity review queue with audited canonical alias mapping, and read-only Match Centre panel implemented | Configure only approved feeds and credentials; complete the measured extraction evaluation set and review conflict cases; verify migration 025, scheduled execution and browser journeys in staging. No feed is enabled by default, no LLM runs on Match Centre page load, and extracted events never change statistical forecasts. |
 | Monitoring and backup | Workflow definitions exist for refresh, commercial workers and PostgreSQL backup | Secrets, AWS OIDC role, bucket, provider credentials and successful run/restore evidence must be verified in the target account. |
 
@@ -37,6 +37,16 @@ The repository contains one unique, ordered migration sequence, 001–027. Apply
 | 027 | Durable background-worker execution telemetry |
 
 The former duplicate-numbered model migrations have been replaced by canonical versions 021–024. Do not assume a database has been migrated merely because the SQL files exist. Verify each staging migration and retain the application evidence.
+
+## 3.1 ML integration update — 2026-12-16
+
+- Scheduled research now invokes `evaluate_market_three_way_calibration` whenever `KFI_ML_RESEARCH_ENABLED=true`.
+- The evaluator uses non-overlapping chronological training, calibration and untouched final-test windows, preserving complete date cohorts.
+- Platt calibration is fitted only on the middle window; final-test diagnostics compare raw and calibrated Brier score, log loss and ECE.
+- Both research reports are persisted as separate idempotent records in `kfi_ml_experiment_runs`.
+- Empty/insufficient data and evaluation exceptions are recorded as non-promotable outcomes. The production forecast engine and model-serving pointer are not changed.
+- Verification on commit `f80711f825ca3f2ef2370142b819361a2e63d80e`: Python compilation and model unit tests passed. Commercial checks (API tests, web dependency audit, type check and Next.js build) passed on the preceding commit `b6dcd6bc25abf30272025bd2a3b95973799c8243`; the final documentation-only commit was covered by the latest quality run.
+- No staging database migration, scheduled worker execution against live fixture data, real-data calibration result, browser acceptance or production inference activation is claimed.
 
 ## 3. Automated checks
 
