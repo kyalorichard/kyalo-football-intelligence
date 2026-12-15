@@ -21,7 +21,7 @@ REQUIRED_TABLES = (
     "kfi_ad_campaigns", "kfi_ad_events", "kfi_advertiser_invoices",
     "kfi_user_watchlist", "kfi_user_alert_preferences",
     "kfi_user_saved_predictions", "kfi_notifications", "kfi_email_outbox",
-    "kfi_ai_team_aliases",
+    "kfi_ai_team_aliases", "kfi_coverage_alert_state",
 )
 
 
@@ -216,6 +216,26 @@ def main():
             "release_gate": "keep_disabled_until_sandbox_matrix_passes",
         }
 
+        coverage_alerts = conn.execute(
+            """SELECT COUNT(*) AS total_alerts,
+                      COUNT(*) FILTER (WHERE resolved_at IS NULL) AS active_alerts,
+                      COUNT(*) FILTER (WHERE resolved_at IS NULL AND severity='critical') AS active_critical,
+                      COUNT(*) FILTER (WHERE resolved_at IS NULL AND severity='warning') AS active_warnings,
+                      MAX(last_seen_at) AS latest_observed_at,
+                      MAX(last_notified_at) AS latest_notification_queued_at
+               FROM kfi_coverage_alert_state"""
+        ).fetchone()
+        report["checks"]["coverage_operations"] = {
+            "total_alert_episodes": int(coverage_alerts["total_alerts"] or 0),
+            "active_alerts": int(coverage_alerts["active_alerts"] or 0),
+            "active_critical": int(coverage_alerts["active_critical"] or 0),
+            "active_warnings": int(coverage_alerts["active_warnings"] or 0),
+            "latest_observed_at": coverage_alerts["latest_observed_at"],
+            "latest_notification_queued_at": coverage_alerts["latest_notification_queued_at"],
+            "status": "alerts_require_review" if int(coverage_alerts["active_alerts"] or 0) else "no_active_alerts",
+            "acceptance_note": "A zero-alert state is not proof of provider health unless recent provider runs and coverage evidence are also present.",
+        }
+
     # Only core database evidence can be assessed by this read-only utility.
     # A green schema/data audit must never be represented as full release acceptance.
     core_checks = ("required_schema", "data_volume", "feature_store")
@@ -228,6 +248,7 @@ def main():
         "reason": "This database-only audit cannot verify browser journeys, provider freshness, scheduled workers, security testing, payment sandbox transactions, or backup restoration.",
         "required_external_gates": [
             "provider refresh and measured competition-season coverage",
+            "coverage operations alert episodes and administrator notification queue review",
             "historical recovery execution and checkpoint verification",
             "feature snapshot and market experiment evidence review",
             "GPT feed execution, extraction evaluation and entity-conflict review",
