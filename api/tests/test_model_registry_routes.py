@@ -244,3 +244,14 @@ def test_model_serving_diagnostics_reports_shadow_readiness_only_for_supported_c
     assert result["shadow_inference_ready"] is True
     assert result["production_traffic_routed"] is False
 
+def test_cors_allows_only_scoped_kfi_vercel_preview_origins():
+    import re
+    from app.main import app
+    from starlette.middleware.cors import CORSMiddleware
+
+    middleware = next(item for item in app.user_middleware if item.cls is CORSMiddleware)
+    pattern = middleware.kwargs["allow_origin_regex"]
+    assert re.fullmatch(pattern, "https://kyalo-football-intelligence-atsq6llkj.vercel.app")
+    assert not re.fullmatch(pattern, "https://unrelated-project.vercel.app")
+    assert not re.fullmatch(pattern, "http://kyalo-football-intelligence-preview.vercel.app")
+
