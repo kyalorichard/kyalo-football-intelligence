@@ -203,9 +203,14 @@ export default function AdminPage() {
         applyPanel(job.key, value);
         return job.key;
       }));
-      const failed = jobs.filter((_, index) => settled[index].status === "rejected").map(job => job.key);
+      const failed = jobs.flatMap((job, index) => {
+        const result = settled[index];
+        return result.status === "rejected"
+          ? [`${job.key}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
+          : [];
+      });
       if (failed.length) {
-        setError(`Some administrator panels could not load: ${failed.join(", ")}. Other available panels remain usable. Use Refresh data to retry.`);
+        setError(`Some administrator panels could not load. ${failed.join(" | ")}. Other available panels remain usable. Use Refresh data to retry.`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the administration centre.");
