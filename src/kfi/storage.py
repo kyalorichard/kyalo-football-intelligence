@@ -635,3 +635,47 @@ def check_database_connection():
             "configured": True, "connected": False,
             "message": f"{type(exc).__name__}: {exc}"
         }
+
+def load_active_serving_artifacts(markets=None):
+    """Load only governed, calibrated per-market ONNX pointers for shadow inference.
+
+    This is intentionally database-only: a missing database or schema never
+    falls back to a local artifact or changes the existing prediction engine.
+    """
+    global _LAST_DATABASE_ERROR
+    url = _database_url()
+    if not url:
+        return {}
+    requested = list(markets or ("1x2", "totals", "btts"))
+    if not requested:
+        return {}
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(url, connect_timeout=8, row_factory=dict_row) as conn:
+            rows = conn.execute(
+                """SELECT p.market, p.model_name, p.model_version, p.artifact_sha256,
+                          a.artifact_bytes, a.input_schema, a.output_schema,
+                          a.validation_status, r.state AS registry_state,
+                          r.calibration_status, e.status AS experiment_status,
+                          a.artifact_id
+                   FROM kfi_model_serving_pointers p
+                   JOIN kfi_model_artifacts a ON a.artifact_id = p.artifact_id
+                   JOIN kfi_model_registry r
+                     ON r.model_name = p.model_name
+                    AND r.model_version = p.model_version
+                    AND r.market = p.market
+                   JOIN kfi_model_experiments e ON e.experiment_id = a.experiment_id
+                   WHERE p.market = ANY(%s)
+                     AND a.validation_status = 'validated'
+                     AND r.state IN ('approved', 'production')
+                     AND r.calibration_status IN ('passed', 'waived_with_audit')
+                     AND e.status = 'completed'""",
+                (requested,),
+            ).fetchall()
+        _LAST_DATABASE_ERROR = None
+        return {str(row["market"]).lower(): dict(row) for row in rows}
+    except Exception as exc:
+        _LAST_DATABASE_ERROR = f"{type(exc).__name__}: {exc}"
+        return {}
+
