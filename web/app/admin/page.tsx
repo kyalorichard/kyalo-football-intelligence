@@ -770,6 +770,16 @@ export default function AdminPage() {
       {tab==="operations" && <section className="adminPanel">
         <div className="adminPanelHead"><div><h3>Platform Operations Centre</h3><p className="sectionLead">Live read-only snapshot of the KFI API database, fixture catalogue, prediction ledger and configured integrations.</p></div><button className="adminRefresh" disabled={loading} onClick={()=>void load()}>Refresh checks</button></div>
         {!operations ? <div className="empty"><h3>Operational snapshot unavailable</h3><p>Refresh the administrator data and verify the API deployment.</p></div> : <>
+          {operations.system_health && <><h4>System health diagnostics</h4>
+          <p className="fine">Checked {operations.checked_at ? new Date(operations.checked_at).toLocaleString() : "timestamp unavailable"}. Unknown checks indicate missing evidence, not a healthy service. Disabled payment processing is informational.</p>
+          <div className="adminMetricGrid">
+            <article className="adminMetric"><small>Overall operational status</small><strong>{String(operations.system_health.status ?? "unknown").toUpperCase()}</strong></article>
+            {Object.entries(operations.system_health.counts ?? {}).map(([key,value])=><article className="adminMetric" key={key}><small>{key.replaceAll("_"," ")}</small><strong>{Number(value ?? 0).toLocaleString()}</strong></article>)}
+          </div>
+          <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Component</th><th>Status</th><th>Diagnostic</th></tr></thead><tbody>
+            {(operations.system_health.checks ?? []).map((check:any)=><tr key={check.key}><td>{check.label}</td><td><strong>{String(check.status).replaceAll("_"," ")}</strong></td><td>{check.detail}</td></tr>)}
+          </tbody></table></div>
+          <p className="fine">{operations.system_health.note}</p></>}
           <div className="adminMetricGrid">
             <article className="adminMetric"><small>Database</small><strong>{operations.database?.status === "ok" ? "Connected" : "Unavailable"}</strong><small>{operations.database?.postgres_version ?? "Version unavailable"}</small></article>
             <article className="adminMetric"><small>Fixture catalogue</small><strong>{Number(operations.fixtures?.total ?? 0).toLocaleString()}</strong><small>{Number(operations.fixtures?.upcoming ?? 0).toLocaleString()} upcoming</small></article>
