@@ -109,6 +109,9 @@ class DispatchFakeConnection:
         self.calls.append((query, params))
         return self
 
+    def fetchone(self):
+        return {"episode_id": "episode-test-001"}
+
     def fetchall(self):
         if "FROM kfi_admin_users" in self.current_query:
             return self.admins
@@ -169,6 +172,7 @@ def test_dispatch_queues_recovery_notice_when_previous_alert_disappears():
     prior = [{
         "alert_key": "provider:openfootball",
         "fingerprint": "a1b2c3",
+        "episode_id": "episode-test-001",
         "severity": "critical",
         "title": "Provider openfootball: CRITICAL health alert",
         "message": "openfootball reported failed; latest_run_failed.",
