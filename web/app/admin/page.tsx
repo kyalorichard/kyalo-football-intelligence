@@ -106,12 +106,17 @@ export default function AdminPage() {
     setLoading(true);
     setError("");
     try {
-      const s = await request("/v1/admin/summary");
-      const role = s.role as string;
-      setSummary(s);
-      const jobs: Promise<any>[] = [];
-      const keys: string[] = [];
-      const add = (key: string, path: string) => { keys.push(key); jobs.push(request(path)); };
+      const summaryResponse = await request("/v1/admin/summary");
+      const role = summaryResponse.role as string;
+      setSummary(summaryResponse);
+      // Render the administration shell as soon as the role and summary are known.
+      // Secondary workspaces continue loading independently in the background.
+      setLoading(false);
+
+      const jobs: { key: string; promise: Promise<any> }[] = [];
+      const add = (key: string, path: string) => {
+        jobs.push({ key, promise: request(path) });
+      };
       if (["super_admin", "operations_admin"].includes(role)) {
         add("operations", "/v1/admin/operations");
         add("footballIntegrity", "/v1/admin/football-integrity");
@@ -129,50 +134,69 @@ export default function AdminPage() {
       if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
       if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
       if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
-        add("campaigns", "/v1/admin/ad-campaigns"); add("services", "/v1/admin/services");
+        add("campaigns", "/v1/admin/ad-campaigns");
+        add("services", "/v1/admin/services");
         add("marketingCampaigns", "/v1/admin/marketing/campaigns");
         add("referralCodes", "/v1/admin/referrals");
       }
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("referralRedemptions", "/v1/admin/referral-redemptions");
-      if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role))
-        add("marketingAnalytics", "/v1/admin/marketing/analytics");
+      if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role)) add("marketingAnalytics", "/v1/admin/marketing/analytics");
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("analytics", "/v1/admin/analytics");
       if (["super_admin", "operations_admin", "finance_admin", "support_admin"].includes(role)) add("cancellations", "/v1/admin/cancellation-requests");
       if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("refunds", "/v1/admin/refund-requests");
       if (["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
-      const settledResults = await Promise.allSettled(jobs);
-      const mapped = Object.fromEntries(keys.flatMap((key, index) => {
-        const result = settledResults[index];
-        return result.status === "fulfilled" ? [[key, result.value]] : [];
+
+      const applyPanel = (key: string, value: any) => {
+        switch (key) {
+          case "operations": setOperations(value ? { ...value, football_integrity: undefined } : null); break;
+          case "footballIntegrity": setOperations((current: any) => current ? { ...current, football_integrity: value } : current); break;
+          case "identityReview": setIdentityReview(value); break;
+          case "fixtureAdjudications": setFixtureAdjudications(value.items ?? []); break;
+          case "aiIntelligence": setAiIntelligence(value); break;
+          case "aiEntityReview":
+            setAiEntityReview(value.items ?? []);
+            setAiEntityReviewCanonicalTeams(value.canonical_teams ?? []);
+            setAiEntityReviewConfigured(Boolean(value.configured));
+            break;
+          case "modelIntelligence": setModelIntelligence(value); break;
+          case "registeredModels": setRegisteredModels(value.items ?? []); break;
+          case "modelComparisons": setModelComparisons(value.items ?? []); break;
+          case "modelMonitoring": setModelMonitoring(value); break;
+          case "customers": setCustomers(value.items ?? []); break;
+          case "adminUsers": setAdminUsers(value.items ?? []); break;
+          case "subscriptions": setSubscriptions(value.items ?? []); break;
+          case "payments": setPayments(value.items ?? []); break;
+          case "campaigns": setCampaigns(value.items ?? []); break;
+          case "services": setServices(value.items ?? []); break;
+          case "audit": setAudit(value.items ?? []); break;
+          case "marketingCampaigns": setMarketingCampaigns(value.items ?? []); break;
+          case "referralCodes": setReferralCodes(value.items ?? []); break;
+          case "referralRedemptions": setReferralRedemptions(value.items ?? []); break;
+          case "marketingAnalytics": setMarketingAnalytics(value); break;
+          case "analytics": setAnalytics(value); break;
+          case "cancellations": setCancellations(value.items ?? []); break;
+          case "refunds": setRefunds(value.items ?? []); break;
+          case "reconciliation":
+            setReconciliation(value.items ?? []);
+            setUnmatchedOrders(value.unmatched_orders ?? 0);
+            break;
+        }
+      };
+      const settled = await Promise.allSettled(jobs.map(async job => {
+        const value = await job.promise;
+        applyPanel(job.key, value);
+        return job.key;
       }));
-      const failedPanels = keys.filter((key, index) => settledResults[index].status === "rejected");
-      setError(failedPanels.length
-        ? `Some administrator panels could not load: ${failedPanels.join(", ")}. Other available panels remain usable.`
-        : "");
-      setOperations(mapped.operations ? { ...mapped.operations, football_integrity: mapped.footballIntegrity ?? null } : null);
-      setIdentityReview(mapped.identityReview ?? null);
-      setFixtureAdjudications(mapped.fixtureAdjudications?.items ?? []);
-      setAiIntelligence(mapped.aiIntelligence ?? null);
-      setAiEntityReview(mapped.aiEntityReview?.items ?? []);
-      setAiEntityReviewCanonicalTeams(mapped.aiEntityReview?.canonical_teams ?? []);
-      setAiEntityReviewConfigured(Boolean(mapped.aiEntityReview?.configured));
-      setModelIntelligence(mapped.modelIntelligence ?? null);
-      setRegisteredModels(mapped.registeredModels?.items ?? []);
-      setModelComparisons(mapped.modelComparisons?.items ?? []);
-      setModelMonitoring(mapped.modelMonitoring ?? null);
-      setCustomers(mapped.customers?.items ?? []); setAdminUsers(mapped.adminUsers?.items ?? []); setSubscriptions(mapped.subscriptions?.items ?? []);
-      setPayments(mapped.payments?.items ?? []); setCampaigns(mapped.campaigns?.items ?? []);
-      setServices(mapped.services?.items ?? []); setAudit(mapped.audit?.items ?? []);
-      setMarketingCampaigns(mapped.marketingCampaigns?.items ?? []);
-      setReferralCodes(mapped.referralCodes?.items ?? []);
-      setReferralRedemptions(mapped.referralRedemptions?.items ?? []);
-      setMarketingAnalytics(mapped.marketingAnalytics ?? null);
-      setAnalytics(mapped.analytics ?? null); setCancellations(mapped.cancellations?.items ?? []);
-      setRefunds(mapped.refunds?.items ?? []); setReconciliation(mapped.reconciliation?.items ?? []);
-      setUnmatchedOrders(mapped.reconciliation?.unmatched_orders ?? 0);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not load the administration centre."); }
-    finally { setLoading(false); }
+      const failed = jobs.filter((_, index) => settled[index].status === "rejected").map(job => job.key);
+      if (failed.length) {
+        setError(`Some administrator panels could not load: ${failed.join(", ")}. Other available panels remain usable. Use Refresh data to retry.`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the administration centre.");
+    } finally {
+      setLoading(false);
+    }
   }, [request, token]);
 
   const updateAdjudicationDraft = (fixtureId: string, field: string, value: string) => {
