@@ -6127,7 +6127,10 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
         "shadow_inference_ready": shadow_inference_ready,
         "inference_adapter_enabled": False,
         "shadow_adapter_integrated": True,
-        "production_traffic_routed": False,
+        "traffic_enabled": bool(pointer.get("traffic_enabled", False)),
+        "production_traffic_routed": bool(
+            pointer.get("traffic_enabled") is True and pointer.get("registry_state") == "production"
+        ),
         "traffic_changed": False,
         "market": pointer.get("pointer_market"),
         "model_name": pointer.get("pointer_model_name"),
@@ -6164,6 +6167,7 @@ def model_serving_diagnostics(
                p.model_name AS pointer_model_name,
                p.model_version AS pointer_model_version,
                p.artifact_sha256,
+               p.traffic_enabled,
                a.model_name AS artifact_model_name,
                a.model_version AS artifact_model_version,
                a.market AS artifact_market,
