@@ -72,6 +72,35 @@ export default function CoveragePage() {
   const seasonsFor = (country: string, competition: string) =>
     (data?.season_coverage ?? []).filter((item) => item.country === country && item.competition === competition);
 
+  const operationalAlerts = [
+    ...(data?.provider_health ?? []).flatMap((provider) => provider.alert_reasons.map((reason) => ({
+      key: `provider:${provider.provider}:${reason}`,
+      severity: provider.alert_status === "critical" ? "critical" : "warning",
+      area: provider.provider,
+      issue: reason.replaceAll("_", " "),
+      evidence: provider.latest_error ?? (provider.age_hours !== null ? `Last run age: ${provider.age_hours}h; SLA: ${provider.freshness_sla_hours}h` : "Provider run evidence is incomplete"),
+    }))),
+    ...(data?.catalogue_coverage ?? []).filter((dataset) => ["missing", "empty", "download_failed", "parse_failed", "no_fixture_records"].includes(dataset.status)).map((dataset) => ({
+      key: `dataset:${dataset.dataset_url}`,
+      severity: ["download_failed", "parse_failed"].includes(dataset.status) ? "critical" : "warning",
+      area: `${dataset.season} · ${dataset.competition_code}`,
+      issue: dataset.status.replaceAll("_", " "),
+      evidence: dataset.error_type ?? (dataset.latest_run_fixtures === null ? "No latest-run outcome recorded" : `${dataset.latest_run_fixtures} fixtures in latest run; ${dataset.fixtures} stored with source provenance`),
+    })),
+    ...(data && data.reconciliation_quality.score_conflicts > 0 ? [{
+      key: "reconciliation:score-conflicts", severity: "warning", area: "Cross-provider reconciliation",
+      issue: "completed-score conflicts require review",
+      evidence: `${number(data.reconciliation_quality.score_conflicts)} conflicts among ${number(data.reconciliation_quality.multi_source_fixtures)} multi-source fixtures`,
+    }] : []),
+    ...(data && data.missing_data.fixtures > 0 && data.missing_data.missing_source > 0 ? [{
+      key: "quality:missing-source", severity: "warning", area: "Fixture metadata",
+      issue: "provider attribution missing",
+      evidence: `${number(data.missing_data.missing_source)} of ${number(data.missing_data.fixtures)} records lack source attribution`,
+    }] : []),
+  ];
+  const criticalAlertCount = operationalAlerts.filter((alert) => alert.severity === "critical").length;
+  const warningAlertCount = operationalAlerts.filter((alert) => alert.severity === "warning").length;
+
   return <main className="section pageSection coveragePage">
     <WorkspaceNav />
     <div className="eyebrow">DATA OPERATIONS</div>
@@ -112,6 +141,23 @@ export default function CoveragePage() {
             </tr>)}
           </tbody></table></div>}
         <p className="coverageMuted">Run totals are cumulative records in the operational telemetry table; they are not live provider availability checks. Critical indicates the latest run failed; warning indicates a partial run or stale data.</p>
+      </section>
+
+      <section className="coveragePanel">
+        <div className="coveragePanelHead"><div><div className="eyebrow">OPERATIONS ATTENTION QUEUE</div><h3>Coverage and data-quality alerts</h3></div><span className="coverageMuted">{number(operationalAlerts.length)} open signals</span></div>
+        <p className="coverageMuted">Derived from recorded provider runs, catalogue import outcomes and reconciliation diagnostics. These are dashboard alerts only; they do not imply that an external notification has been delivered.</p>
+        <div className="coverageFreshness">
+          <div><small>Critical signals</small><strong>{number(criticalAlertCount)}</strong></div>
+          <div><small>Warnings</small><strong>{number(warningAlertCount)}</strong></div>
+          <div><small>Providers reporting issues</small><strong>{number((data.provider_health ?? []).filter((provider) => provider.alert_status === "critical" || provider.alert_status === "warning").length)}</strong></div>
+          <div><small>Score conflicts</small><strong>{number(data.reconciliation_quality.score_conflicts)}</strong></div>
+        </div>
+        {operationalAlerts.length === 0 ? <p className="coverageMuted">No actionable issues are present in the currently recorded coverage diagnostics. Unknown or unrecorded provider health is not treated as healthy.</p> :
+          <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Severity</th><th>Source / dataset</th><th>Issue</th><th>Evidence</th></tr></thead><tbody>
+            {operationalAlerts.map((alert) => <tr key={alert.key}>
+              <td>{alert.severity.toUpperCase()}</td><td>{alert.area}</td><td>{alert.issue}</td><td>{alert.evidence}</td>
+            </tr>)}
+          </tbody></table></div>}
       </section>
 
       <section className="coveragePanel">
