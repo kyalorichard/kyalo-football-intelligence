@@ -24,7 +24,7 @@ jobs:
         id: config
         working-directory: .
         env:
-          KFI_DEV_E2E_BASE_URL: https://kyalo-football-intelligence-atsq6llkj.vercel.app
+          KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
           KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
           KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
           KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
@@ -58,7 +58,7 @@ jobs:
       - name: Run administrator browser acceptance
         if: steps.config.outputs.configured == 'true'
         env:
-          KFI_DEV_E2E_BASE_URL: https://kyalo-football-intelligence-atsq6llkj.vercel.app
+          KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
           KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
           KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
           KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
