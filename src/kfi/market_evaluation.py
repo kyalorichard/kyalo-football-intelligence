@@ -84,6 +84,54 @@ def _wilson_interval(successes: int, n: int, z: float = 1.96):
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
+COUNT_MARKETS = {
+    "Total corners": ("home_corners", "away_corners", "expected_corners", "corners"),
+    "Total yellow cards": ("home_yellow_cards", "away_yellow_cards", "expected_yellow_cards", "yellow_cards"),
+    "Total red cards": ("home_red_cards", "away_red_cards", "expected_red_cards", "red_cards"),
+}
+
+def _historical_stat_context(train: pd.DataFrame) -> pd.DataFrame | None:
+    """Build fixture totals from complete, strictly prior event-stat observations."""
+    if "fixture_id" not in train:
+        return None
+    context = pd.DataFrame({"fixture_id": train["fixture_id"]})
+    included = False
+    for _, (home_key, away_key, _, output_key) in COUNT_MARKETS.items():
+        if home_key not in train.columns or away_key not in train.columns:
+            continue
+        home = pd.to_numeric(train[home_key], errors="coerce")
+        away = pd.to_numeric(train[away_key], errors="coerce")
+        complete = home.notna() & away.notna()
+        context[output_key] = (home + away).where(complete)
+        included = included or bool(complete.any())
+    return context if included else None
+
+def _count_log_loss(actual: int, distribution: dict) -> float:
+    mean = max(float(distribution.get("mean") or 0.0), 1e-9)
+    if distribution.get("family") == "Negative Binomial":
+        shape = max(float(distribution.get("shape") or 0.0), 1e-9)
+        log_probability = (
+            math.lgamma(actual + shape) - math.lgamma(shape)
+            - math.lgamma(actual + 1)
+            + shape * math.log(shape / (shape + mean))
+            + actual * math.log(mean / (shape + mean))
+        )
+    else:
+        log_probability = actual * math.log(mean) - mean - math.lgamma(actual + 1)
+    return float(-log_probability)
+
+def _count_record(base, market: str, actual: int, distribution: dict):
+    predicted = max(0.0, float(distribution["mean"]))
+    return {
+        **base, "market": market, "market_type": "count",
+        "actual": int(actual), "predicted_mean": predicted,
+        "distribution_family": distribution.get("family", "Poisson"),
+        "distribution_shape": distribution.get("shape"),
+        "absolute_error": abs(predicted - actual),
+        "squared_error": (predicted - actual) ** 2,
+        "log_loss": _count_log_loss(int(actual), distribution),
+    }
+
 def walk_forward_specialist_market_backtest(
     completed: pd.DataFrame,
     max_test: int = 150,
