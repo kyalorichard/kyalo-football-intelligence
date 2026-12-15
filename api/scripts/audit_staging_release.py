@@ -192,8 +192,10 @@ def main():
         report["checks"]["model_serving"] = {
             "validated_artifact_count": artifacts,
             "serving_pointers": [dict(row) for row in pointers],
-            "live_inference_adapter": "not_enabled_by_this_audit",
+            "shadow_inference_adapter": "integrated_for_1x2_totals_btts",
+            "production_traffic_routed": False,
             "status": "review_required" if pointers or artifacts else "no_artifacts_staged",
+            "acceptance_note": "Shadow inference is integrated; inspect actual artifact contracts, inference telemetry, calibration and matched-cohort evidence. This audit never activates production traffic.",
         }
 
         ai_table = conn.execute(
