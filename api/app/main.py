@@ -4783,8 +4783,6 @@ def readiness(conn=Depends(db_connection)):
         "kfi_model_artifacts", "kfi_model_serving_audit", "kfi_model_serving_pointers",
         # Migration 025: operator-approved GPT team identity aliases.
         "kfi_ai_team_aliases",
-        # Migration 027: durable scheduled-worker execution telemetry.
-        "kfi_operation_runs",
     ]
     rows = conn.execute(
         """SELECT table_name FROM information_schema.tables
