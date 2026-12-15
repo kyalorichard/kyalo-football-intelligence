@@ -655,6 +655,7 @@ def load_active_serving_artifacts(markets=None):
         with psycopg.connect(url, connect_timeout=8, row_factory=dict_row) as conn:
             rows = conn.execute(
                 """SELECT p.market, p.model_name, p.model_version, p.artifact_sha256,
+                          p.traffic_enabled, p.traffic_enabled_by, p.traffic_enabled_at,
                           a.artifact_bytes, a.input_schema, a.output_schema,
                           a.validation_status, r.state AS registry_state,
                           r.calibration_status, e.status AS experiment_status,
