@@ -24,7 +24,7 @@
 - API: FastAPI in `api/`; production API URL documented as `https://kyalo-football-intelligence-1.onrender.com`.
 - Shared intelligence: `src/kfi/` contains provider, ingestion, identity, storage, model and operational code.
 - Research workspace: Streamlit in `app/`; retain separately from the commercial deployment.
-- Database: PostgreSQL/Supabase migrations `001–027` are present in the repository; deployed migration state must be verified. Migration 016 creates shared intelligence contracts; 017 links subscription terms to payment orders; 026 adds coverage alert episodes; 027 adds worker execution telemetry. 
+- Database: PostgreSQL/Supabase migrations `001–028` are present in the repository; deployed migration state must be verified. Migration 016 creates shared intelligence contracts; 017 links subscription terms to payment orders; 026 adds coverage alert episodes; 027 adds worker execution telemetry. 
 - Existing API surfaces include fixtures, competitions, coverage, overview, predictions, match intelligence, performance/backtests, premium predictions, accounts, watchlists, alerts, saved predictions, subscriptions, payments, administration, advertising, marketing, referrals and support.
 - Existing automated checks cover API compilation/tests, frontend type checking, production build and dependency audit.
 
@@ -35,7 +35,7 @@
 - Maintain model contracts: feature cutoff, training window, competition/season scope, model version, market, probabilities, calibration state, evidence sample and data cutoff.
 - Maintain database contracts: migration order, foreign keys, unique/idempotency keys, status transitions and retention expectations.
 - Maintain one canonical prediction response contract for public, premium and match-centre consumers. Do not let each page recompute probabilities independently.
-- Verify current database migration state against files 001–027; repository presence is not proof of deployment.
+- Verify current database migration state against files 001–028; repository presence is not proof of deployment.
 - Inventory every scheduled workflow, required secret, schedule, target environment, last successful run and alert destination.
 
 ### WP0 acceptance
@@ -170,7 +170,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 ### WP5 acceptance
 
 - [ ] All critical journeys pass on staging using production-like configuration.
-- [ ] Database migrations 001–027 are applied and verified on staging.
+- [ ] Database migrations 001–028 are applied and verified on staging.
 - [ ] API health and readiness pass.
 - [ ] CI is green for the exact candidate commit.
 - [ ] Payment sandbox tests pass for success, pending, failure, duplicate IPN and reversal; live payments remain disabled until separately approved.
@@ -289,7 +289,7 @@ M6 is complete only when all seven workstreams are integrated, critical end-to-e
 
 ## Finalisation correction — migration sequence
 
-The repository migration sequence has been normalised to unique, ordered versions 001–027. Migrations 026–027 add coverage operations alerts and durable worker execution telemetry. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers and 025 operator-approved AI team aliases. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
+The repository migration sequence has been normalised to unique, ordered versions 001–028. Migrations 026–027 add coverage operations alerts and durable worker execution telemetry. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers and 025 operator-approved AI team aliases. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
 
 The model serving pointer is consumed by the forecast worker for governed shadow inference. Shadow outputs are persisted for comparison and admin monitoring, but they do not replace baseline probabilities or route to users. Production traffic remains unchanged pending real artifact, runtime, calibration, parity, latency, fallback and rollback acceptance.
 
@@ -346,7 +346,7 @@ This update consolidates the next delivery pass across all five user priorities.
 - **Prediction intelligence:** the read-only staging audit continues to report feature-store temporal evidence, experiment cohorts, model artifact and serving-pointer state. It explicitly keeps inference traffic outside the audit and does not promote models.
 - **Football experience:** the existing route and API foundation remains the target for integrated browser acceptance; no new parallel Match Centre, fixture, prediction or watchlist implementation is introduced by this update.
 - **Commercial and administration:** the staging audit now reports aggregate subscription states, payment-order states, email-outbox states, administrator role/status counts, advertising campaign states and deferred-alert queue totals. It does not expose customer PII.
-- **Production operations:** the staging audit now requires customer alert state tables from migrations 013–014 and persistent coverage alert state from migration 026 and worker execution telemetry from migration 027. Staging documentation, API README, repository README and deployment runbook now reference migrations 001–027.
+- **Production operations:** the staging audit now requires customer alert state tables from migrations 013–014 and persistent coverage alert state from migration 026 and worker execution telemetry from migration 027. Staging documentation, API README, repository README and deployment runbook now reference migrations 001–028.
 
 ### Five-priority acceptance still required
 
