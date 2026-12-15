@@ -1,0 +1,40 @@
+name: KFI coverage operations alerts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-coverage-operations-alerts
+  cancel-in-progress: false
+
+jobs:
+  coverage-alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KFI_ENVIRONMENT: staging
+      DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+      KFI_WEB_BASE_URL: ${{ vars.KFI_WEB_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: pip install -r api/requirements.txt
+      - name: Require the dedicated staging database
+        shell: bash
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Configure KFI_STAGING_DATABASE_URL. This workflow must not use the production DATABASE_URL secret."
+            exit 1
+          fi
+      - name: Queue provider and historical coverage alerts
+        env:
+          PYTHONPATH: api
+        run: python api/scripts/coverage_alert_worker.py
