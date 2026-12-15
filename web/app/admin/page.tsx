@@ -294,6 +294,27 @@ export default function AdminPage() {
     return () => { active = false; window.clearInterval(interval); };
   }, [request, token, tab]);
 
+  useEffect(() => {
+    if (!token || tab !== "overview" || !summary?.role) return;
+    const role = summary.role;
+    if (!["super_admin", "operations_admin", "finance_admin"].includes(role)) return;
+    let active = true;
+    const refreshOverview = async () => {
+      try {
+        const analyticsResult = await request("/v1/admin/analytics");
+        if (active) setAnalytics(analyticsResult);
+        if (["super_admin", "operations_admin"].includes(role)) {
+          const monitoringResult = await request("/v1/admin/model-monitoring?window_days=30&minimum_sample=30");
+          if (active) setModelMonitoring(monitoringResult);
+        }
+      } catch {
+        // Preserve the last successful overview snapshot; manual refresh surfaces errors.
+      }
+    };
+    const interval = window.setInterval(() => void refreshOverview(), 300_000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [request, token, tab, summary?.role]);
+
   async function provisionAdminUser(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setError(""); setNotice("");
     try {
@@ -698,8 +719,13 @@ export default function AdminPage() {
           <article className="adminMetric"><small>Active accounts</small><strong>{analytics?.members?.available?Number(analytics.members.active).toLocaleString():"—"}</strong></article>
           <article className="adminMetric"><small>Suspended accounts</small><strong>{analytics?.members?.available?Number(analytics.members.suspended).toLocaleString():"—"}</strong></article>
         </div>
-        <div className="adminAnalyticsCard"><h4>Monthly member registrations</h4>
-          {(analytics?.members?.registrations_monthly??[]).length ? <div className="adminBarGroup">{(() => {const rows=analytics.members.registrations_monthly;const max=Math.max(1,...rows.map((row:any)=>Number(row.registrations??0)));return rows.map((row:any,index:number)=><div className="adminBarRow" key={index}><small>{new Date(row.month).toLocaleDateString(undefined,{month:"short",year:"2-digit"})}</small><div className="adminBarTrack"><span style={{width:`${Math.max(0,Math.min(100,Number(row.registrations??0)/max*100))}%`}}/></div><b>{Number(row.registrations??0).toLocaleString()}</b></div>);})()}</div> : <p className="empty">{analytics?.members?.note ?? "Registration history is unavailable."}</p>}
+        <div className="adminAnalyticsGrid">
+          <article className="adminAnalyticsCard"><h4>Monthly member registrations</h4>
+            {(analytics?.members?.registrations_monthly??[]).length ? <div className="adminBarGroup">{(() => {const rows=analytics.members.registrations_monthly;const max=Math.max(1,...rows.map((row:any)=>Number(row.registrations??0)));return rows.map((row:any,index:number)=><div className="adminBarRow" key={index}><small>{new Date(row.month).toLocaleDateString(undefined,{month:"short",year:"2-digit"})}</small><div className="adminBarTrack"><span style={{width:`${Math.max(0,Math.min(100,Number(row.registrations??0)/max*100))}%`}}/></div><b>{Number(row.registrations??0).toLocaleString()}</b></div>);})()}</div> : <p className="empty">{analytics?.members?.note ?? "Registration history is unavailable."}</p>}
+          </article>
+          <article className="adminAnalyticsCard"><h4>Daily member registrations</h4>
+            {(analytics?.members?.registrations_daily??[]).length ? <div className="adminBarGroup">{(() => {const rows=analytics.members.registrations_daily.slice(-14);const max=Math.max(1,...rows.map((row:any)=>Number(row.registrations??0)));return rows.map((row:any,index:number)=><div className="adminBarRow" key={index}><small>{new Date(row.day).toLocaleDateString(undefined,{day:"2-digit",month:"short"})}</small><div className="adminBarTrack"><span style={{width:`${Math.max(0,Math.min(100,Number(row.registrations??0)/max*100))}%`}}/></div><b>{Number(row.registrations??0).toLocaleString()}</b></div>);})()}</div> : <p className="empty">No registrations in this reporting window.</p>}
+          </article>
         </div>
 
         <h3>Payment performance · last 30 days</h3>
