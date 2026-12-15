@@ -65,6 +65,7 @@ export default function AdminPage() {
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const hasLoadedSummary = useRef(false);
+  const summaryCache = useRef<{ token: string; value: Summary } | null>(null);
   const [saving, setSaving] = useState(false);
   const [campaignName, setCampaignName] = useState("");
   const [advertiser, setAdvertiser] = useState("");
@@ -108,7 +109,9 @@ export default function AdminPage() {
     if (!hasLoadedSummary.current) setLoading(true);
     setError("");
     try {
-      const summaryResponse = await request("/v1/admin/summary");
+      const cachedSummary = summaryCache.current?.token === token ? summaryCache.current.value : null;
+      const summaryResponse = cachedSummary ?? await request("/v1/admin/summary");
+      if (!cachedSummary) summaryCache.current = { token, value: summaryResponse as Summary };
       const role = summaryResponse.role as string;
       setSummary(summaryResponse);
       hasLoadedSummary.current = true;
