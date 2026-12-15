@@ -104,7 +104,7 @@ export default function AdminPage() {
 
   const load = useCallback(async () => {
     if (!token) return;
-    setLoading(true);
+    if (!summary) setLoading(true);
     setError("");
     try {
       const summaryResponse = await request("/v1/admin/summary");
@@ -118,35 +118,43 @@ export default function AdminPage() {
       const add = (key: string, path: string) => {
         jobs.push({ key, promise: request(path) });
       };
-      if (["super_admin", "operations_admin"].includes(role)) {
+      // Fetch only the active workspace. The summary endpoint above remains the
+      // fast access gate; expensive workspace data is loaded on demand per tab.
+      if (tab === "operations" && ["super_admin", "operations_admin"].includes(role)) {
         add("operations", "/v1/admin/operations");
         add("footballIntegrity", "/v1/admin/football-integrity");
         add("identityReview", "/v1/admin/identity-review");
         add("fixtureAdjudications", "/v1/admin/fixture-adjudications");
         add("aiIntelligence", "/v1/admin/ai-intelligence");
         add("aiEntityReview", "/v1/admin/ai-intelligence/entities?limit=100");
+      }
+      if (tab === "models" && ["super_admin", "operations_admin"].includes(role)) {
         add("modelIntelligence", "/v1/admin/model-intelligence");
         add("registeredModels", "/v1/admin/models");
         add("modelComparisons", "/v1/admin/model-comparisons");
         add("modelMonitoring", "/v1/admin/model-monitoring?window_days=30&minimum_sample=30");
       }
-      if (["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
-      if (role === "super_admin") add("adminUsers", "/v1/admin/users");
-      if (["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
-      if (["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
-      if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
-        add("campaigns", "/v1/admin/ad-campaigns");
-        add("services", "/v1/admin/services");
-        add("marketingCampaigns", "/v1/admin/marketing/campaigns");
-        add("referralCodes", "/v1/admin/referrals");
+      if (tab === "customers" && ["super_admin", "operations_admin", "support_admin"].includes(role)) add("customers", "/v1/admin/customers");
+      if (tab === "users" && role === "super_admin") add("adminUsers", "/v1/admin/users");
+      if (tab === "subscriptions" && ["super_admin", "finance_admin", "operations_admin", "support_admin"].includes(role)) add("subscriptions", "/v1/admin/subscriptions");
+      if (tab === "payments" && ["super_admin", "finance_admin", "support_admin"].includes(role)) add("payments", "/v1/admin/payments");
+      if (tab === "adverts" && ["super_admin", "content_admin", "operations_admin"].includes(role)) add("campaigns", "/v1/admin/ad-campaigns");
+      if (tab === "services" && ["super_admin", "content_admin", "operations_admin"].includes(role)) add("services", "/v1/admin/services");
+      if (tab === "marketing") {
+        if (["super_admin", "content_admin", "operations_admin"].includes(role)) {
+          add("marketingCampaigns", "/v1/admin/marketing/campaigns");
+          add("referralCodes", "/v1/admin/referrals");
+        }
+        if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("referralRedemptions", "/v1/admin/referral-redemptions");
+        if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role)) add("marketingAnalytics", "/v1/admin/marketing/analytics");
       }
-      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("referralRedemptions", "/v1/admin/referral-redemptions");
-      if (["super_admin", "content_admin", "operations_admin", "finance_admin"].includes(role)) add("marketingAnalytics", "/v1/admin/marketing/analytics");
-      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
-      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("analytics", "/v1/admin/analytics");
-      if (["super_admin", "operations_admin", "finance_admin", "support_admin"].includes(role)) add("cancellations", "/v1/admin/cancellation-requests");
-      if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("refunds", "/v1/admin/refund-requests");
-      if (["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
+      if (tab === "audit" && ["super_admin", "operations_admin", "finance_admin"].includes(role)) add("audit", "/v1/admin/audit-log");
+      if (tab === "analytics" && ["super_admin", "operations_admin", "finance_admin"].includes(role)) add("analytics", "/v1/admin/analytics");
+      if (tab === "requests") {
+        if (["super_admin", "operations_admin", "finance_admin", "support_admin"].includes(role)) add("cancellations", "/v1/admin/cancellation-requests");
+        if (["super_admin", "operations_admin", "finance_admin"].includes(role)) add("refunds", "/v1/admin/refund-requests");
+      }
+      if (tab === "reconciliation" && ["super_admin", "finance_admin"].includes(role)) add("reconciliation", "/v1/admin/reconciliation");
 
       const applyPanel = (key: string, value: any) => {
         switch (key) {
@@ -198,7 +206,7 @@ export default function AdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [request, token]);
+  }, [request, token, tab, summary]);
 
   const updateAdjudicationDraft = (fixtureId: string, field: string, value: string) => {
     setAdjudicationDrafts(current => ({
