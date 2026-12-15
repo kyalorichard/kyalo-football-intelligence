@@ -79,5 +79,57 @@ class SpecialistMarketEvaluationTests(unittest.TestCase):
         self.assertTrue(forecasts.empty)
 
 
+    def test_event_count_markets_use_prior_statistics_and_report_errors(self):
+        frame = self.history.copy()
+        frame["home_corners"] = [4 + (i % 3) for i in range(len(frame))]
+        frame["away_corners"] = [3 + (i % 2) for i in range(len(frame))]
+        frame["home_yellow_cards"] = [1 + (i % 2) for i in range(len(frame))]
+        frame["away_yellow_cards"] = [1 for _ in range(len(frame))]
+        frame["home_red_cards"] = [0 for _ in range(len(frame))]
+        frame["away_red_cards"] = [0 for _ in range(len(frame))]
+        summary, forecasts, error = walk_forward_specialist_market_backtest(
+            frame, max_test=25, minimum_train=30, minimum_evaluation_n=20
+        )
+        self.assertIsNone(error)
+        count_rows = summary[summary.market_type == "count"]
+        self.assertEqual(
+            set(count_rows.market),
+            {"Total corners", "Total yellow cards", "Total red cards"},
+        )
+        self.assertTrue((count_rows.n_test == 25).all())
+        self.assertTrue(count_rows.mae.ge(0).all())
+        self.assertTrue(count_rows.rmse.ge(0).all())
+        self.assertTrue(count_rows.log_loss.notna().all())
+        count_forecasts = forecasts[forecasts.market_type == "count"]
+        self.assertTrue((pd.to_datetime(count_forecasts.training_cutoff, utc=True)
+                         < pd.to_datetime(count_forecasts.date, utc=True)).all())
+
+    def test_target_event_statistics_do_not_leak_into_count_forecasts(self):
+        frame = self.history.copy()
+        for column, value in (
+            ("home_corners", 4), ("away_corners", 3),
+            ("home_yellow_cards", 1), ("away_yellow_cards", 1),
+            ("home_red_cards", 0), ("away_red_cards", 0),
+        ):
+            frame[column] = value
+        baseline_summary, baseline, error = walk_forward_specialist_market_backtest(
+            frame, max_test=20, minimum_train=30, minimum_evaluation_n=10
+        )
+        self.assertIsNone(error)
+        altered = frame.copy()
+        altered.loc[altered.index[-20:], [
+            "home_corners", "away_corners", "home_yellow_cards",
+            "away_yellow_cards", "home_red_cards", "away_red_cards",
+        ]] = 100
+        _, changed, changed_error = walk_forward_specialist_market_backtest(
+            altered, max_test=20, minimum_train=30, minimum_evaluation_n=10
+        )
+        self.assertIsNone(changed_error)
+        left = baseline[baseline.market_type == "count"].sort_values(["market", "fixture_id"])
+        right = changed[changed.market_type == "count"].sort_values(["market", "fixture_id"])
+        self.assertEqual(left[["market", "fixture_id", "predicted_mean"]].to_dict("records"),
+                         right[["market", "fixture_id", "predicted_mean"]].to_dict("records"))
+
+
 if __name__ == "__main__":
     unittest.main()
