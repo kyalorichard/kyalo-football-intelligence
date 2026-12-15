@@ -2666,7 +2666,15 @@ def admin_model_monitoring(
                   COUNT(*) AS attempts,
                   COUNT(*) FILTER (WHERE market.value->>'status' = 'success') AS successful,
                   COUNT(*) FILTER (WHERE market.value->>'status' = 'unavailable') AS unavailable,
-                  MAX(p.payload->>'generated_at_utc') AS latest_forecast_at
+                  MAX(p.payload->>'generated_at_utc') AS latest_forecast_at,
+                  percentile_cont(0.95) WITHIN GROUP (
+                      ORDER BY NULLIF(market.value->'prediction'->>'inference_latency_ms','')::double precision
+                  ) FILTER (
+                      WHERE market.value->>'status'='success'
+                        AND NULLIF(market.value->'prediction'->>'inference_latency_ms','') IS NOT NULL
+                  ) AS p95_latency_ms,
+                  COALESCE(BOOL_OR(sp.traffic_enabled), FALSE) AS traffic_enabled,
+                  COALESCE(BOOL_OR(sr.state='production'), FALSE) AS registry_production
            FROM kfi_prediction_ledger p
            CROSS JOIN LATERAL jsonb_each(
                CASE
@@ -2677,6 +2685,11 @@ def admin_model_monitoring(
                    ELSE '{}'::jsonb
                END
            ) AS market
+           LEFT JOIN kfi_model_serving_pointers sp ON sp.market=market.key
+           LEFT JOIN kfi_model_registry sr
+             ON sr.model_name=sp.model_name AND sr.model_version=sp.model_version
+            AND sr.market=sp.market
+           WHERE NULLIF(p.payload->>'generated_at_utc','')::timestamptz >= NOW() - INTERVAL '30 days'
            GROUP BY market.key ORDER BY market.key"""
     ).fetchall()
     shadow_inference = {
@@ -2685,7 +2698,9 @@ def admin_model_monitoring(
             "successful": int(row["successful"] or 0),
             "unavailable": int(row["unavailable"] or 0),
             "latest_forecast_at": row["latest_forecast_at"],
-            "traffic_routed": False,
+            "p95_latency_ms": float(row["p95_latency_ms"]) if row["p95_latency_ms"] is not None else None,
+            "traffic_enabled": bool(row["traffic_enabled"]),
+            "traffic_routed": bool(row["traffic_enabled"] and row["registry_production"]),
         }
         for row in shadow_rows
     }
