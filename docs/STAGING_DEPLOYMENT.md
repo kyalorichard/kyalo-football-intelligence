@@ -73,7 +73,7 @@ Set these environment variables in Render:
 - `DATABASE_URL`: staging Supabase PostgreSQL connection string
 - `SUPABASE_URL`: staging Supabase Project URL
 - `SUPABASE_ANON_KEY`: staging anon/public key
-- `ALLOWED_ORIGINS`: exact Vercel staging origin, without a trailing slash
+- `ALLOWED_ORIGINS`: retain the exact production origin(s) already used by the service; the API code separately allows only this KFI project's HTTPS Vercel preview hostname pattern. Do not replace or remove the production domain.
 - `WEB_BASE_URL`: exact Vercel staging origin
 - `PAYMENTS_ENABLED`: `false`
 - `APP_VERSION`: `staging`
@@ -135,7 +135,7 @@ Apply `database/migrations/020_fixture_result_adjudications.sql` before using th
 
 ### Model governance migrations 021–024
 
-Apply migrations 021–024 after migration 020, in order. They add model-registry lifecycle constraints, immutable champion/challenger comparison evidence, integrity-checked ONNX artifact intake and a per-market serving-pointer control-plane table. Artifact staging validates and stores model files; the serving pointer is not yet consumed by the live prediction inference path. Do not describe a staged artifact or registry transition as a production model deployment.
+Apply migrations 021–024 after migration 020, in order. They add model-registry lifecycle constraints, immutable champion/challenger comparison evidence, integrity-checked ONNX artifact intake and per-market serving pointers. The forecast worker now reads only eligible, approved/calibrated pointers and runs the matching ONNX model in shadow mode. Shadow outputs are recorded for evaluation; the existing baseline remains authoritative and no user-facing traffic is switched. Do not describe a staged artifact, candidate registry record or shadow result as a production model deployment.
 
 
 ### Staging intelligence validation
@@ -147,7 +147,7 @@ After applying migrations 001–027 and confirming `/ready`:
 3. Run the read-only feature audit with `PYTHONPATH=api:. python api/scripts/build_feature_snapshots.py --report-only --limit 500`. Review missing features, temporal order and source availability unknowns.
 4. Persist research-only market experiments only after setting `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true`, and passing `--confirm-staging`. Verify deterministic experiment IDs and holdout windows in `kfi_model_experiments`.
 5. Configure only permitted HTTPS RSS/Atom feeds with an explicit hostname allowlist. Run the opt-in AI cycle in staging, then verify source-linked event records and the Match Centre `/intelligence` endpoint. Do not treat extracted reports as verified facts.
-6. Verify that no research experiment or staged ONNX artifact changes the active prediction engine. The serving pointer remains metadata until a separately tested inference adapter is delivered.
+6. Run the manual GitHub Actions workflow **KFI staging ONNX candidate training** only after configuring the dedicated staging secrets listed below. It builds leakage-aware 1X2, Over/Under 2.5 and BTTS candidates, evaluates disjoint chronological train/calibration/test cohorts, registers candidate experiments and stages ONNX binaries. Calibration remains pending manual review; no model is approved or activated.
 
 
 ### Consolidated release audit
@@ -167,3 +167,20 @@ Alternatively, run the manual GitHub Actions workflow **KFI staging release acce
 ### Migration 026 — persistent coverage operations alerts
 
 Apply `database/migrations/026_coverage_operations_alerts.sql` after migration 025. It creates the durable alert-episode state used by `api/scripts/coverage_alert_worker.py` and the Administrator Operations Centre. Run the worker only against a local or staging database after the migration is applied. The GitHub Actions workflow `KFI coverage operations alerts` requires the dedicated `KFI_STAGING_DATABASE_URL` secret and never falls back to the generic production database secret. It can be run manually; its 15-minute schedule remains disabled unless the repository variable `KFI_ENABLE_STAGING_COVERAGE_ALERTS=true` is explicitly set after staging migration, recipient and notification checks. The worker queues in-app notices and opted-in email; the email outbox worker handles delivery. Do not schedule it against production without a separate release decision.
+
+
+### Staging ONNX candidate training and artifact intake
+
+The repository includes `api/scripts/train_export_onnx_candidates.py` and the manual workflow `.github/workflows/staging-onnx-candidates.yml`. It uses only `KFI_STAGING_DATABASE_URL`, requires `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true` and `--confirm-staging`, and refuses to use the generic production database setting.
+
+Configure these GitHub Actions secrets before running the workflow:
+
+- `KFI_STAGING_DATABASE_URL`: external PostgreSQL connection string for the isolated staging Supabase project.
+- `KFI_STAGING_API_URL`: HTTPS base URL for the Render staging API.
+- `KFI_STAGING_ADMIN_TOKEN`: short-lived access token for a staging super-admin account.
+
+The workflow creates three market-specific LogisticRegression pipelines using the versioned 14-feature `kfi_match_context@1.0.0` contract, median imputation and standardisation. It preserves whole kickoff-date cohorts across chronological train, calibration-assessment and final-test windows. Binary class order is explicitly aligned to the serving adapter (Over then Under; Yes then No). It validates exported ONNX graphs with ONNX Runtime, persists candidate experiments and candidate registry entries, then stages the artifact through the authenticated API.
+
+The script does not fit a post-hoc calibration transform and always leaves registry calibration status as `pending`. Review calibration/test metrics, sample sizes, data lineage and matched-cohort comparison evidence before changing that state. Candidate registration and artifact staging do not create a serving pointer, approve the model, or change production forecasts. The workflow retains the manifest and ONNX files as a 30-day artifact.
+
+Before running, verify migrations 016, 021, 022, 023 and 024 are applied in staging and that the fixture catalogue contains sufficient completed matches and class diversity. The workflow fails closed if any market lacks the configured minimum train, calibration or test sample size.
