@@ -16,7 +16,10 @@ from urllib.parse import urlparse
 
 import requests
 
-from .ai_intelligence import (\n    GPT_PROMPT_VERSION, extract_match_context,\n    train_experimental_market_models, evaluate_market_three_way_calibration,\n)
+from .ai_intelligence import (
+    GPT_PROMPT_VERSION, extract_match_context,
+    train_experimental_market_models, evaluate_market_three_way_calibration,
+)
 from .storage import load_fixtures
 
 
