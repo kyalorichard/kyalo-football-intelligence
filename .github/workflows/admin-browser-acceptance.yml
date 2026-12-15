@@ -13,7 +13,7 @@ on:
 
 jobs:
   admin-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: web
@@ -48,7 +48,7 @@ jobs:
         run: npm ci
       - name: Install Playwright test runner
         if: steps.config.outputs.configured == 'true'
-        run: npm install --no-save @playwright/test@1.55.0
+        run: npm install --no-save --package-lock=false @playwright/test@1.55.0
       - name: Install Chromium
         if: steps.config.outputs.configured == 'true'
         run: npx playwright install --with-deps chromium
