@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 from app.main import prediction_backtest
@@ -188,6 +189,9 @@ def test_specialist_market_endpoint_exposes_competition_evidence_gates():
             "away_id": 20 if i % 2 == 0 else 10,
             "home_goals": 2 if i % 3 else 1,
             "away_goals": 1 if i % 4 else 0,
+            "home_corners": 4 + (i % 3), "away_corners": 3 + (i % 2),
+            "home_yellow_cards": 1 + (i % 2), "away_yellow_cards": 1,
+            "home_red_cards": 1, "away_red_cards": 0,
         }
     } for i in range(90)]
 
@@ -202,4 +206,12 @@ def test_specialist_market_endpoint_exposes_competition_evidence_gates():
     assert "Correct Score" in {item["market"] for item in result["specialist_markets"]}
     assert all(item["evidence_gate"] == "insufficient_sample" for item in result["specialist_markets"])
     assert result["sample_forecasts"]
+    count_markets = {
+        item["market"] for item in result["specialist_markets"]
+        if item["market_type"] == "count"
+    }
+    assert count_markets == {"Total corners", "Total yellow cards", "Total red cards"}
+    assert all(item["mae"] >= 0 and item["rmse"] >= 0 for item in result["specialist_markets"]
+               if item["market_type"] == "count")
+    json.dumps(result, allow_nan=False)
     assert "not a calibration" in result["message"]
