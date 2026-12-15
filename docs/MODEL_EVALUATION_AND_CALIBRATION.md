@@ -52,6 +52,8 @@ Each new forecast records normalized Shannon entropy for the 1X2 outcome distrib
 
 The `market_walk_forward` mode evaluates Over 1.5, Over 2.5, Over 3.5 and BTTS Yes probabilities separately. It reports sample size, Brier score, log loss, threshold accuracy, mean predicted probability and observed event rate for each market. Each fixture is scored using only strictly prior completed matches from its competition. These are research diagnostics; they do not fit a calibration transform or automatically promote the live model.
 
+The `market_specialist_walk_forward` mode extends the chronological specialist evaluation to 1X2, goal totals, BTTS, Double Chance, Correct Score and event-count markets (total corners, yellow cards and red cards) when complete event statistics are available. Probability markets report Brier score, log loss, accuracy, reliability ECE and Wilson accuracy intervals. Count markets report MAE, RMSE, and distribution log loss, with the fitted count-distribution family. Count-market metrics are not probability-calibration metrics; they must not be compared directly with Brier/ECE or used as evidence of calibrated event probabilities. Event-stat observations are drawn only from strictly prior same-competition fixtures, and each market/competition cohort has its own minimum evaluation sample gate. All results remain research-only and do not change production predictions.
+
 
 ## Advanced market-model research folds
 
