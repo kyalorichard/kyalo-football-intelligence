@@ -85,7 +85,7 @@ class SpecialistMarketEvaluationTests(unittest.TestCase):
         frame["away_corners"] = [3 + (i % 2) for i in range(len(frame))]
         frame["home_yellow_cards"] = [1 + (i % 2) for i in range(len(frame))]
         frame["away_yellow_cards"] = [1 for _ in range(len(frame))]
-        frame["home_red_cards"] = [0 for _ in range(len(frame))]
+        frame["home_red_cards"] = [1 for _ in range(len(frame))]
         frame["away_red_cards"] = [0 for _ in range(len(frame))]
         summary, forecasts, error = walk_forward_specialist_market_backtest(
             frame, max_test=25, minimum_train=30, minimum_evaluation_n=20
@@ -109,7 +109,7 @@ class SpecialistMarketEvaluationTests(unittest.TestCase):
         for column, value in (
             ("home_corners", 4), ("away_corners", 3),
             ("home_yellow_cards", 1), ("away_yellow_cards", 1),
-            ("home_red_cards", 0), ("away_red_cards", 0),
+            ("home_red_cards", 1), ("away_red_cards", 0),
         ):
             frame[column] = value
         baseline_summary, baseline, error = walk_forward_specialist_market_backtest(
