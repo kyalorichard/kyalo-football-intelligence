@@ -40,10 +40,13 @@ def build_feature_vector(features: dict, input_schema: dict) -> np.ndarray:
     values = []
     for name in names:
         value = features.get(name)
-        try:
-            number = float(value)
-        except (TypeError, ValueError) as exc:
-            raise ServingContractError(f"Feature is not numeric: {name}.") from exc
+        if value is None:
+            number = float("nan")
+        else:
+            try:
+                number = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ServingContractError(f"Feature is not numeric: {name}.") from exc
         if math.isnan(number):
             imputation_values = input_schema.get("imputation_values")
             if not isinstance(imputation_values, dict) or name not in imputation_values:
