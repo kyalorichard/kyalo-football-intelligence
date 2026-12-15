@@ -6402,8 +6402,11 @@ def transition_registered_model(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if request.next_state in {"approved", "production"} and evidence_status != "evidence_passed":
         raise HTTPException(status_code=409, detail="Persisted champion/challenger evidence has not passed the governance gates.")
-    if request.next_state == "production" and calibration not in {"passed", "waived_with_audit"}:
-        raise HTTPException(status_code=409, detail="Production requires passed calibration or an audited waiver.")
+    if request.next_state in {"approved", "production"} and calibration not in {"passed", "waived_with_audit"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Model approval requires passed calibration or an audited waiver.",
+        )
     if request.next_state == "production":
         serving = conn.execute(
             """SELECT p.market AS pointer_market, p.artifact_id,
