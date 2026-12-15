@@ -184,7 +184,11 @@ def build_baseline_experiment(fixtures, market, train, calibration, test,
         y_values, probability_rows = [], []
         for _, item in part.iterrows():
             fixture = fixture_lookup[str(item["fixture_id"])]
-            forecast = predict_match(fixture, history, None)
+            # The legacy Poisson helper only down-weights future rows; it does
+            # not remove them. Supply strictly earlier fixtures to prevent leakage.
+            kickoff = pd.to_datetime(fixture["date"], utc=True)
+            prior_history = history.loc[history["date"] < kickoff].copy()
+            forecast = predict_match(fixture, prior_history, None)
             if market == "1x2":
                 probabilities = [forecast["home_win"], forecast["draw"], forecast["away_win"]]
             elif market == "totals":
