@@ -105,6 +105,7 @@ class OnnxServingTests(unittest.TestCase):
         self.assertAlmostEqual(result["draw"], 0.25, places=5)
         self.assertAlmostEqual(result["away_win"], 0.20, places=5)
         self.assertEqual(result["inference_status"], "success")
+        self.assertGreaterEqual(result["inference_latency_ms"], 0.0)
 
     def test_hash_mismatch_fails_before_runtime(self):
         with self.assertRaisesRegex(ServingContractError, "SHA-256"):
