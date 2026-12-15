@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app.main import CheckoutRequest, _json_setting
@@ -75,8 +77,7 @@ def test_subscription_link_migration_uses_payment_order_foreign_key():
     assert "uq_kfi_subscriptions_payment_order" in migration
 
 
-@pytest.mark.asyncio
-async def test_duplicate_pesapal_callback_is_acknowledged_without_reprocessing(monkeypatch):
+def test_duplicate_pesapal_callback_is_acknowledged_without_reprocessing(monkeypatch):
     import app.main as main
 
     class FakeResponse:
@@ -139,13 +140,13 @@ async def test_duplicate_pesapal_callback_is_acknowledged_without_reprocessing(m
     monkeypatch.setattr(main, "_pesapal_token", fake_token)
     conn = DuplicateEventConnection()
 
-    result = await main.pesapal_ipn(
+    result = asyncio.run(main.pesapal_ipn(
         request=FakeRequest(),
         order_tracking_id="tracking-1",
         merchant_reference="KFI-ORDER-1",
         notification_type="IPNCHANGE",
         conn=conn,
-    )
+    ))
 
     assert result["status"] == 200
     assert conn.committed
