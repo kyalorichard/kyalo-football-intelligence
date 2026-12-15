@@ -5708,8 +5708,9 @@ def control_model_production_traffic(
                END
            ) AS market
            WHERE market.key=%s
+             AND market.value->>'artifact_sha256'=%s
              AND NULLIF(p.payload->>'generated_at_utc','')::timestamptz >= NOW() - INTERVAL '30 days'""",
-        (market,),
+        (market, pointer["artifact_sha256"]),
     ).fetchone()
     attempts = int(telemetry["attempts"] or 0)
     successful = int(telemetry["successful"] or 0)
