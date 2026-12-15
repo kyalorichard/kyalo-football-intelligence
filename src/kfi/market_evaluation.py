@@ -102,7 +102,10 @@ def _historical_stat_context(train: pd.DataFrame) -> pd.DataFrame | None:
         home = pd.to_numeric(train[home_key], errors="coerce")
         away = pd.to_numeric(train[away_key], errors="coerce")
         complete = home.notna() & away.notna()
-        context[output_key] = (home + away).where(complete)
+        # _count_markets expects one total-stat column per fixture.
+        # Keep this schema aligned with predict_match(stat_history=...).
+        stat_name = home_key.removeprefix("home_")
+        context[stat_name] = (home + away).where(complete)
         included = included or bool(complete.any())
     return context if included else None
 
