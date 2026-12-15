@@ -26,7 +26,13 @@ KFI_ENVIRONMENT=local DATABASE_URL="$KFI_LOCAL_DATABASE_URL" \
   PYTHONPATH=api python api/scripts/coverage_alert_worker.py
 ```
 
-5. Re-run without changing the underlying issue to verify deduplication. Then resolve the source condition and run again to verify the recovery notice.
+5. Run the focused regression tests from the repository root:
+
+```bash
+PYTHONPATH=api pytest -q api/tests/test_coverage.py api/tests/test_coverage_alert_worker.py
+```
+
+6. Re-run without changing the underlying issue to verify deduplication. Then resolve the source condition and run again to verify the recovery notice. Reintroduce the same issue after recovery to confirm a new alert episode is created.
 
 ## Staging workflow
 
