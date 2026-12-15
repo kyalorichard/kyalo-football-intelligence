@@ -40,14 +40,20 @@ def build_feature_vector(features: dict, input_schema: dict) -> np.ndarray:
     values = []
     for name in names:
         value = features.get(name)
-        if value is None:
-            raise ServingContractError(f"Required feature is missing: {name}.")
         try:
             number = float(value)
         except (TypeError, ValueError) as exc:
             raise ServingContractError(f"Feature is not numeric: {name}.") from exc
+        if math.isnan(number):
+            imputation_values = input_schema.get("imputation_values")
+            if not isinstance(imputation_values, dict) or name not in imputation_values:
+                raise ServingContractError(f"Feature is missing and has no registered imputation value: {name}.")
+            try:
+                number = float(imputation_values[name])
+            except (TypeError, ValueError) as exc:
+                raise ServingContractError(f"Registered imputation value is not numeric: {name}.") from exc
         if not math.isfinite(number):
-            raise ServingContractError(f"Feature is not finite: {name}.")
+            raise ServingContractError(f"Feature or imputation value is not finite: {name}.")
         values.append(number)
     return np.asarray([values], dtype=np.float32)
 
