@@ -12,6 +12,8 @@ class OperationsTelemetrySafetyTests(unittest.TestCase):
         details = _safe_telemetry_details({
             "records_processed": 12,
             "fixtures_returned": 9,
+            "duration_ms": float("nan"),
+            "queued": float("inf"),
             "status": "partial",
             "api_token": "do-not-store",
             "database_url": "postgresql://user:secret@example/db",
