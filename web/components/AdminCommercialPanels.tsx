@@ -33,9 +33,11 @@ export default function AdminCommercialPanels(){
     const s=await request("/v1/admin/summary");setRole(s.role);
     const tasks:Promise<any>[]=[];const keys:string[]=[];
     const add=(k:string,p:string)=>{keys.push(k);tasks.push(request(p));};
-    if(["super_admin","finance_admin","operations_admin"].includes(s.role)){add("invoices","/v1/admin/advertiser-invoices");add("revenue","/v1/admin/revenue");}
-    if(["super_admin","operations_admin","support_admin"].includes(s.role))add("tickets","/v1/admin/support/tickets");
-    if(s.role==="super_admin"){add("admins","/v1/admin/users");add("settings","/v1/admin/settings");}
+    if(tab==="invoices"&&["super_admin","finance_admin","operations_admin"].includes(s.role))add("invoices","/v1/admin/advertiser-invoices");
+    if(tab==="revenue"&&["super_admin","finance_admin","operations_admin"].includes(s.role))add("revenue","/v1/admin/revenue");
+    if(tab==="support"&&["super_admin","operations_admin","support_admin"].includes(s.role))add("tickets","/v1/admin/support/tickets");
+    if(tab==="admins"&&s.role==="super_admin")add("admins","/v1/admin/users");
+    if(tab==="settings"&&s.role==="super_admin")add("settings","/v1/admin/settings");
     const setters:Record<string,(value:any)=>void>={
       invoices:value=>setInvoices(value.items??[]),
       revenue:value=>setRevenue(value),
@@ -47,7 +49,7 @@ export default function AdminCommercialPanels(){
     const failed=keys.filter((key,index)=>results[index].status==="rejected");
     if(failed.length) setError(`Some commercial panels could not load: ${failed.join(", ")}. Other available panels remain usable. Use Refresh to retry.`);
    }catch(e){setError(e instanceof Error?e.message:"Could not load commercial workspaces.");}
- },[request,token]);
+ },[request,token,tab]);
  useEffect(()=>{let active=true;(async()=>{try{const {data}=await supabaseBrowser().auth.getSession();if(!data.session?.access_token){window.location.assign("/login");return;}if(active)setToken(data.session.access_token);}catch(e){if(active)setError("Sign-in is required.");}})();return()=>{active=false;};},[]);
  useEffect(()=>{if(token)void load();},[token,load]);
  const act=async(fn:()=>Promise<void>,success:string)=>{setBusy(true);setError("");setNotice("");try{await fn();setNotice(success);await load();}catch(e){setError(e instanceof Error?e.message:"Action failed.");}finally{setBusy(false);}};
