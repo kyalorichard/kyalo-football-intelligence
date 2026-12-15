@@ -30,7 +30,9 @@ The repository now has one unique migration sequence, 001–027: Migration 026 a
 - 001–017: commercial platform, payment, admin, marketing, support, customer alert and intelligence contracts.
 - 018–020: historical recovery jobs/outcomes and fixture-result adjudications.
 - 021–024: model registry governance, comparison evidence, ONNX artifact intake and serving pointers.
-- 025–027: approved AI team aliases, persistent coverage alert episodes and worker execution telemetry.
+- 025: operator-approved AI team alias registry.
+- 026: persistent coverage operations alert episodes.
+- 027: durable worker execution telemetry.
 - 018: historical recovery campaigns and dataset checkpoints.
 - 019: structured historical recovery outcomes.
 - 020: fixture-result adjudication ledger.
@@ -39,6 +41,8 @@ The repository now has one unique migration sequence, 001–027: Migration 026 a
 - 023: immutable ONNX artifact intake.
 - 024: per-market model serving-pointer control plane.
 - 025: operator-approved AI team alias registry.
+- 026: persistent coverage operations alert episodes.
+- 027: durable worker execution telemetry.
 
 The former duplicate-numbered model migrations have been replaced by 021–024. Apply the complete sequence from a clean staging baseline in the order documented in `docs/STAGING_DEPLOYMENT.md`. Do not assume an existing database has been migrated merely because the files exist.
 
