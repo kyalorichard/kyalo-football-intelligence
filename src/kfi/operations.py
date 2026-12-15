@@ -20,7 +20,7 @@ SAFE_DETAIL_KEYS = {
     "records_processed", "fixtures_processed", "fixtures_returned",
     "datasets_processed", "alerts_created", "alerts_resolved",
     "queued", "sent", "failed", "skipped", "duration_ms",
-    "status", "provider", "operation",
+    "status", "provider", "operation", "diagnostics",
 }
 
 
@@ -40,6 +40,8 @@ def _safe_telemetry_details(details: dict | None) -> dict:
                 safe[normalized] = max(0, value)
         elif normalized in {"status", "provider", "operation"} and isinstance(value, str):
             safe[normalized] = value[:80]
+        elif normalized == "diagnostics" and isinstance(value, str):
+            safe[normalized] = value[:2400]
     return safe
 
 
