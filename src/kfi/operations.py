@@ -46,11 +46,11 @@ def _redact_telemetry_error(value: str | None, limit: int = 500) -> str | None:
     if not value:
         return None
     safe = str(value)
-    safe = re.sub(r"(?i)(postgres(?:ql)?://)[^\\s]+", r"\\1[redacted]", safe)
-    safe = re.sub(r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*", "Bearer [redacted]", safe)
+    safe = re.sub(r"(?i)(postgres(?:ql)?://)\S+", r"\1[redacted]", safe)
+    safe = re.sub(r"(?i)\bBearer\s+\S+", "Bearer [redacted]", safe)
     safe = re.sub(
-        r"(?i)\\b(password|secret|token|api[_-]?key|authorization)\\s*[:=]\\s*['\\"]?[^,\\s;'\" ]+",
-        r"\\1=[redacted]", safe,
+        r"(?i)\b(password|secret|token|api[_-]?key|authorization)\s*[:=]\s*\S+",
+        r"\1=[redacted]", safe,
     )
     return safe[:limit] or None
 
@@ -114,7 +114,7 @@ def tracked_operation(operation: str):
                                     json.dumps(details, default=str)[:4000], error_summary
                                 ))
                 except Exception:
-                    LOG.exception("Could not persist operational telemetry for %s", operation)
+                    LOG.warning("Could not persist operational telemetry for %s; the worker result is unchanged.", operation)
         return wrapped
     return decorate
 
@@ -155,4 +155,4 @@ def record_provider_run(provider: str, operation: str, status: str, started_at,
                       max(0, int(fixtures_returned)), safe_error,
                       json.dumps(_safe_telemetry_details(details), default=str)[:4000]))
     except Exception:
-        LOG.exception("Could not persist provider telemetry for %s", provider)
+        LOG.warning("Could not persist provider telemetry for %s; ingestion result is unchanged.", provider)
