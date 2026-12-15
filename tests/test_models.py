@@ -91,9 +91,25 @@ class ModelTests(unittest.TestCase):
         self.assertAlmostEqual(result["home_or_draw"], result["home_win"] + result["draw"])
         self.assertAlmostEqual(result["home_or_away"], result["home_win"] + result["away_win"])
 
+    def test_count_distribution_parameters_are_exposed_for_research_evaluation(self):
+        stat_history = pd.DataFrame([
+            {"fixture_id": i, "corners": 6 + (i % 5),
+             "yellow_cards": 2 + (i % 3), "red_cards": 1}
+            for i in range(1, 31)
+        ])
+        result = predict_match(self.fixture, self.history, stat_history)
+        self.assertTrue(result["market_availability"]["corners"])
+        self.assertTrue(result["market_availability"]["yellow_cards"])
+        self.assertTrue(result["market_availability"]["red_cards"])
+        self.assertAlmostEqual(result["expected_corners"], result["corners_distribution"]["mean"])
+        self.assertAlmostEqual(result["expected_yellow_cards"], result["yellow_cards_distribution"]["mean"])
+        self.assertAlmostEqual(result["expected_red_cards"], result["red_cards_distribution"]["mean"])
     def test_count_markets_are_withheld_without_data(self):
         result = predict_match(self.fixture, self.history, pd.DataFrame())
         self.assertIsNone(result["expected_corners"])
+        self.assertIsNone(result["corners_distribution"])
+        self.assertIsNone(result["yellow_cards_distribution"])
+        self.assertIsNone(result["red_cards_distribution"])
         self.assertIsNone(result["yellow_over_3_5"])
 
     def test_elo_ratings_are_created_for_observed_teams(self):
