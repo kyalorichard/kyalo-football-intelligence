@@ -5951,6 +5951,67 @@ def rollback_production_model(
         (admin.id, f"{incumbent['model_name']}:{incumbent['model_version']}",
          target["model_name"], target["model_version"], market),
     )
+    prior_pointer = conn.execute(
+        """SELECT artifact_id,traffic_enabled FROM kfi_model_serving_pointers
+           WHERE market=%s FOR UPDATE""",
+        (market,),
+    ).fetchone()
+    target_artifact = conn.execute(
+        """SELECT artifact_id,artifact_sha256 FROM kfi_model_artifacts
+           WHERE model_name=%s AND model_version=%s AND market=%s
+             AND experiment_id=%s AND validation_status='validated'
+           ORDER BY created_at DESC LIMIT 1""",
+        (target["model_name"], target["model_version"], market, target["experiment_id"]),
+    ).fetchone()
+    # Rollback always disables live routing first. A validated target artifact,
+    # if available, is selected for shadow revalidation only.
+    if prior_pointer:
+        conn.execute(
+            """UPDATE kfi_model_serving_pointers
+               SET traffic_enabled=FALSE,
+                   traffic_disabled_reason=%s
+               WHERE market=%s""",
+            (f"Registry rollback requires shadow revalidation: {reason}", market),
+        )
+        conn.execute(
+            """INSERT INTO kfi_model_serving_audit
+               (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+               VALUES (%s,%s,%s,'deactivated',%s,%s,%s::jsonb)""",
+            (market, prior_pointer["artifact_id"], prior_pointer["artifact_id"], admin.id,
+             reason, json.dumps({"traffic_enabled": False, "rollback": True})),
+        )
+    if target_artifact:
+        conn.execute(
+            """INSERT INTO kfi_model_serving_pointers
+               (market,artifact_id,model_name,model_version,artifact_sha256,
+                activated_by,activated_at,reason,traffic_enabled,traffic_enabled_by,
+                traffic_enabled_at,traffic_disabled_reason)
+               VALUES (%s,%s,%s,%s,%s,%s,NOW(),%s,FALSE,NULL,NULL,%s)
+               ON CONFLICT (market) DO UPDATE SET
+                 artifact_id=EXCLUDED.artifact_id,
+                 model_name=EXCLUDED.model_name,
+                 model_version=EXCLUDED.model_version,
+                 artifact_sha256=EXCLUDED.artifact_sha256,
+                 activated_by=EXCLUDED.activated_by,
+                 activated_at=NOW(),
+                 reason=EXCLUDED.reason,
+                 traffic_enabled=FALSE,
+                 traffic_enabled_by=NULL,
+                 traffic_enabled_at=NULL,
+                 traffic_disabled_reason=EXCLUDED.traffic_disabled_reason""",
+            (market, target_artifact["artifact_id"], target["model_name"], target["model_version"],
+             target_artifact["artifact_sha256"], admin.id,
+             f"Rollback target selected for shadow revalidation: {reason}",
+             "Rollback target must pass shadow acceptance before traffic is re-enabled."),
+        )
+        conn.execute(
+            """INSERT INTO kfi_model_serving_audit
+               (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+               VALUES (%s,%s,%s,'activated',%s,%s,%s::jsonb)""",
+            (market, prior_pointer["artifact_id"] if prior_pointer else None,
+             target_artifact["artifact_id"], admin.id, reason,
+             json.dumps({"mode": "shadow_only", "traffic_enabled": False, "rollback_target": True})),
+        )
     for item, next_state, detail in (
         (incumbent, "retired", f"Atomic rollback: {reason}"),
         (target, "production", f"Atomic rollback target activated in registry: {reason}"),
@@ -5967,12 +6028,16 @@ def rollback_production_model(
                  {"retired_model": f"{incumbent['model_name']}:{incumbent['model_version']}",
                   "target_model": f"{target['model_name']}:{target['model_version']}",
                   "comparison_id": request.comparison_id, "serving_traffic_changed": False,
+                  "traffic_disabled_for_shadow_revalidation": True,
+                  "target_artifact_selected": bool(target_artifact),
                   "reason": reason})
     conn.commit()
     return {"status": "registry_rollback_recorded",
             "retired": f"{incumbent['model_name']}:{incumbent['model_version']}",
             "target": f"{target['model_name']}:{target['model_version']}",
-            "serving_traffic_changed": False}
+            "serving_traffic_changed": False,
+            "production_traffic_enabled": False,
+            "target_artifact_selected_for_shadow": bool(target_artifact)}
 
 
 def assess_model_serving_pointer(pointer: dict | None) -> dict:
