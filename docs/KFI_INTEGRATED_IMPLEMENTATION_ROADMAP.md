@@ -89,7 +89,7 @@ The active research baseline, feature engineering, competition-local Elo/attack/
 ### Deliverables
 
 - Versioned feature store (`kfi_match_context` v1.0.0) generates deterministic, chronology-filtered fixture snapshots with form, scoring, defensive and Elo features, source references and idempotent persistence using migration 016. Full temporal feature availability auditing and training-run orchestration remain follow-on work.
-- Specialist models by market family: 1X2, totals, BTTS, double chance and correct score. Corners/cards remain unavailable unless source coverage and sample thresholds are met.
+- Specialist models by market family: 1X2, totals, BTTS, double chance and correct score. Pooled corner/card count-distribution diagnostics now run in the specialist walk-forward evaluator when complete prior same-competition event statistics meet the 20-fixture minimum; team-specific models remain gated on broader event coverage.
 - Candidate model families and ensembles evaluated on identical chronological folds and competition/season cohorts.
 - Market-specific metrics: Brier score, log loss, binary reliability ECE, Wilson accuracy intervals, coverage, sample size and uncertainty intervals. A research-only chronological evaluator now covers 1X2, goal totals, BTTS, Double Chance and exact Correct Score per competition; it does not fit calibrators or change serving.
 - Baseline comparisons and ablation studies; report per-competition and per-season results, not only pooled headline accuracy.
