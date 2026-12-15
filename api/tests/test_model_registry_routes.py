@@ -255,3 +255,42 @@ def test_cors_allows_only_scoped_kfi_vercel_preview_origins():
     assert not re.fullmatch(pattern, "https://unrelated-project.vercel.app")
     assert not re.fullmatch(pattern, "http://kyalo-football-intelligence-preview.vercel.app")
 
+def test_onnx_serving_contract_matches_market_labels_and_versioned_feature_schema():
+    import pytest
+    from fastapi import HTTPException
+    from app.main import validate_onnx_serving_contract
+    from src.kfi.feature_store import EXPECTED_FEATURES
+
+    input_schema = {
+        "feature_set": "kfi_match_context",
+        "feature_set_version": "1.0.0",
+        "features": list(EXPECTED_FEATURES),
+        "input_name": "features",
+    }
+    for market, labels in (
+        ("1x2", ["home", "draw", "away"]),
+        ("totals", ["over_2_5", "under_2_5"]),
+        ("btts", ["yes", "no"]),
+    ):
+        validate_onnx_serving_contract(
+            market, input_schema, {"output_name": "probabilities", "labels": labels},
+            ["features"], ["label", "probabilities"],
+        )
+
+    with pytest.raises(HTTPException) as wrong_labels:
+        validate_onnx_serving_contract(
+            "totals", input_schema,
+            {"output_name": "probabilities", "labels": ["under_2_5", "over_2_5"]},
+            ["features"], ["probabilities"],
+        )
+    assert wrong_labels.value.status_code == 422
+
+    bad_input = {**input_schema, "features": list(reversed(EXPECTED_FEATURES))}
+    with pytest.raises(HTTPException) as wrong_features:
+        validate_onnx_serving_contract(
+            "1x2", bad_input,
+            {"output_name": "probabilities", "labels": ["home", "draw", "away"]},
+            ["features"], ["probabilities"],
+        )
+    assert wrong_features.value.status_code == 422
+
