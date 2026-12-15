@@ -2,6 +2,7 @@ import pandas as pd
 
 from kfi.ai_intelligence import (
     build_match_features, build_training_frame, extract_match_context, source_registry,
+    evaluate_market_three_way_calibration,
 )
 
 
@@ -70,3 +71,15 @@ def test_source_registry_ignores_invalid_quota_and_sla_configuration(monkeypatch
     registry = {item["key"]: item for item in source_registry()}
     assert registry["openfootball"]["freshness_sla_hours"] is None
     assert registry["openfootball"]["quota"]["configured"] is False
+
+
+def test_three_window_calibration_evaluation_fails_closed_on_insufficient_history():
+    result = evaluate_market_three_way_calibration(
+        sample_history(),
+        minimum_train_rows=20,
+        minimum_calibration_rows=20,
+        minimum_test_rows=10,
+    )
+    assert result["status"] == "insufficient_data"
+    assert result["promotion_eligible"] is False
+    assert result["evaluation"] == "train_calibrate_test"
