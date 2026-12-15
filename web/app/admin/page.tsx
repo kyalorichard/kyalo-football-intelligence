@@ -670,6 +670,68 @@ export default function AdminPage() {
         <div className="adminInfo"><strong>Operational safeguards</strong><p>Payment status is sourced from verified provider records. This console does not initiate refunds or activate live payment processing. Revenue remains separated by currency.</p></div>
         <h3>Revenue activity</h3><p className="sectionLead">Daily paid subscription receipts from the reporting API. Values remain grouped by currency.</p>
         <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Date</th><th>Currency</th><th>Paid orders</th><th>Collected</th></tr></thead><tbody>{(analytics?.revenue??[]).slice(0,8).map((r:any,i:number)=><tr key={i}><td>{new Date(r.day).toLocaleDateString()}</td><td>{r.currency}</td><td>{r.paid_orders}</td><td>{money(r.revenue_minor,r.currency)}</td></tr>)}</tbody></table>{!(analytics?.revenue??[]).length&&<p className="empty">Revenue trend data is not available yet. Open Analytics or refresh to retry.</p>}</div>
+
+        <h3>Revenue trends</h3>
+        <p className="sectionLead">Daily receipts for the selected reporting window and monthly receipts over the last 12 months. Each currency is charted independently; currencies are never combined.</p>
+        <div className="adminAnalyticsGrid">
+          <article className="adminAnalyticsCard"><h4>Daily revenue</h4>
+            {Object.entries((analytics?.revenue??[]).reduce((groups:any,row:any)=>{(groups[row.currency]??=[]).push(row);return groups;},{})).map(([currency,rows]:[string,any])=>{
+              const max=Math.max(1,...rows.map((row:any)=>Number(row.revenue_minor??0)));
+              return <div className="adminBarGroup" key={currency}><strong>{currency}</strong>{rows.slice(-14).map((row:any,index:number)=><div className="adminBarRow" key={index}><small>{new Date(row.day).toLocaleDateString(undefined,{day:"2-digit",month:"short"})}</small><div className="adminBarTrack"><span style={{width:`${Math.max(0,Math.min(100,Number(row.revenue_minor??0)/max*100))}%`}}/></div><b>{money(row.revenue_minor,currency)}</b></div>)}</div>;
+            })}
+            {!(analytics?.revenue??[]).length&&<p className="empty">No paid receipts in this reporting window.</p>}
+          </article>
+          <article className="adminAnalyticsCard"><h4>Monthly revenue · 12 months</h4>
+            {Object.entries((analytics?.monthly_revenue??[]).reduce((groups:any,row:any)=>{(groups[row.currency]??=[]).push(row);return groups;},{})).map(([currency,rows]:[string,any])=>{
+              const max=Math.max(1,...rows.map((row:any)=>Number(row.revenue_minor??0)));
+              return <div className="adminBarGroup" key={currency}><strong>{currency}</strong>{rows.map((row:any,index:number)=><div className="adminBarRow" key={index}><small>{new Date(row.month).toLocaleDateString(undefined,{month:"short",year:"2-digit"})}</small><div className="adminBarTrack"><span style={{width:`${Math.max(0,Math.min(100,Number(row.revenue_minor??0)/max*100))}%`}}/></div><b>{money(row.revenue_minor,currency)}</b></div>)}</div>;
+            })}
+            {!(analytics?.monthly_revenue??[]).length&&<p className="empty">No monthly paid receipts recorded.</p>}
+          </article>
+        </div>
+
+        <h3>Membership and account health</h3>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Total registered members</small><strong>{analytics?.members?.available?Number(analytics.members.total).toLocaleString():"—"}</strong><small>{analytics?.members?.note ?? "Auth metrics unavailable"}</small></article>
+          <article className="adminMetric"><small>New registrations · 30 days</small><strong>{analytics?.members?.available?Number(analytics.members.new_last_30_days).toLocaleString():"—"}</strong></article>
+          <article className="adminMetric"><small>Active accounts</small><strong>{analytics?.members?.available?Number(analytics.members.active).toLocaleString():"—"}</strong></article>
+          <article className="adminMetric"><small>Suspended accounts</small><strong>{analytics?.members?.available?Number(analytics.members.suspended).toLocaleString():"—"}</strong></article>
+        </div>
+        <div className="adminAnalyticsCard"><h4>Monthly member registrations</h4>
+          {(analytics?.members?.registrations_monthly??[]).length ? <div className="adminBarGroup">{(() => {const rows=analytics.members.registrations_monthly;const max=Math.max(1,...rows.map((row:any)=>Number(row.registrations??0)));return rows.map((row:any,index:number)=><div className="adminBarRow" key={index}><small>{new Date(row.month).toLocaleDateString(undefined,{month:"short",year:"2-digit"})}</small><div className="adminBarTrack"><span style={{width:`${Math.max(0,Math.min(100,Number(row.registrations??0)/max*100))}%`}}/></div><b>{Number(row.registrations??0).toLocaleString()}</b></div>);})()}</div> : <p className="empty">{analytics?.members?.note ?? "Registration history is unavailable."}</p>}
+        </div>
+
+        <h3>Payment performance · last 30 days</h3>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Payment attempts</small><strong>{Number(analytics?.payments?.total_orders??0).toLocaleString()}</strong></article>
+          <article className="adminMetric"><small>Successful payments</small><strong>{Number(analytics?.payments?.successful??0).toLocaleString()}</strong><small>{analytics?.payments?.success_rate_pct==null?"—":`${analytics.payments.success_rate_pct}% of resolved`}</small></article>
+          <article className="adminMetric"><small>Failed payments</small><strong>{Number(analytics?.payments?.failed??0).toLocaleString()}</strong><small>{analytics?.payments?.failure_rate_pct==null?"—":`${analytics.payments.failure_rate_pct}% of resolved`}</small></article>
+          <article className="adminMetric"><small>Pending payments</small><strong>{Number(analytics?.payments?.pending??0).toLocaleString()}</strong><small>Excluded from success/failure denominator</small></article>
+        </div>
+
+        <h3>Football data and prediction operations</h3>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Fixture freshness</small><strong>{analytics?.fixture_freshness?.status??"Unknown"}</strong><small>{analytics?.fixture_freshness?.age_hours==null?"No timestamp":`${analytics.fixture_freshness.age_hours} hours since update · ${analytics.fixture_freshness.threshold_hours}h target`}</small></article>
+          <article className="adminMetric"><small>Prediction generation</small><strong>{analytics?.prediction_generation?.latest_runs?.[0]?.status??"No run recorded"}</strong><small>{analytics?.prediction_generation?.latest_prediction_at?new Date(analytics.prediction_generation.latest_prediction_at).toLocaleString():"No ledger timestamp"}</small></article>
+          <article className="adminMetric"><small>Provider telemetry</small><strong>{analytics?.provider_ingestion?.available?"Available":"Not recorded"}</strong><small>{(analytics?.provider_ingestion?.providers??[]).length} provider records</small></article>
+          <article className="adminMetric"><small>Outstanding support tickets</small><strong>{Number(analytics?.support?.outstanding??0).toLocaleString()}</strong><small>{Number(analytics?.support?.high_priority??0).toLocaleString()} high / urgent</small></article>
+        </div>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Provider</th><th>Latest status</th><th>Last attempt</th><th>Fixtures returned</th><th>Duration</th><th>Issue</th></tr></thead><tbody>
+          {(analytics?.provider_ingestion?.providers??[]).map((provider:any)=><tr key={provider.provider}><td>{provider.provider}</td><td><span className="adminStatus">{provider.status}</span></td><td>{provider.finished_at?new Date(provider.finished_at).toLocaleString():"—"}</td><td>{Number(provider.fixtures_returned??0).toLocaleString()}</td><td>{Number(provider.duration_ms??0).toLocaleString()} ms</td><td>{provider.error_summary||"—"}</td></tr>)}
+        </tbody></table>{analytics?.provider_ingestion?.available&&!(analytics?.provider_ingestion?.providers??[]).length&&<p className="empty">No provider ingestion attempts have been recorded yet.</p>}{!analytics?.provider_ingestion?.available&&<p className="empty">Provider telemetry is not available; ingestion health cannot be assumed.</p>}</div>
+
+        <h3>Prediction model performance and calibration</h3>
+        <div className="adminMetricGrid">
+          <article className="adminMetric"><small>Settled 1X2 sample</small><strong>{Number(analytics?.model_performance?.sample_size??0).toLocaleString()}</strong></article>
+          <article className="adminMetric"><small>Observed accuracy</small><strong>{analytics?.model_performance?.accuracy==null?"—":`${(Number(analytics.model_performance.accuracy)*100).toFixed(1)}%`}</strong><small>Settled 1X2 outcomes</small></article>
+          <article className="adminMetric"><small>Multiclass Brier score</small><strong>{analytics?.model_performance?.brier_score==null?"—":Number(analytics.model_performance.brier_score).toFixed(4)}</strong><small>Lower is better; sample size shown separately</small></article>
+          <article className="adminMetric"><small>Calibration metadata</small><strong>{(analytics?.model_performance?.calibration_status_counts??[]).length}</strong><small>Distinct status labels in prediction ledger</small></article>
+        </div>
+        <p className="fine">{analytics?.model_performance?.note ?? "Model performance is unavailable."}</p>
+        <div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Calibration status</th><th>Prediction records</th><th>Settled, scoreable</th></tr></thead><tbody>
+          {(analytics?.model_performance?.calibration_status_counts??[]).map((row:any,index:number)=><tr key={index}><td>{row.calibration_status||"Not labelled"}</td><td>{Number(row.total??0).toLocaleString()}</td><td>{Number(row.scored??0).toLocaleString()}</td></tr>)}
+        </tbody></table></div>
+
         <div className="adminActions">{visibleTabs.filter(x=>x.id!=="overview").slice(0,8).map(x=><button key={x.id} onClick={()=>{setDirectorySearch("");setTab(x.id);}}>{x.label}</button>)}</div>
       </section>}
       {tab==="operations" && <section className="adminPanel">
