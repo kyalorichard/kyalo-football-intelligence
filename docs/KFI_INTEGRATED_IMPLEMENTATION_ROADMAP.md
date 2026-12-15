@@ -346,7 +346,7 @@ This update consolidates the next delivery pass across all five user priorities.
 - **Prediction intelligence:** the read-only staging audit continues to report feature-store temporal evidence, experiment cohorts, model artifact and serving-pointer state. It explicitly keeps inference traffic outside the audit and does not promote models.
 - **Football experience:** the existing route and API foundation remains the target for integrated browser acceptance; no new parallel Match Centre, fixture, prediction or watchlist implementation is introduced by this update.
 - **Commercial and administration:** the staging audit now reports aggregate subscription states, payment-order states, email-outbox states, administrator role/status counts, advertising campaign states and deferred-alert queue totals. It does not expose customer PII.
-- **Production operations:** the staging audit now requires customer alert state tables from migrations 013–014 and persistent coverage alert state from migration 026 and worker execution telemetry from migration 027. Staging documentation, API README, repository README and deployment runbook now reference migrations 001–026.
+- **Production operations:** the staging audit now requires customer alert state tables from migrations 013–014 and persistent coverage alert state from migration 026 and worker execution telemetry from migration 027. Staging documentation, API README, repository README and deployment runbook now reference migrations 001–027.
 
 ### Five-priority acceptance still required
 
