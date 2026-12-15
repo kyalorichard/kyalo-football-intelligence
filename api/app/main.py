@@ -5701,6 +5701,13 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
         and input_schema.get("feature_set") == "kfi_match_context"
         and str(input_schema.get("feature_set_version")) == "1.0.0"
         and input_schema.get("input_name")
+        and input_schema.get("preprocessing") == "median_imputer_standard_scaler_logistic_regression"
+        and isinstance(input_schema.get("imputation_values"), dict)
+        and set(input_schema.get("imputation_values") or {}) == set(feature_names or [])
+        and all(
+            math.isfinite(float(value))
+            for value in (input_schema.get("imputation_values") or {}).values()
+        )
         and isinstance(output_schema, dict)
         and output_schema.get("output_name")
         and output_schema.get("labels") == expected_labels
