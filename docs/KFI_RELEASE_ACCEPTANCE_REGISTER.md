@@ -25,26 +25,18 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 
 ## 2. Canonical database migration order
 
-The repository now has one unique migration sequence, 001–027: Migration 026 adds persistent coverage alert episodes; migration 027 adds durable worker execution telemetry.
+The repository contains one unique, ordered migration sequence, 001–027. Apply every migration in ascending order on a clean staging database. The complete filename list is maintained in `docs/STAGING_DEPLOYMENT.md`.
 
-- 001–017: commercial platform, payment, admin, marketing, support, customer alert and intelligence contracts.
-- 018–020: historical recovery jobs/outcomes and fixture-result adjudications.
-- 021–024: model registry governance, comparison evidence, ONNX artifact intake and serving pointers.
-- 025: operator-approved AI team alias registry.
-- 026: persistent coverage operations alert episodes.
-- 027: durable worker execution telemetry.
-- 018: historical recovery campaigns and dataset checkpoints.
-- 019: structured historical recovery outcomes.
-- 020: fixture-result adjudication ledger.
-- 021: model-registry governance.
-- 022: champion/challenger comparison evidence.
-- 023: immutable ONNX artifact intake.
-- 024: per-market model serving-pointer control plane.
-- 025: operator-approved AI team alias registry.
-- 026: persistent coverage operations alert episodes.
-- 027: durable worker execution telemetry.
+| Range | Purpose |
+|---|---|
+| 001–017 | Commercial platform, payments, administration, marketing, support, customer alerts and shared intelligence contracts |
+| 018–020 | Historical recovery campaigns/checkpoints, structured recovery outcomes and fixture-result adjudications |
+| 021–024 | Model registry governance, champion/challenger evidence, ONNX artifact intake and per-market serving pointers |
+| 025 | Operator-approved AI team alias registry |
+| 026 | Persistent coverage operations alert episodes |
+| 027 | Durable background-worker execution telemetry |
 
-The former duplicate-numbered model migrations have been replaced by 021–024. Apply the complete sequence from a clean staging baseline in the order documented in `docs/STAGING_DEPLOYMENT.md`. Do not assume an existing database has been migrated merely because the files exist.
+The former duplicate-numbered model migrations have been replaced by canonical versions 021–024. Do not assume a database has been migrated merely because the SQL files exist. Verify each staging migration and retain the application evidence.
 
 ## 3. Automated checks
 
