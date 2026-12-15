@@ -5509,6 +5509,10 @@ def activate_model_serving_pointer(
         raise HTTPException(status_code=422, detail="Unsupported model serving market.")
     if not reason or len(reason) > 1000:
         raise HTTPException(status_code=422, detail="A concise serving activation reason is required.")
+    try:
+        artifact_id = str(uuid.UUID(request.artifact_id))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail="artifact_id must be a valid UUID.") from exc
 
     row = conn.execute(
         """SELECT a.artifact_id, a.model_name, a.model_version, a.market,
@@ -5526,7 +5530,7 @@ def activate_model_serving_pointer(
            JOIN kfi_model_experiments e ON e.experiment_id=a.experiment_id
            WHERE a.artifact_id=%s AND a.market=%s
            FOR UPDATE OF r""",
-        (request.artifact_id, market),
+        (artifact_id, market),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Validated model artifact was not found for this market.")
@@ -5705,10 +5709,14 @@ def control_model_production_traffic(
     if len(evidence_hash) != 64 or any(ch not in "0123456789abcdef" for ch in evidence_hash):
         raise HTTPException(status_code=422, detail="evidence_report_sha256 must be a SHA-256 digest.")
 
+    try:
+        comparison_id = str(uuid.UUID(request.comparison_id))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail="comparison_id must be a valid UUID.") from exc
     comparison = conn.execute(
         """SELECT status,evidence FROM kfi_model_comparisons
            WHERE comparison_id=%s AND challenger_experiment_id=%s AND market=%s""",
-        (request.comparison_id, pointer["registry_experiment_id"], market),
+        (comparison_id, pointer["registry_experiment_id"], market),
     ).fetchone()
     comparison_evidence = (comparison["evidence"] or {}) if comparison else {}
     if (not comparison or comparison["status"] != "evidence_passed"
@@ -5776,7 +5784,7 @@ def control_model_production_traffic(
     )
     details = {
         "traffic_enabled": True,
-        "comparison_id": request.comparison_id,
+        "comparison_id": comparison_id,
         "cohort_match": True,
         "n_test": int(comparison_evidence.get("n_test") or 0),
         "shadow_attempts_30d": attempts,
