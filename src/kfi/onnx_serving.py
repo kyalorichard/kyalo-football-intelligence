@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
+import time
+from collections import OrderedDict
 from typing import Callable
 
 import numpy as np
@@ -20,6 +23,29 @@ OUTPUT_LABELS = ("home", "draw", "away")
 
 class ServingContractError(ValueError):
     """Artifact, feature or output contract is incompatible."""
+
+
+_SESSION_CACHE = OrderedDict()
+_SESSION_CACHE_LOCK = threading.RLock()
+_SESSION_CACHE_MAX = 4
+
+
+def _get_session(artifact: bytes, artifact_hash: str, runtime):
+    """Reuse validated CPU sessions across fixtures; bound memory to four models."""
+    key = (artifact_hash, id(runtime))
+    with _SESSION_CACHE_LOCK:
+        session = _SESSION_CACHE.get(key)
+        if session is not None:
+            _SESSION_CACHE.move_to_end(key)
+            return session
+        session = runtime.InferenceSession(
+            artifact, providers=["CPUExecutionProvider"]
+        )
+        _SESSION_CACHE[key] = session
+        _SESSION_CACHE.move_to_end(key)
+        while len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
+            _SESSION_CACHE.popitem(last=False)
+        return session
 
 
 def build_feature_vector(features: dict, input_schema: dict) -> np.ndarray:
@@ -107,8 +133,9 @@ def run_onnx_1x2(
             import onnxruntime as runtime
         except ImportError as exc:
             raise ServingContractError("onnxruntime is not installed.") from exc
+    started = time.perf_counter()
     try:
-        session = runtime.InferenceSession(artifact, providers=["CPUExecutionProvider"])
+        session = _get_session(artifact, actual_hash, runtime)
         inputs = {item.name: item for item in session.get_inputs()}
         outputs = {item.name: item for item in session.get_outputs()}
         if input_name not in inputs or output_name not in outputs:
@@ -131,6 +158,7 @@ def run_onnx_1x2(
         "feature_set": FEATURE_SET,
         "feature_set_version": FEATURE_SET_VERSION,
         "artifact_sha256": actual_hash,
+        "inference_latency_ms": round((time.perf_counter() - started) * 1000.0, 3),
         "inference_status": "success",
     }
 
@@ -207,8 +235,9 @@ def run_onnx_binary(
             import onnxruntime as runtime
         except ImportError as exc:
             raise ServingContractError("onnxruntime is not installed.") from exc
+    started = time.perf_counter()
     try:
-        session = runtime.InferenceSession(artifact, providers=["CPUExecutionProvider"])
+        session = _get_session(artifact, actual_hash, runtime)
         inputs = {item.name: item for item in session.get_inputs()}
         outputs = {item.name: item for item in session.get_outputs()}
         if input_name not in inputs or output_name not in outputs:
@@ -238,5 +267,6 @@ def run_onnx_binary(
         "feature_set": FEATURE_SET,
         "feature_set_version": FEATURE_SET_VERSION,
         "artifact_sha256": actual_hash,
+        "inference_latency_ms": round((time.perf_counter() - started) * 1000.0, 3),
         "inference_status": "success",
     }
