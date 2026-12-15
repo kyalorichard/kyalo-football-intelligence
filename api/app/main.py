@@ -1898,7 +1898,8 @@ def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_c
              (SELECT COUNT(*) FROM kfi_subscriptions) AS subscription_records,
              (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'paid') AS paid_orders,
              (SELECT COALESCE(SUM(amount_minor), 0) FROM kfi_payment_orders
-                WHERE status = 'paid' AND paid_at >= date_trunc('month', NOW())) AS paid_revenue_month_minor,
+                WHERE status = 'paid' AND currency = 'KES'
+                  AND paid_at >= date_trunc('month', NOW())) AS paid_revenue_month_minor,
              (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'pending') AS pending_payments,
              (SELECT COUNT(*) FROM kfi_ad_campaigns WHERE status = 'active'
                 AND (starts_at IS NULL OR starts_at <= NOW())
