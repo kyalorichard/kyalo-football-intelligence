@@ -1058,7 +1058,7 @@ export default function AdminPage() {
       </section>}
       {tab==="audit" && <section className="adminPanel"><h3>Administrator audit trail</h3><p className="sectionLead">Records of administrator changes to subscriptions, adverts and services.</p><div className="adminTableWrap"><table className="adminTable"><thead><tr><th>Time</th><th>Administrator</th><th>Action</th><th>Entity</th><th>Reference</th></tr></thead><tbody>{audit.map((item,i)=><tr key={i}><td>{new Date(item.created_at).toLocaleString()}</td><td>{item.actor_user_id.slice(0,8)}…</td><td>{item.action}</td><td>{item.entity_type}</td><td>{item.entity_id??"—"}</td></tr>)}</tbody></table>{audit.length===0&&<p className="empty">No administrator changes recorded yet.</p>}</div></section>}
     </>}
-    <AdminCommercialPanels />
+    <AdminCommercialPanels role={summary?.role ?? ""} token={token} />
     <p className="fine">Administrator actions are permission-checked by the KFI API. Do not share administrator accounts. Use a separate named account for each operator.</p>
   </main>;
 }
