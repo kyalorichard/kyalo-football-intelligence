@@ -189,13 +189,32 @@ def main():
                       activated_by, activated_at
                FROM kfi_model_serving_pointers ORDER BY market"""
         ).fetchall()
+        shadow_rows = conn.execute(
+            """SELECT market.key AS market,
+                      COUNT(*) AS attempts,
+                      COUNT(*) FILTER (WHERE market.value->>'status' = 'success') AS successful,
+                      COUNT(*) FILTER (WHERE market.value->>'status' = 'unavailable') AS unavailable,
+                      MAX(p.payload->>'generated_at_utc') AS latest_forecast_at
+               FROM kfi_prediction_ledger p
+               CROSS JOIN LATERAL jsonb_each(
+                   CASE
+                       WHEN jsonb_typeof(
+                           p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                       ) = 'object'
+                       THEN p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                       ELSE '{}'::jsonb
+                   END
+               ) AS market
+               GROUP BY market.key ORDER BY market.key"""
+        ).fetchall()
         report["checks"]["model_serving"] = {
             "validated_artifact_count": artifacts,
             "serving_pointers": [dict(row) for row in pointers],
             "shadow_inference_adapter": "integrated_for_1x2_totals_btts",
+            "shadow_inference_telemetry": [dict(row) for row in shadow_rows],
             "production_traffic_routed": False,
             "status": "review_required" if pointers or artifacts else "no_artifacts_staged",
-            "acceptance_note": "Shadow inference is integrated; inspect actual artifact contracts, inference telemetry, calibration and matched-cohort evidence. This audit never activates production traffic.",
+            "acceptance_note": "Shadow inference is integrated; inspect actual artifact contracts, per-market inference success/failure, calibration and matched-cohort evidence. This audit never activates production traffic.",
         }
 
         ai_table = conn.execute(
