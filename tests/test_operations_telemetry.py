@@ -35,10 +35,11 @@ class OperationsTelemetrySafetyTests(unittest.TestCase):
         self.assertIn("[redacted]", safe)
 
     def test_error_summary_redacts_quoted_environment_secrets(self):
-        error = 'PESAPAL_CONSUMER_SECRET="merchant-secret" API_KEY=private-key'
+        error = 'PESAPAL_CONSUMER_SECRET="merchant-secret" API_KEY=private-key SUPABASE_SERVICE_ROLE_KEY=service-secret'
         safe = _redact_telemetry_error(error)
         self.assertNotIn("merchant-secret", safe)
         self.assertNotIn("private-key", safe)
+        self.assertNotIn("service-secret", safe)
 
     def test_error_summary_is_bounded(self):
         safe = _redact_telemetry_error("x" * 2000, 120)
