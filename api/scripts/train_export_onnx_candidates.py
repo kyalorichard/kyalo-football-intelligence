@@ -302,8 +302,16 @@ def persist_candidates(staging_url, records):
                       to_regclass('public.kfi_model_artifacts') AS artifacts,
                       to_regclass('public.kfi_model_serving_pointers') AS pointers"""
         ).fetchone()
-        if not all(tables.values()):
-            raise RuntimeError("Model governance tables missing; apply migrations 016 and 021-024 first.")
+        traffic_gate = conn.execute(
+            """SELECT EXISTS(
+                   SELECT 1 FROM information_schema.columns
+                   WHERE table_schema='public'
+                     AND table_name='kfi_model_serving_pointers'
+                     AND column_name='traffic_enabled'
+               ) AS available"""
+        ).fetchone()["available"]
+        if not all(tables.values()) or not traffic_gate:
+            raise RuntimeError("Model governance tables/traffic gate missing; apply migrations 016 and 021-028 first.")
         for item in records:
             conn.execute(
                 """INSERT INTO kfi_model_experiments
