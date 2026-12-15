@@ -61,6 +61,36 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(rows[0]["league"], "en.1")
         self.assertEqual(rows[0]["status"], "NS")
 
+
+    def test_openfootball_skips_malformed_records_and_preserves_valid_fixtures(self):
+        client = OpenFootballClient()
+        rows = client._rows({
+            "name": "Premier League",
+            "matches": [
+                {"date": "2026-12-14", "team1": "Arsenal", "team2": "Chelsea",
+                 "score": {"ft": [2, 1]}},
+                None,
+                {"date": "2026-12-15", "team1": "Liverpool", "team2": "Everton",
+                 "score": "invalid"},
+                {"date": "2026-12-16", "team1": "Brighton", "team2": "Fulham"},
+            ],
+        }, "https://example.test/2026-27/en.1.json")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(client._last_rows_report["records_received"], 4)
+        self.assertEqual(client._last_rows_report["records_skipped"], 2)
+        self.assertEqual(client._last_rows_report["record_errors"][0]["record_index"], 1)
+        self.assertIn("must be an object", client._last_rows_report["record_errors"][0]["error_message"])
+
+    def test_openfootball_root_list_keeps_valid_rows_when_other_items_are_malformed(self):
+        client = OpenFootballClient()
+        rows = client._rows([
+            {"date": "2026-12-14", "team1": "A", "team2": "B"},
+            "malformed",
+            {"date": "2026-12-15", "team1": "C", "team2": "D"},
+        ], "https://example.test/2026-27/en.1.json")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(client._last_rows_report["records_skipped"], 1)
+
     def test_openfootball_does_not_invent_scores_for_unplayed_match(self):
         client = OpenFootballClient()
         rows = client._rows(
