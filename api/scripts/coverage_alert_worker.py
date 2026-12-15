@@ -10,9 +10,16 @@ import hashlib
 import json
 import os
 import sys
+from pathlib import Path
 
 import psycopg
 from psycopg.rows import dict_row
+
+SHARED_SRC = str(Path(__file__).resolve().parents[2] / "src")
+if SHARED_SRC not in sys.path:
+    sys.path.insert(0, SHARED_SRC)
+
+from kfi.operations import tracked_operation
 
 OPS_ROLES = ("super_admin", "operations_admin")
 FAILED_DATASET_STATES = {"download_failed", "parse_failed"}
@@ -240,6 +247,20 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
     }
 
 
+@tracked_operation("coverage_operations_alerts")
+def run_coverage_cycle(conn, coverage_reader) -> dict:
+    snapshot = coverage_reader(conn=conn)
+    result = dispatch_coverage_alerts(conn, snapshot)
+    return {
+        **result,
+        "records_processed": (
+            int(result.get("new_alerts", 0))
+            + int(result.get("changed_alerts", 0))
+            + int(result.get("recovered_alerts", 0))
+        ),
+    }
+
+
 def main() -> int:
     environment = os.getenv("KFI_ENVIRONMENT", "local").strip().lower()
     if environment in {"prod", "production"} and os.getenv("KFI_ALLOW_PRODUCTION_COVERAGE_ALERTS") != "true":
@@ -265,7 +286,7 @@ def main() -> int:
             print("Another coverage operations worker is already running; skipping.")
             return 0
         try:
-            result = dispatch_coverage_alerts(conn, coverage(conn=conn))
+            result = run_coverage_cycle(conn, coverage)
         finally:
             conn.execute(
                 "SELECT pg_advisory_unlock(hashtext('kfi_coverage_alert_worker'))"
