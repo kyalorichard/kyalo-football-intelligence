@@ -15,9 +15,9 @@ This register describes repository evidence, not an assertion that every feature
 | API | `api/app/main.py` | FastAPI routes, auth, entitlements, payments, admin and platform services | Broad endpoint surface exists; endpoint-to-screen acceptance remains |
 | Model/data engine | `src/kfi/` | Providers, ingestion, identity, models, forecasts, storage, operations | Implemented research and operational foundation; coverage and validation remain |
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
-| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–026 present in repository; deployed migration state must be verified |
+| Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–027 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
-| Automation | `.github/workflows/`, `api/scripts/`, `src/kfi/operations.py` | CI, fixture refresh, backups and commercial workers | Fixture/AI, coverage, customer-alert, email-outbox and subscription-reminder execution telemetry is persisted; schedule, secret, delivery and restore acceptance still require staging evidence |
+| Automation | `.github/workflows/`, `api/scripts/`, `src/kfi/operations.py` | CI, fixture refresh, backups and commercial workers | Fixture/AI, coverage, customer-alert, email-outbox and subscription-reminder execution telemetry is persisted through migration 027; schedule, secret, delivery and restore acceptance still require staging evidence |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
 
 ## 2. Frontend route register
