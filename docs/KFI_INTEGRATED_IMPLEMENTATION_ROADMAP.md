@@ -282,14 +282,14 @@ M6 is complete only when all seven workstreams are integrated, critical end-to-e
 
 ### Current starting point and explicit carry-forward
 - Model comparison evidence, registry history, drift monitoring and controlled registry rollback exist.
-- Migration 023 and ONNX artifact staging/validation are in the repository; serving activation and actual inference integration remain outstanding.
+- Migration 023 ONNX artifact intake, market-specific inference adapters, governed shadow pointer activation and evidence-gated production traffic controls are implemented in code. Real staging artifacts, migrations 023–028, end-to-end acceptance and super-admin production approval remain outstanding.
 - Historical completeness, provider reconciliation, full feature availability auditing, market-wide evaluation and GPT operational acceptance remain acceptance work. The GPT code path exists, but feeds/credentials, human entity review, evaluation evidence and scheduled execution must still be verified.
 - Existing production forecast generation remains unchanged until the M6 activation gates are met.
 
 
 ## Finalisation correction — migration sequence
 
-The repository migration sequence has been normalised to unique, ordered versions 001–028. Migrations 026–027 add coverage operations alerts and durable worker execution telemetry. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers and 025 operator-approved AI team aliases. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
+The repository migration sequence is unique and ordered 001–028. Migrations 026–027 add coverage operations alerts and worker telemetry; migration 028 adds the default-off production serving traffic gate. The canonical tail is 018–020 recovery/adjudication, 021–024 model governance/artifact serving, 025 AI team aliases, 026 coverage alerts, 027 worker telemetry and 028 traffic approval. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that these migrations are already applied.
 
 The model serving pointer is consumed by the forecast worker for governed shadow inference. Shadow outputs are persisted for comparison and admin monitoring, but they do not replace baseline probabilities or route to users. Production traffic remains unchanged pending real artifact, runtime, calibration, parity, latency, fallback and rollback acceptance.
 
