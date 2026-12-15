@@ -1,0 +1,54 @@
+name: Deploy KFI staging API to Render
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-render-staging-api-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      KFI_STAGING_RENDER_DEPLOY_HOOK_URL: ${{ secrets.KFI_STAGING_RENDER_DEPLOY_HOOK_URL }}
+      KFI_STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+    steps:
+      - name: Validate isolated staging target
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$KFI_STAGING_RENDER_DEPLOY_HOOK_URL" == https://api.render.com/deploy/* ]] || {
+            echo "A Render staging deploy hook is required." >&2
+            exit 1
+          }
+          [[ "$KFI_STAGING_API_URL" == https://*.onrender.com ]] || {
+            echo "KFI_STAGING_API_URL must be the HTTPS staging Render service hostname." >&2
+            exit 1
+          }
+          if [[ "$KFI_STAGING_API_URL" == *"kyalo-football-intelligence-1.onrender.com"* ]]; then
+            echo "Refusing to deploy or probe the known production API hostname from a staging workflow." >&2
+            exit 1
+          fi
+      - name: Trigger Render staging deployment
+        run: curl --fail --silent --show-error --request POST "$KFI_STAGING_RENDER_DEPLOY_HOOK_URL"
+      - name: Wait for staging API health
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 40); do
+            response="$(curl --silent --show-error --fail "$KFI_STAGING_API_URL/health" || true)"
+            if [[ -n "$response" ]] && python -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("status") == "ok" else 1)' "$response"; then
+              echo "Staging API is healthy."
+              exit 0
+            fi
+            echo "Waiting for Render staging API health ($attempt/40)..."
+            sleep 15
+          done
+          echo "Render staging API did not become healthy within 10 minutes." >&2
+          exit 1
