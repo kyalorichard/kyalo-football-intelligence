@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 
 OPS_ROLES = ("super_admin", "operations_admin")
 FAILED_DATASET_STATES = {"download_failed", "parse_failed"}
-WARNING_DATASET_STATES = {"missing", "empty"}
+WARNING_DATASET_STATES = {"missing", "empty", "no_fixture_records"}
 
 
 def _fingerprint(payload: dict) -> str:
@@ -236,7 +236,7 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
 
 def main() -> int:
     environment = os.getenv("KFI_ENVIRONMENT", "local").strip().lower()
-    if environment == "production" and os.getenv("KFI_ALLOW_PRODUCTION_COVERAGE_ALERTS") != "true":
+    if environment in {"prod", "production"} and os.getenv("KFI_ALLOW_PRODUCTION_COVERAGE_ALERTS") != "true":
         print("Refusing production execution without KFI_ALLOW_PRODUCTION_COVERAGE_ALERTS=true.", file=sys.stderr)
         return 3
     database_url = os.getenv("DATABASE_URL")
