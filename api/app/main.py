@@ -6295,6 +6295,31 @@ def transition_registered_model(
         raise HTTPException(status_code=409, detail="Persisted champion/challenger evidence has not passed the governance gates.")
     if request.next_state == "production" and calibration not in {"passed", "waived_with_audit"}:
         raise HTTPException(status_code=409, detail="Production requires passed calibration or an audited waiver.")
+    if request.next_state == "production":
+        serving = conn.execute(
+            """SELECT p.market AS pointer_market, p.artifact_id,
+                      p.model_name AS pointer_model_name, p.model_version AS pointer_model_version,
+                      p.artifact_sha256, p.traffic_enabled,
+                      a.model_name AS artifact_model_name, a.model_version AS artifact_model_version,
+                      a.market AS artifact_market, a.experiment_id AS artifact_experiment_id,
+                      a.artifact_bytes, a.input_schema, a.output_schema, a.validation_status,
+                      r.model_name AS registry_model_name, r.model_version AS registry_model_version,
+                      r.market AS registry_market, r.experiment_id AS registry_experiment_id,
+                      r.state AS registry_state, r.calibration_status, e.status AS experiment_status
+               FROM kfi_model_serving_pointers p
+               JOIN kfi_model_artifacts a ON a.artifact_id=p.artifact_id
+               JOIN kfi_model_registry r
+                 ON r.model_name=p.model_name AND r.model_version=p.model_version
+                AND r.market=p.market
+               JOIN kfi_model_experiments e ON e.experiment_id=a.experiment_id
+               WHERE p.market=%s AND p.model_name=%s AND p.model_version=%s""",
+            (market.lower(), model_name, model_version),
+        ).fetchone()
+        if not serving:
+            raise HTTPException(status_code=409, detail="Select and smoke-test a shadow serving pointer before production registry approval.")
+        readiness = assess_model_serving_pointer(dict(serving))
+        if not readiness.get("shadow_inference_ready"):
+            raise HTTPException(status_code=409, detail={"message": "Serving pointer failed readiness checks.", "diagnostics": readiness})
     approval_fields = ""
     if request.next_state in {"approved", "production"}:
         approval_fields = ", approval_actor=%s, approval_at=NOW()"
@@ -6314,6 +6339,27 @@ def transition_registered_model(
            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
         (model_name, model_version, market.lower(), row["state"], request.next_state, admin.id, reason),
     )
+    if request.next_state in {"retired", "rejected"}:
+        active_pointer = conn.execute(
+            """SELECT artifact_id FROM kfi_model_serving_pointers
+               WHERE market=%s AND model_name=%s AND model_version=%s
+                 AND traffic_enabled=TRUE FOR UPDATE""",
+            (market.lower(), model_name, model_version),
+        ).fetchone()
+        if active_pointer:
+            conn.execute(
+                """UPDATE kfi_model_serving_pointers
+                   SET traffic_enabled=FALSE, traffic_disabled_reason=%s
+                   WHERE market=%s""",
+                (f"Registry transition to {request.next_state}: {reason}", market.lower()),
+            )
+            conn.execute(
+                """INSERT INTO kfi_model_serving_audit
+                   (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+                   VALUES (%s,%s,%s,'deactivated',%s,%s,%s::jsonb)""",
+                (market.lower(), active_pointer["artifact_id"], active_pointer["artifact_id"],
+                 admin.id, reason, json.dumps({"traffic_enabled": False, "registry_state": request.next_state})),
+            )
     _admin_audit(conn, admin, "model.state_transition", "model_registry",
                  f"{model_name}:{model_version}:{market.lower()}",
                  {"from": row["state"], "to": request.next_state, "reason": reason,
