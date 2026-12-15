@@ -6341,9 +6341,10 @@ def transition_registered_model(
                       ce.model_version AS champion_model_version
                FROM kfi_model_comparisons c
                JOIN kfi_model_experiments ce ON ce.experiment_id=c.champion_experiment_id
-               JOIN kfi_model_registry cr
+               LEFT JOIN kfi_model_registry cr
                  ON cr.model_name=ce.model_name AND cr.model_version=ce.model_version
-                AND cr.market=ce.market AND cr.state IN ('approved','production')
+                AND cr.market=ce.market
+               WHERE (ce.model_name='KFI_Baseline_Poisson' OR cr.state IN ('approved','production'))
                WHERE c.comparison_id=%s AND c.challenger_experiment_id=%s AND c.market=%s""",
             (request.comparison_id, evidence_id, market.lower()),
         ).fetchone()
