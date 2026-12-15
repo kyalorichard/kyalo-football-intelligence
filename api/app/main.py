@@ -2691,6 +2691,11 @@ def admin_model_monitoring(
              ON sr.model_name=sp.model_name AND sr.model_version=sp.model_version
             AND sr.market=sp.market
            WHERE NULLIF(p.payload->>'generated_at_utc','')::timestamptz >= NOW() - INTERVAL '30 days'
+             AND (
+                 NOT EXISTS (SELECT 1 FROM kfi_model_serving_pointers current_pointer
+                             WHERE current_pointer.market=market.key)
+                 OR sp.artifact_id IS NOT NULL
+             )
            GROUP BY market.key ORDER BY market.key"""
     ).fetchall()
     shadow_inference = {
