@@ -5203,6 +5203,7 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
             == pointer.get("registry_market")
         ),
         "registry_state_eligible": pointer.get("registry_state") in {"approved", "production"},
+        "calibration_eligible": pointer.get("calibration_status") in {"passed", "waived_with_audit"},
         "experiment_completed": pointer.get("experiment_status") == "completed",
         "registry_experiment_matches": (
             bool(pointer.get("registry_experiment_id"))
