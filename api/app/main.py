@@ -2928,6 +2928,20 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                 "message": f"No update timestamp is available for the {label.lower()}.",
                 "detail": "Confirm that the ingestion and prediction workers have completed at least one successful run.",
             })
+    coverage_alert_table = conn.execute(
+        "SELECT to_regclass('public.kfi_coverage_alert_state') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    coverage_operations_alerts = []
+    if coverage_alert_table:
+        coverage_operations_alerts = conn.execute(
+            """SELECT alert_key, fingerprint, severity, title, message, href,
+                      first_seen_at, last_seen_at, last_notified_at, resolved_at
+               FROM kfi_coverage_alert_state
+               ORDER BY (resolved_at IS NULL) DESC, last_seen_at DESC
+               LIMIT 100"""
+        ).fetchall()
+    active_coverage_alerts = sum(1 for item in coverage_operations_alerts if item["resolved_at"] is None)
+
     return {
         "checked_at": db["checked_at"].isoformat(),
         "freshness": {
@@ -2970,6 +2984,21 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
             "alerts": quality_alerts,
         },
         "provider_alerts": provider_alerts,
+        "coverage_operations": {
+            "available": bool(coverage_alert_table),
+            "active_alerts": active_coverage_alerts,
+            "items": [
+                {
+                    **dict(item),
+                    "first_seen_at": item["first_seen_at"].isoformat() if item["first_seen_at"] else None,
+                    "last_seen_at": item["last_seen_at"].isoformat() if item["last_seen_at"] else None,
+                    "last_notified_at": item["last_notified_at"].isoformat() if item["last_notified_at"] else None,
+                    "resolved_at": item["resolved_at"].isoformat() if item["resolved_at"] else None,
+                }
+                for item in coverage_operations_alerts
+            ],
+            "note": "Persistent provider and historical dataset alerts are populated by the coverage operations worker. An unavailable table means migration 026 has not been applied.",
+        },
         "provider_health": {
             "telemetry": "instrumented" if provider_telemetry_available else "awaiting_first_run",
             "latest_runs": [
