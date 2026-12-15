@@ -338,7 +338,7 @@ A module is complete only when:
 - Migration 023 adds immutable ONNX artifact storage and serving audit records.
 - Super-admin API stages an artifact only when its SHA-256 matches the uploaded bytes, ONNX graph validation passes, and the artifact is linked to the completed experiment for the same candidate/approved registry model version and market.
 - Artifacts are capped at 20 MiB and are listed as metadata; the binary is never returned by the listing API.
-- Staging is not serving activation. Production forecast generation continues to use the existing `predict_match` engine. The next integration step is a market-specific ONNX inference adapter, explicit serving-pointer activation, and serving rollback with end-to-end inference tests.
+- Staging is not serving activation. Forecast generation now loads only governed, calibrated per-market serving pointers and executes the ONNX adapters in shadow mode for 1X2, Over/Under 2.5 and BTTS. Outputs and artifact identity are persisted in prediction evidence; the existing `predict_match` baseline remains authoritative. Production traffic cutover and rollback acceptance remain pending.
 - Migration 023 must be applied to the target database before artifact endpoints are operational.
 
 
@@ -366,7 +366,7 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 
 The repository migration sequence has been normalised to unique, ordered versions 001–027. Migration 027 adds indexed worker execution telemetry. The canonical tail is 018 historical recovery jobs, 019 structured recovery outcomes, 020 fixture-result adjudications, 021 model-registry governance, 022 model-comparison evidence, 023 ONNX artifact intake, 024 model serving pointers, 025 operator-approved AI team aliases and 026 persistent coverage operations alert episodes. The former duplicate-numbered model migration files have been replaced by their canonical 021–024 names. Staging must apply the complete sequence from a clean baseline and verify `/ready`; do not infer that a database already has these migrations applied.
 
-The model serving pointer is currently a control-plane schema only. ONNX artifacts can be validated and staged, but no live inference adapter consumes the pointer; existing prediction serving remains unchanged until that integration is implemented and separately validated.
+The model serving pointer is consumed by the forecast worker for governed shadow inference. Shadow outputs are persisted for comparison and admin monitoring, but they do not replace baseline probabilities or route to users. Production traffic remains unchanged pending real artifact, runtime, calibration, parity, latency, fallback and rollback acceptance.
 
 
 ## Release acceptance source of truth
