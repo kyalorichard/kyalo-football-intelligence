@@ -685,7 +685,7 @@ export default function AdminPage() {
         {summary?.role && ["super_admin","operations_admin"].includes(summary.role) && <div className="adminInfo"><strong>Member announcements</strong><p>Publish an in-app and email announcement to currently active members.</p><button disabled={saving} onClick={()=>void publishAnnouncement()}>Create announcement</button></div>}
         {[
           ["Active subscriptions",summary?.metrics.active_subscriptions],["Paid orders",summary?.metrics.paid_orders],
-          ["Revenue this month",money(summary?.metrics.paid_revenue_month_minor)],["Pending payments",summary?.metrics.pending_payments],
+          ["Revenue this month (KES)",money(summary?.metrics.paid_revenue_month_minor)],["Pending payments",summary?.metrics.pending_payments],
           ["Active advert campaigns",summary?.metrics.active_campaigns],["Active services",summary?.metrics.active_services],
           ["Fixture catalogue",summary?.metrics.catalogue_fixtures],["Subscription records",summary?.metrics.subscription_records],
         ].map(([label,value])=><article className="adminMetric" key={String(label)}><small>{label}</small><strong>{value==null?"—":value}</strong></article>)}
