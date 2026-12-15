@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import wraps
 import json
+import math
 import logging
 import re
 import time
@@ -35,7 +36,8 @@ def _safe_telemetry_details(details: dict | None) -> dict:
         if isinstance(value, bool):
             safe[normalized] = value
         elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            safe[normalized] = max(0, value) if normalized not in {"status"} else value
+            if math.isfinite(float(value)):
+                safe[normalized] = max(0, value)
         elif normalized in {"status", "provider", "operation"} and isinstance(value, str):
             safe[normalized] = value[:80]
     return safe
@@ -79,9 +81,17 @@ def tracked_operation(operation: str):
                 if isinstance(result, dict):
                     details = _safe_telemetry_details(result)
                     candidate_count = result.get("records_processed")
-                    if isinstance(candidate_count, (int, float)) and not isinstance(candidate_count, bool):
+                    if (
+                        isinstance(candidate_count, (int, float))
+                        and not isinstance(candidate_count, bool)
+                        and math.isfinite(float(candidate_count))
+                    ):
                         records_processed = max(0, int(candidate_count))
-                elif isinstance(result, (int, float)) and not isinstance(result, bool):
+                elif (
+                    isinstance(result, (int, float))
+                    and not isinstance(result, bool)
+                    and math.isfinite(float(result))
+                ):
                     records_processed = max(0, int(result))
                 try:
                     import os
