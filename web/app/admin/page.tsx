@@ -534,6 +534,69 @@ export default function AdminPage() {
     } catch (e) { setError(e instanceof Error ? e.message : "Model artifacts could not be loaded."); }
   }
 
+  async function activateShadowPointer(item: any) {
+    const key = `${item.model_name}:${item.model_version}:${item.market}`;
+    const artifacts = modelArtifacts[key] ?? [];
+    const artifact = [...artifacts]
+      .filter((entry:any)=>entry.validation_status==="validated")
+      .sort((a:any,b:any)=>new Date(b.created_at).getTime()-new Date(a.created_at).getTime())[0];
+    if (!artifact) { setError("Load artifacts and ensure this model has a validated ONNX artifact first."); return; }
+    const reason = window.prompt("Reason for selecting this artifact for shadow inference:")?.trim();
+    if (!reason) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await request(`/v1/admin/model-serving/${encodeURIComponent(item.market)}/activate`, {
+        method: "POST",
+        body: JSON.stringify({ artifact_id: artifact.artifact_id, reason }),
+      });
+      setNotice(`${item.market} ONNX artifact selected for shadow inference. Production traffic remains off.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Shadow serving pointer activation failed."); }
+    finally { setSaving(false); }
+  }
+
+  async function setProductionTraffic(item: any, enabled: boolean) {
+    const reason = window.prompt(enabled
+      ? "Reason for enabling production ONNX traffic:"
+      : "Reason for disabling production ONNX traffic and returning to baseline:")?.trim();
+    if (!reason) return;
+    const payload: any = { enabled, reason };
+    if (enabled) {
+      const comparison = modelComparisons.find((entry:any)=>
+        entry.challenger_experiment_id===item.experiment_id &&
+        entry.status==="evidence_passed" && entry.evidence?.cohort_match===true
+      );
+      if (!comparison) { setError("A passing matched-cohort comparison is required."); return; }
+      const stagingReleaseId = window.prompt("Verified staging release/workflow run ID:")?.trim();
+      if (!stagingReleaseId) return;
+      const evidenceHash = window.prompt("SHA-256 of the signed staging acceptance report:")?.trim().toLowerCase();
+      if (!evidenceHash || !/^[0-9a-f]{64}$/.test(evidenceHash)) {
+        setError("Enter a valid 64-character SHA-256 evidence digest."); return;
+      }
+      if (!window.confirm("Confirm runtime parity tests passed against the baseline?")) return;
+      if (!window.confirm("Confirm fallback tests passed and preserve baseline fallback?")) return;
+      if (!window.confirm("Confirm rollback tests passed and the rollback procedure was rehearsed?")) return;
+      payload.comparison_id = comparison.comparison_id;
+      payload.staging_release_id = stagingReleaseId;
+      payload.evidence_report_sha256 = evidenceHash;
+      payload.runtime_parity_passed = true;
+      payload.fallback_test_passed = true;
+      payload.rollback_test_passed = true;
+    }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await request(
+        `/v1/admin/model-serving/${encodeURIComponent(item.market)}/production-traffic`,
+        { method: "POST", body: JSON.stringify(payload) },
+      );
+      setNotice(enabled
+        ? `${item.market} production traffic enabled. It takes effect on the next forecast generation.`
+        : `${item.market} production traffic disabled. Baseline forecasts resume on the next generation.`);
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Production traffic control failed."); }
+    finally { setSaving(false); }
+  }
+
   async function uploadModelArtifact(item: any) {
     const key = `${item.model_name}:${item.model_version}:${item.market}`;
     const file = artifactFiles[key];
