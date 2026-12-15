@@ -4649,9 +4649,25 @@ def reply_to_my_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCrea
 
 @app.get("/v1/admin/support/tickets")
 def admin_support_tickets(status: str | None = Query(default=None,max_length=30), admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
-    rows=conn.execute("""SELECT id,ticket_number,user_id,subject,category,priority,status,assigned_to,created_at,updated_at FROM kfi_support_tickets
-      WHERE (%s::text IS NULL OR status=%s) ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,updated_at DESC LIMIT 300""",(status,status)).fetchall()
-    return {"items":[dict(r) for r in rows]}
+    rows=conn.execute("""SELECT t.id,t.ticket_number,t.user_id,t.subject,t.category,t.priority,t.status,t.assigned_to,t.created_at,t.updated_at,
+      CASE t.priority WHEN 'urgent' THEN t.created_at + INTERVAL '1 hour'
+        WHEN 'high' THEN t.created_at + INTERVAL '4 hours'
+        WHEN 'normal' THEN t.created_at + INTERVAL '24 hours'
+        ELSE t.created_at + INTERVAL '72 hours' END AS first_response_due_at,
+      (SELECT MIN(m.created_at) FROM kfi_support_messages m
+        WHERE m.ticket_id=t.id AND m.author_role='admin') AS first_response_at
+      FROM kfi_support_tickets t
+      WHERE (%s::text IS NULL OR t.status=%s)
+      ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,t.updated_at DESC LIMIT 300""",(status,status)).fetchall()
+    items=[]
+    now=datetime.now(timezone.utc)
+    for row in rows:
+        item=dict(row)
+        due=item.get("first_response_due_at")
+        first=item.get("first_response_at")
+        item["first_response_sla_status"]="met" if first and first <= due else ("breached" if not first and due < now else "pending")
+        items.append(item)
+    return {"items":items}
 
 @app.get("/v1/admin/support/tickets/{ticket_id}")
 def admin_get_support_ticket(ticket_id: uuid.UUID, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
