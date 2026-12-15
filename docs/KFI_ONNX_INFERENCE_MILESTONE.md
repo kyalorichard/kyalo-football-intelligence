@@ -38,9 +38,10 @@ controlled by the approved serving workflow, not an environment flag alone.
 
 ## Market rollout
 
-1. 1X2: adapter contract implemented here; real artifact and staging acceptance pending.
-2. Over/Under and BTTS: implement separate binary-market output contracts and
-   independent calibration/acceptance evidence before enabling.
+1. 1X2: adapter contract implemented; real artifact and staging acceptance pending.
+2. Over/Under (2.5) and BTTS: separate binary-market adapters now enforce ordered
+   two-class outputs and probability-simplex checks; real artifacts and independent
+   calibration/acceptance evidence remain pending.
 3. Correct Score: requires a separately specified score-grid contract.
 4. Corners/cards: remain unavailable until validated event-stat labels, sufficient
    cohort sizes and out-of-time specialist evaluation pass.
@@ -53,4 +54,7 @@ PYTHONPATH=src pytest -q tests/test_onnx_serving.py
 
 Run the full repository CI and staging release audit after applying the change.
 A passing unit suite is not evidence that a real artifact is approved, a serving
-pointer is active, or production inference has switched.
+pointer is active, or production inference has switched. The adapters are reusable
+inference components; the live prediction pipeline has intentionally not been wired
+to consume serving pointers until real market artifacts, feature schemas and staging
+parity evidence are accepted.
