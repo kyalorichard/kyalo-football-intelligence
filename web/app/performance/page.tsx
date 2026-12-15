@@ -17,7 +17,7 @@ type Backtest = {
   test_rows?: number;
   windows?: { train_start?: string; train_end?: string; calibration_start?: string; calibration_end?: string; test_start?: string; test_end?: string };
   markets?: Record<string, { label?: string; status?: string; raw?: { brier_score?: number; log_loss?: number; ece?: number }; calibrated?: { brier_score?: number; log_loss?: number; ece?: number } }> | Array<{ market?: string; n_test?: number; brier?: number; log_loss?: number; accuracy?: number; mean_probability?: number; observed_rate?: number; period_start?: string; period_end?: string }>;
-  specialist_markets?: Array<{ market: string; market_type: string; league_id: string | number; n_test: number; brier: number; log_loss: number; accuracy: number; mean_probability: number; observed_rate?: number | null; calibration_error_ece?: number | null; accuracy_ci_low?: number; accuracy_ci_high?: number; evidence_gate: string; calibration_status: string; training_n_min: number; training_n_max: number; period_start: string; period_end: string }>;
+  specialist_markets?: Array<{ market: string; market_type: string; league_id: string | number; n_test: number; brier?: number; log_loss: number; accuracy?: number; mae?: number; rmse?: number; forecast_distribution?: string[]; mean_probability?: number; observed_rate?: number | null; calibration_error_ece?: number | null; accuracy_ci_low?: number; accuracy_ci_high?: number; evidence_gate: string; calibration_status: string; training_n_min: number; training_n_max: number; period_start: string; period_end: string }>;
   fold_count?: number;
   folds?: Array<{ fold?: number; season?: string; status?: string; train_rows?: number; holdout_rows?: number; train_start?: string; train_end?: string; holdout_start?: string; holdout_end?: string; promotion_eligible?: boolean; markets?: Record<string, { label?: string; status?: string; train_rows?: number; holdout_rows?: number; accuracy?: number; brier_score?: number; log_loss?: number; calibration_bins?: Array<{ lower: number; upper: number; n: number; mean_predicted: number; observed_rate: number }> }> }>;
   holdout_season?: string;
@@ -192,7 +192,7 @@ export default function PerformancePage() {
         <div className="matchPanel backtestPanel">
           <div className="eyebrow">RESEARCH WORKBENCH</div>
           <h3>Model backtesting and season holdout</h3>
-          <p className="sectionLead">Compare chronological walk-forward evaluation with a strict unseen-season holdout. Season holdout trains only on earlier seasons within each competition; no fixture from the held-out season enters training.</p>
+          <p className="sectionLead">Compare chronological walk-forward evaluation, specialist probability and event-count markets, calibration research and strict unseen-season holdouts. All backtests are research-only and leave the production prediction engine unchanged.</p>
           <div className="backtestControls">
             <label>Evaluation method
               <select value={backtestEvaluation} onChange={(e) => setBacktestEvaluation(e.target.value as "walk_forward" | "season_holdout" | "market_walk_forward" | "market_specialist_walk_forward" | "market_expanding" | "market_season_holdout" | "market_calibrated_holdout")}>
@@ -251,16 +251,19 @@ export default function PerformancePage() {
                 <div><small>Promotion status</small><strong>Not eligible</strong></div>
               </div>
               <p>{backtest.message}</p>
-              <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Market</th><th>Competition</th><th>Fixtures</th><th>Accuracy</th><th>Brier</th><th>Log loss</th><th>ECE</th><th>Accuracy 95% CI</th><th>Evidence</th></tr></thead><tbody>
+              <div className="coverageTableWrap"><table className="coverageTable"><thead><tr><th>Market</th><th>Type</th><th>Competition</th><th>Fixtures</th><th>Accuracy / MAE</th><th>Brier / RMSE</th><th>Log loss</th><th>ECE</th><th>95% accuracy CI</th><th>Distribution</th><th>Evidence</th></tr></thead><tbody>
                 {(backtest.specialist_markets ?? []).map((row) => <tr key={row.market + String(row.league_id)}>
-                  <td>{row.market}</td><td>{row.league_id}</td><td>{row.n_test}</td><td>{pct(row.accuracy)}</td>
-                  <td>{row.brier.toFixed(4)}</td><td>{row.log_loss.toFixed(4)}</td>
-                  <td>{row.calibration_error_ece?.toFixed(4) ?? "—"}</td>
-                  <td>{pct(row.accuracy_ci_low)} – {pct(row.accuracy_ci_high)}</td>
+                  <td>{row.market}</td><td>{row.market_type}</td><td>{row.league_id}</td><td>{row.n_test}</td>
+                  <td>{row.market_type === "count" ? (row.mae?.toFixed(3) ?? "—") : pct(row.accuracy)}</td>
+                  <td>{row.market_type === "count" ? (row.rmse?.toFixed(3) ?? "—") : (row.brier?.toFixed(4) ?? "—")}</td>
+                  <td>{row.log_loss.toFixed(4)}</td>
+                  <td>{row.market_type === "count" ? "—" : (row.calibration_error_ece?.toFixed(4) ?? "—")}</td>
+                  <td>{row.market_type === "count" ? "—" : `${pct(row.accuracy_ci_low)} – ${pct(row.accuracy_ci_high)}`}</td>
+                  <td>{row.forecast_distribution?.join(", ") ?? "—"}</td>
                   <td>{row.evidence_gate === "pass" ? "Sample threshold met" : "Insufficient sample"}</td>
                 </tr>)}
               </tbody></table></div>
-              <p className="fine">Results are descriptive, not calibrated forecasts. Correct Score uses a full scoreline distribution. The 100-match gate is applied separately to each market and competition. Corners/cards are excluded until validated event data is available.</p>
+              <p className="fine">Core probability markets and event-count markets are evaluated separately. Corners and card counts appear only where complete event statistics exist in both historical training context and the test fixture. Count-market MAE, RMSE and distribution log loss are not probability-calibration metrics. All results are research-only and do not enable production event-market predictions.</p>
             </> : backtest.evaluation === "market_calibrated_holdout" ? <>
               <div className="backtestSummary">
                 <div><small>Training rows</small><strong>{backtest.train_rows ?? 0}</strong></div>
