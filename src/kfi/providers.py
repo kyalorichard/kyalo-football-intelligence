@@ -297,6 +297,7 @@ class OpenFootballClient:
             "empty_datasets": empty_datasets,
             "fixture_rows": len(rows),
             "records_skipped": sum(item.get("records_skipped", 0) for item in dataset_outcomes),
+            "record_error_count": sum(item.get("records_skipped", 0) for item in dataset_outcomes),
             "seasons_requested": sorted({url.split("/")[-2] for url in urls}),
             "error_count": len(errors),
             "dataset_outcomes": dataset_outcomes,
