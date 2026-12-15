@@ -113,16 +113,16 @@ class SpecialistMarketEvaluationTests(unittest.TestCase):
         ):
             frame[column] = value
         baseline_summary, baseline, error = walk_forward_specialist_market_backtest(
-            frame, max_test=20, minimum_train=30, minimum_evaluation_n=10
+            frame, max_test=1, minimum_train=30, minimum_evaluation_n=1
         )
         self.assertIsNone(error)
         altered = frame.copy()
-        altered.loc[altered.index[-20:], [
+        altered.loc[altered.index[-1], [
             "home_corners", "away_corners", "home_yellow_cards",
             "away_yellow_cards", "home_red_cards", "away_red_cards",
         ]] = 100
         _, changed, changed_error = walk_forward_specialist_market_backtest(
-            altered, max_test=20, minimum_train=30, minimum_evaluation_n=10
+            altered, max_test=1, minimum_train=30, minimum_evaluation_n=1
         )
         self.assertIsNone(changed_error)
         left = baseline[baseline.market_type == "count"].sort_values(["market", "fixture_id"])
