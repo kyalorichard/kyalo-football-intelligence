@@ -79,7 +79,7 @@ KFI_ENVIRONMENT=local DATABASE_URL="$KFI_LOCAL_DATABASE_URL" \
 - [ ] Calibration observations are separate from final holdout observations.
 - [ ] Champion and challenger are evaluated on identical chronological observations.
 - [ ] Brier score, log loss, ECE, sample count, reliability bins and uncertainty are reviewed per market/cohort.
-- [ ] Markets without adequate labelled event statistics remain unavailable.
+- [ ] Markets without adequate labelled event statistics remain unavailable. Where complete event-stat fields exist, specialist walk-forward tests report corner/card count MAE, RMSE and count-distribution log loss using strictly prior same-competition observations.
 - [ ] ONNX artifact hashes, input/output names, shapes, feature ordering, preprocessing and runtime parity are validated before any serving change.
 - [ ] Model promotion and live inference remain disabled unless separately approved.
 
