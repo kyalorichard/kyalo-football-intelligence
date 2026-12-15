@@ -6156,7 +6156,10 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
     )
     return {
         "status": (
-            "shadow_inference_ready" if shadow_inference_ready else
+            "production_traffic_enabled"
+            if shadow_inference_ready and pointer.get("traffic_enabled") is True
+                and pointer.get("registry_state") == "production"
+            else "shadow_inference_ready" if shadow_inference_ready else
             "control_plane_valid_adapter_contract_or_runtime_pending" if control_plane_valid else
             "control_plane_integrity_failed"
         ),
