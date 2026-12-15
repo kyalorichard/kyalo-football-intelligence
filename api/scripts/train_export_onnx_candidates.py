@@ -381,8 +381,10 @@ def main():
     parser.add_argument("--max-training-fixtures", type=int, default=5000)
     parser.add_argument("--minimum-train-rows", type=int, default=120)
     parser.add_argument("--minimum-calibration-rows", type=int, default=60)
-    parser.add_argument("--minimum-test-rows", type=int, default=40)
+    parser.add_argument("--minimum-test-rows", type=int, default=100)
     args = parser.parse_args()
+    if args.minimum_test_rows < 100:
+        raise SystemExit("The final holdout must contain at least 100 rows to support governed champion/challenger comparison.")
 
     if not args.confirm_staging or os.getenv("KFI_ENVIRONMENT") != "staging":
         raise SystemExit("Refusing to run: set KFI_ENVIRONMENT=staging and pass --confirm-staging.")
