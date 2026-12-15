@@ -93,6 +93,8 @@ def test_model_serving_diagnostics_reports_missing_pointer_without_enabling_traf
     assert result["status"] == "no_serving_pointer"
     assert result["control_plane_valid"] is False
     assert result["inference_adapter_enabled"] is False
+    assert result["shadow_adapter_integrated"] is True
+    assert result["production_traffic_routed"] is False
     assert result["traffic_changed"] is False
 
 
@@ -128,6 +130,8 @@ def test_model_serving_diagnostics_checks_artifact_integrity_and_registry_contra
     assert result["checks"]["artifact_sha256_matches"] is True
     assert result["checks"]["registry_identity_matches"] is True
     assert result["inference_adapter_enabled"] is False
+    assert result["shadow_adapter_integrated"] is True
+    assert result["production_traffic_routed"] is False
     assert result["traffic_changed"] is False
 
 
