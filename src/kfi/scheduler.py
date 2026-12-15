@@ -76,6 +76,7 @@ def tracked_ai_intelligence_stage():
     return run_ai_intelligence_stage()
 
 
+@tracked_operation("prediction_generation")
 def run_prediction_stage():
     """Reconcile completed forecasts and generate eligible upcoming forecasts."""
     report = run_prediction_cycle()
