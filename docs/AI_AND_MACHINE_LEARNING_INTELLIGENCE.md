@@ -37,6 +37,17 @@ The pipeline persists source evidence, extracted events and model experiment met
 
 The administrator endpoint and Platform Operations Centre display whether the flags and credentials are configured, the evidence/event/run counts and the latest market metrics. They are read-only controls; enabling a flag requires an operator to configure the server environment and redeploy/restart the worker.
 
+## Scheduled three-window calibration evaluation
+
+When `KFI_ML_RESEARCH_ENABLED=true`, the scheduled research cycle now runs two separate evaluations against the stored fixture catalogue:
+
+1. The existing chronological HistGradientBoosting market experiment.
+2. A disjoint train/calibration/final-test evaluation for 1X2, Over 2.5 and BTTS Yes. The classifier is fitted on the earliest window, Platt calibration is fitted only on the middle window, and the final later window is used once for untouched evaluation.
+
+Both reports are persisted in `kfi_ml_experiment_runs` with separate experiment records. The calibration report includes window boundaries, per-market sample sizes, raw versus calibrated Brier/log-loss/ECE diagnostics, and an explicit `promotion_eligible=false` flag. Insufficient history, missing class diversity or a calibration error fails closed and is recorded as unavailable/insufficient evidence.
+
+This closes the scheduled-evaluation integration gap; it does **not** activate a calibrator in live prediction generation, register a production artifact, or change the serving pointer. Model promotion still requires independent review, matching champion/challenger cohorts, governance approval and a separately validated inference adapter.
+
 ## Market coverage and limits
 The current experimental classifier evaluates 1X2, Over 2.5 and BTTS Yes on a shared chronological holdout. Double Chance can be derived from the 1X2 distribution; Correct Score remains tied to the validated score matrix. The specialist walk-forward evaluator now assesses corner and card count baselines where complete historical labels and at least 20 prior fixture-level observations are available. These are pooled count-distribution diagnostics only; separate team/opponent models require a broader event-data coverage audit and independent market-specific validation.
 
