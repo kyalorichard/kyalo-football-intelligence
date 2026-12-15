@@ -100,7 +100,7 @@ export default function AdminPage() {
       signal: options.signal ?? AbortSignal.timeout(15000),
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.detail ?? "Administrator request failed.");
+    if (!response.ok) throw new Error(`${response.status} ${path}: ${body.detail ?? "Administrator request failed."}`);
     return body;
   }, [api, token]);
 
