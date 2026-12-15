@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .ai_intelligence import GPT_PROMPT_VERSION, extract_match_context, train_experimental_market_models
+from .ai_intelligence import (\n    GPT_PROMPT_VERSION, extract_match_context,\n    train_experimental_market_models, evaluate_market_three_way_calibration,\n)
 from .storage import load_fixtures
 
 
@@ -385,12 +385,45 @@ def run_ai_intelligence_cycle() -> dict:
         fixtures = load_fixtures()
         if fixtures.empty:
             model_report = {"status": "insufficient_data", "markets": {}, "rows": 0}
+            calibration_report = {
+                "status": "insufficient_data", "evaluation": "train_calibrate_test",
+                "markets": {}, "promotion_eligible": False, "reason": "empty_fixture_catalogue",
+            }
         else:
             model_report = train_experimental_market_models(fixtures)
+            # A disjoint train/calibration/final-test evaluation is recorded beside
+            # the ordinary chronological experiment. It never changes serving.
+            try:
+                calibration_report = evaluate_market_three_way_calibration(fixtures)
+            except Exception as exc:
+                calibration_report = {
+                    "status": "evaluation_failed",
+                    "evaluation": "train_calibrate_test",
+                    "reason": type(exc).__name__,
+                    "promotion_eligible": False,
+                }
         safe_report = {key: value for key, value in model_report.items() if key != "model"}
         safe_report["record_key"] = hashlib.sha256(
             json.dumps(safe_report, sort_keys=True, default=str).encode()
         ).hexdigest()
-        _persist_ai_records("kfi_ml_experiment_runs", [safe_report])
-        report["models"] = safe_report
+        calibration_record = {
+            **calibration_report,
+            "experiment_type": "three_window_market_calibration",
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        calibration_record["record_key"] = hashlib.sha256(
+            json.dumps(calibration_record, sort_keys=True, default=str).encode()
+        ).hexdigest()
+        persisted = _persist_ai_records(
+            "kfi_ml_experiment_runs", [safe_report, calibration_record]
+        )
+        report["models"] = {
+            **safe_report,
+            "calibration_evaluation": {
+                key: value for key, value in calibration_report.items()
+                if key != "model"
+            },
+            "experiment_records_persisted": persisted,
+            "production_model_unchanged": True,
+        }
     return report
