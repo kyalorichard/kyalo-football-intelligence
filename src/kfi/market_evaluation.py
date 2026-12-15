@@ -229,25 +229,47 @@ def walk_forward_specialist_market_backtest(
     group_columns = ["market", "market_type", "league_id"]
     for (market, market_type, league_id), group in forecasts.groupby(group_columns, sort=False):
         n = int(group.fixture_id.nunique())
+        common = {
+            "market": market, "market_type": market_type, "league_id": league_id,
+            "n_test": n, "period_start": str(group.date.min()),
+            "period_end": str(group.date.max()),
+            "minimum_evaluation_n": int(minimum_evaluation_n),
+            "evidence_gate": "pass" if n >= minimum_evaluation_n else "insufficient_sample",
+            "training_n_min": int(group.training_n.min()),
+            "training_n_max": int(group.training_n.max()),
+        }
+        if market_type == "count":
+            summaries.append({
+                **common,
+                "mae": float(group.absolute_error.mean()),
+                "rmse": float(np.sqrt(group.squared_error.mean())),
+                "log_loss": float(group.log_loss.mean()),
+                "forecast_distribution": sorted(group.distribution_family.dropna().unique().tolist()),
+                "calibration_status": "count_distribution_evaluation_only",
+            })
+            continue
         correct = int(group.drop_duplicates("fixture_id").correct.sum())
         ci_low, ci_high = _wilson_interval(correct, n)
         summaries.append({
-            "market": market, "market_type": market_type, "league_id": league_id,
-            "n_test": n, "brier": float(group.brier.mean()),
+            **common, "brier": float(group.brier.mean()),
             "log_loss": float(group.log_loss.mean()),
             "accuracy": float(group.correct.mean()),
             "mean_probability": float(group.probability.mean()),
-            "observed_rate": (
-                float(group.actual.mean()) if market_type == "binary" else None
-            ),
+            "observed_rate": float(group.actual.mean()) if market_type == "binary" else None,
             "calibration_error_ece": _reliability_error(group, reliability_bins),
             "accuracy_ci_low": ci_low, "accuracy_ci_high": ci_high,
-            "period_start": str(group.date.min()), "period_end": str(group.date.max()),
-            "minimum_evaluation_n": int(minimum_evaluation_n),
-            "evidence_gate": "pass" if n >= minimum_evaluation_n else "insufficient_sample",
             "calibration_status": "not_calibrated_evaluation_only",
-            "training_n_min": int(group.training_n.min()),
-            "training_n_max": int(group.training_n.max()),
         })
+    for league_id, counts in score_grid_coverage.items():
+        matching = next((
+            item for item in summaries
+            if item["market"] == "Correct Score" and item["league_id"] == league_id
+        ), None)
+        if matching is not None:
+            matching["score_grid_target_n"] = counts["target_n"]
+            matching["score_grid_scored_n"] = counts["scored_n"]
+            matching["score_grid_coverage_rate"] = (
+                counts["scored_n"] / counts["target_n"] if counts["target_n"] else None
+            )
     summary = pd.DataFrame(summaries)
     return summary, forecasts, None
