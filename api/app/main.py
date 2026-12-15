@@ -3753,14 +3753,22 @@ def admin_create_announcement(
 @app.get("/v1/admin/audit-log")
 def admin_audit_log(
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    action: str | None = Query(default=None, max_length=120),
+    entity_type: str | None = Query(default=None, max_length=80),
+    actor_user_id: str | None = Query(default=None, max_length=80),
     admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")), conn=Depends(db_connection),
 ):
     rows = conn.execute(
         """SELECT actor_user_id, action, entity_type, entity_id, details, created_at
-           FROM kfi_admin_audit_log ORDER BY created_at DESC LIMIT %s""",
-        (limit,),
+           FROM kfi_admin_audit_log
+           WHERE (%s::text IS NULL OR action = %s)
+             AND (%s::text IS NULL OR entity_type = %s)
+             AND (%s::text IS NULL OR actor_user_id::text = %s)
+           ORDER BY created_at DESC LIMIT %s OFFSET %s""",
+        (action, action, entity_type, entity_type, actor_user_id, actor_user_id, limit, offset),
     ).fetchall()
-    return {"items": [dict(row) for row in rows]}
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
 
 
 
