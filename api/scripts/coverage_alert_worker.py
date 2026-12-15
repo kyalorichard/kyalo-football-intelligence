@@ -199,7 +199,6 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
                 # Set only after a notification is queued below.
                 previous.get("last_notified_at") if previous and not is_new_version else None,
             ),
-        )
         ).fetchone()
         alert_for_episode = {**alert, "episode_id": state_row["episode_id"]}
         if should_notify:
