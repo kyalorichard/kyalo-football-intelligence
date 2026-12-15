@@ -4,6 +4,7 @@
 CREATE TABLE IF NOT EXISTS kfi_coverage_alert_state (
     alert_key TEXT PRIMARY KEY,
     fingerprint TEXT NOT NULL,
+    episode_id UUID NOT NULL DEFAULT gen_random_uuid(),
     severity TEXT NOT NULL CHECK (severity IN ('critical', 'warning')),
     title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
     message TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 1000),
