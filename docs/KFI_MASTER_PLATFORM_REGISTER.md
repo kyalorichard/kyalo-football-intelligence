@@ -358,7 +358,7 @@ M6 is accepted as a whole, not as a series of small user approval batches. Imple
 ### Governed serving-pointer foundation (migration 024)
 - Migration 024 adds one desired serving-artifact pointer per market, tied by foreign keys to an immutable validated artifact and registered model version.
 - Serving audit actions now include activation/deactivation events.
-- This is control-plane state only. It does not claim that live inference traffic has switched; the runtime adapter must explicitly read and enforce the pointer before activation can be considered operational.
+- The forecast worker now reads eligible pointers for shadow inference and records model identity and market outputs with each forecast. This remains non-serving traffic: baseline predictions remain authoritative until independent calibration, matched-cohort, parity, latency, fallback and rollback gates are accepted.
 - Apply and verify migration 024 in staging before enabling any serving-control API.
 
 
@@ -414,3 +414,13 @@ The following repository-level work is now implemented on `development`:
 Code review of the sensitive mutation routes found audit writes paired with commits for the reviewed subscription updates, cancellation/refund decisions, advertiser invoice updates, platform settings, advert campaign updates and support replies/ticket updates. This is a targeted code-level review, not proof that every mutation route is audited or that the audit log has been exercised in a deployed environment.
 
 **Still open:** verify every privileged mutation route and audit payload systematically; complete browser/API acceptance for each administrator role; verify actual deployed migration state and audit-table availability; and run end-to-end workflows against the intended non-production environment. Passing CI does not establish deployment or production acceptance. No production database writes, migrations, payment activation, deployment or merge to `main` were performed in this update.
+
+
+### Staging ONNX candidate pipeline (December 2026)
+- [x] Add a reproducible staging-only training/export script for 1X2, Over/Under 2.5 and BTTS using the exact `kfi_match_context@1.0.0` 14-feature contract.
+- [x] Preserve whole kickoff-date cohorts across chronological train, calibration-assessment and untouched final-test windows.
+- [x] Export ONNX candidates, run graph/runtime smoke checks, persist candidate experiment/registry records and optionally stage binaries through the authenticated API.
+- [x] Keep calibration pending and production serving unchanged; no automatic promotion.
+- [ ] Configure isolated staging secrets, run the candidate workflow and review its real-data manifest/metrics.
+- [ ] Apply/verify migrations 023–024 in staging and run shadow inference with actual ONNX artifacts.
+- [ ] Complete matched-cohort comparison, calibration review, runtime parity, latency, fallback, rollback and final browser acceptance before any serving cutover.
