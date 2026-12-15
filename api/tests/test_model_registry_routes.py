@@ -298,3 +298,12 @@ def test_onnx_serving_contract_matches_market_labels_and_versioned_feature_schem
         )
     assert wrong_features.value.status_code == 422
 
+def test_model_serving_pointer_and_production_traffic_routes_are_registered():
+    routes = {(route.path, frozenset(route.methods or [])) for route in app.routes}
+    assert (
+        "/v1/admin/model-serving/{market}/activate", frozenset({"POST"})
+    ) in routes
+    assert (
+        "/v1/admin/model-serving/{market}/production-traffic", frozenset({"POST"})
+    ) in routes
+
