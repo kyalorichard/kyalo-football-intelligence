@@ -7,7 +7,7 @@
 - **Web:** Next.js application in `web/` (Vercel root directory: `web`).
 - **API:** FastAPI application in `api/` (Render root directory: `api`).
 - **Shared intelligence:** provider ingestion, model and prediction services in `src/kfi/`.
-- **Database:** PostgreSQL/Supabase migrations in `database/migrations/`; migrations 001–027 are present in the repository, but their application state must be verified in each environment.
+- **Database:** PostgreSQL/Supabase migrations in `database/migrations/`; migrations 001–028 are present in the repository, but their application state must be verified in each environment.
 - **Background operations:** GitHub Actions workflows and API worker scripts.
 - **Research UI:** Streamlit application in `app/streamlit_app.py`, retained separately from the commercial web deployment.
 
@@ -18,7 +18,7 @@ The commercial platform includes public and premium prediction feeds, match and 
 - `development` is the sole active development branch and the branch used by the staging instructions.
 - `main` is the release branch.
 - Existing feature branches and pull requests must be reconciled before they are closed or deleted. Do not merge into `main` without a release decision.
-- Apply and verify all database migrations `001–027` in order. The API `/ready` probe checks the core application schema and authentication configuration. The read-only staging audit additionally requires persistent coverage operations alerts (migration 026) and worker execution telemetry (migration 027).
+- Apply and verify all database migrations `001–028` in order. The API `/ready` probe checks the core application schema and authentication configuration. The read-only staging audit additionally requires persistent coverage operations alerts (migration 026) and worker execution telemetry (migration 027).
 
 ---
 
