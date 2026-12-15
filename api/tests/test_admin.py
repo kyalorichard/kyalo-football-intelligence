@@ -352,3 +352,59 @@ def test_advertiser_invoice_lifecycle_prevents_reopening_or_reversing_terminal_s
     from app.main import _advertiser_invoice_transition_allowed
 
     assert _advertiser_invoice_transition_allowed(current, next_status) is allowed
+
+
+def test_support_first_response_sla_targets_follow_priority_policy():
+    from datetime import datetime, timezone, timedelta
+    from app.main import _support_first_response_sla_status
+
+    created = datetime(2026, 12, 15, 8, 0, tzinfo=timezone.utc)
+    now = created + timedelta(minutes=30)
+    urgent_due, urgent_status = _support_first_response_sla_status("urgent", created, None, now)
+    high_due, high_status = _support_first_response_sla_status("high", created, None, now)
+    normal_due, normal_status = _support_first_response_sla_status("normal", created, None, now)
+    low_due, low_status = _support_first_response_sla_status("low", created, None, now)
+
+    assert urgent_due == created + timedelta(hours=1)
+    assert high_due == created + timedelta(hours=4)
+    assert normal_due == created + timedelta(hours=24)
+    assert low_due == created + timedelta(hours=72)
+    assert [urgent_status, high_status, normal_status, low_status] == ["pending"] * 4
+
+
+def test_support_first_response_sla_detects_met_and_breached_responses():
+    from datetime import datetime, timezone, timedelta
+    from app.main import _support_first_response_sla_status
+
+    created = datetime(2026, 12, 15, 8, 0, tzinfo=timezone.utc)
+    on_time = created + timedelta(minutes=50)
+    late = created + timedelta(hours=2)
+    _, met = _support_first_response_sla_status("urgent", created, on_time)
+    _, breached = _support_first_response_sla_status("urgent", created, late)
+    _, overdue = _support_first_response_sla_status("urgent", created, None, late)
+
+    assert met == "met"
+    assert breached == "breached"
+    assert overdue == "breached"
+
+
+def test_support_assignment_rejects_inactive_or_non_support_admin():
+    import uuid
+    from app.main import SupportTicketUpdate, admin_update_support_ticket
+
+    class AssigneeConnection(FakeAdminConnection):
+        def fetchone(self):
+            return {"role": "finance_admin"}
+
+    admin = UserContext(id="00000000-0000-0000-0000-000000000051", plan="support_admin")
+    conn = AssigneeConnection()
+    with pytest.raises(HTTPException) as exc:
+        admin_update_support_ticket(
+            uuid.UUID("00000000-0000-0000-0000-000000000052"),
+            SupportTicketUpdate(assigned_to=uuid.UUID("00000000-0000-0000-0000-000000000053")),
+            admin,
+            conn,
+        )
+    assert exc.value.status_code == 422
+    assert len(conn.calls) == 1
+    assert not conn.committed
