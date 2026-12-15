@@ -59,6 +59,21 @@ class OnnxServingTests(unittest.TestCase):
         self.assertEqual(vector.dtype, np.float32)
         self.assertEqual(vector.tolist(), [[1600.0, 1500.0, 100.0]])
 
+    def test_missing_features_use_only_registered_finite_imputation_values(self):
+        schema = {
+            **INPUT,
+            "imputation_values": {"home_elo": 1500, "away_elo": 1400, "elo_difference": 100},
+        }
+        vector = build_feature_vector(
+            {"home_elo": 1550, "away_elo": 1400}, schema
+        )
+        self.assertEqual(vector.tolist(), [[1550.0, 1400.0, 100.0]])
+        with self.assertRaises(ServingContractError):
+            build_feature_vector(
+                {"home_elo": 1550, "away_elo": 1400, "elo_difference": float("inf")},
+                schema,
+            )
+
     def test_missing_or_nonfinite_features_fail_closed(self):
         for features in (
             {"home_elo": 1500, "away_elo": 1500},
