@@ -19,7 +19,7 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 | Fixture identity and result governance | Conflict evidence and append-only, auditable result adjudications implemented | Apply migration 020 before using the adjudication controls. Adjudications do not rewrite provider payloads or historical predictions. |
 | Feature snapshots | Deterministic, kickoff-aware generation, idempotent persistence, feature missingness diagnostics, source timestamp availability reporting and reproducible experiment persistence implemented | Source publication/retrieval times are available only when providers supply them. Staging snapshots and experiment manifests have not yet been generated. |
 | Market evaluation | Research-only chronological specialist evaluation for 1X2, totals, BTTS, Double Chance and Correct Score implemented; scheduled ML cycle now also records a disjoint train/calibration/final-test evaluation for 1X2, Over 2.5 and BTTS Yes, with raw versus calibrated Brier/log-loss/ECE diagnostics and fail-closed handling | Latest development quality checks pass. Actual fixture-catalogue evaluation, common holdout comparison across all candidate families and production promotion evidence remain separate gates. Corners/cards require validated event data. |
-| Model governance | Registry lifecycle, comparison evidence, audit trail, ONNX validation/intake and serving-pointer schema implemented; scheduled research reports persist both chronological experiment and three-window calibration records | Live ONNX inference remains intentionally disconnected: no validated model artifact with an agreed feature/output contract has been accepted, and the serving pointer is not consumed by forecast generation. No real-data candidate has been independently accepted. Existing baseline serving remains unchanged. |
+| Model governance | Registry lifecycle, comparison evidence, audit trail, ONNX validation/intake and serving-pointer schema implemented; scheduled research reports persist both chronological experiment and three-window calibration records | Governed ONNX shadow inference is integrated for 1X2, Over/Under 2.5 and BTTS; only eligible serving pointers are loaded, and artifact identity/results are recorded alongside baseline forecasts. The baseline remains authoritative. A staging-only training/export workflow now creates and stages candidates using the exact feature/output contract, but it has not yet been run against the isolated staging fixture catalogue. No real-data artifact has been accepted, no calibration status has passed independent review, and no production traffic has been switched. |
 | GPT match intelligence | Opt-in allowlisted RSS/Atom ingestion, publication/retrieval/extraction lineage, strict structured extraction, prompt-injection guard, prompt/model versioning, successful-result cache, token/latency/source-link diagnostics, exact canonical team identity matching, administrator entity review queue with audited canonical alias mapping, and read-only Match Centre panel implemented | Configure only approved feeds and credentials; complete the measured extraction evaluation set and review conflict cases; verify migration 025, scheduled execution and browser journeys in staging. No feed is enabled by default, no LLM runs on Match Centre page load, and extracted events never change statistical forecasts. |
 | Monitoring and backup | Workflow definitions exist for refresh, commercial workers and PostgreSQL backup | Secrets, AWS OIDC role, bucket, provider credentials and successful run/restore evidence must be verified in the target account. |
 
@@ -46,7 +46,7 @@ The former duplicate-numbered model migrations have been replaced by canonical v
 - Both research reports are persisted as separate idempotent records in `kfi_ml_experiment_runs`.
 - Empty/insufficient data and evaluation exceptions are recorded as non-promotable outcomes. The production forecast engine and model-serving pointer are not changed.
 - Verification on commit `f80711f825ca3f2ef2370142b819361a2e63d80e`: Python compilation and model unit tests passed. Commercial checks (API tests, web dependency audit, type check and Next.js build) passed on the preceding commit `b6dcd6bc25abf30272025bd2a3b95973799c8243`; the final documentation-only commit was covered by the latest quality run.
-- No staging database migration, scheduled worker execution against live fixture data, real-data calibration result, browser acceptance or production inference activation is claimed.
+- No staging database migration, real-data ONNX candidate training, candidate artifact registration, calibration approval, successful final browser acceptance or production inference activation is claimed until the corresponding staging workflow and service checks complete.
 
 ## 3. Automated checks
 
@@ -69,7 +69,10 @@ All items below must be verified against the same staging release candidate:
 - [ ] Generate bounded feature snapshots on staging and verify idempotency, feature coverage and point-in-time restrictions.
 - [ ] Exercise public fixtures, Match Centre, predictions, performance, coverage, premium entitlements, saved teams and alerts on desktop and mobile.
 - [ ] Verify admin roles, audit events, fixture adjudication and model governance actions with separate test accounts.
-- [ ] Verify ONNX intake rejects bad hashes and invalid models. Do not claim live model serving until an inference adapter consumes the serving pointer and fallback tests pass.
+- [ ] Apply migrations 023–024 in staging and verify the serving-pointer diagnostics and immutable artifact tables.
+- [ ] Run the staging ONNX candidate training workflow with the dedicated staging database/API/admin secrets; review the generated manifest and all three market metrics.
+- [ ] Verify artifact intake rejects bad hashes, invalid ONNX graphs, wrong feature order, wrong tensor names and market output-label mismatches.
+- [ ] Register and compare candidates on matched holdout cohorts; complete independent calibration review, runtime parity, latency, fallback and rollback tests. Keep user traffic on the baseline until super-admin approval and release acceptance.
 - [ ] Verify transactional email and match alert delivery using non-production recipients.
 - [ ] Verify subscription lifecycle, cancellation/refund records, advert operations and revenue reconciliation.
 - [ ] Keep payments disabled until the complete Pesapal sandbox matrix passes.
@@ -101,3 +104,11 @@ These code paths require the staging acceptance tests in section 4. In particula
 ## 7. Read-only staging audit automation
 
 The repository retains a read-only database acceptance audit utility for controlled operator use. No new staging environment or staging deployment is being introduced; any production database operation requires explicit review and protection against writes.
+
+
+## Deployment blockers and current operational status
+
+- The API code contains a narrow HTTPS Vercel preview-origin allowlist while preserving explicit `ALLOWED_ORIGINS` entries. Render must deploy the updated `development` revision before this policy is active.
+- The administrator browser test previously failed because Playwright sent the Vercel protection-bypass header to unrelated API/font hosts. The test now scopes that header to the Vercel preview origin and the frontend no longer requests remote Google Fonts. Re-run browser acceptance after the API and frontend deployments are current.
+- Vercel previously returned a build-rate-limit failure. This is an account/build-quota condition, not a code fix; retry the deployment when Vercel permits another build.
+- CI unit/API/web checks have passed on earlier integration commits. The latest commits must complete their own CI and browser acceptance before release sign-off.
