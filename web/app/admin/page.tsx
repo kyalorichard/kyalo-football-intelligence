@@ -95,6 +95,7 @@ export default function AdminPage() {
     const response = await fetch(`${api}${path}`, {
       ...options,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers ?? {}) },
+      signal: options.signal ?? AbortSignal.timeout(15000),
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.detail ?? "Administrator request failed.");
