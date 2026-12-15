@@ -55,6 +55,9 @@ app = FastAPI(title="Kyalo Football Intelligence API", version=settings.app_vers
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.allowed_origins.split(",") if origin.strip()],
+    # Permit only this project's HTTPS Vercel preview deployments in addition
+    # to the explicitly configured production/local origins.
+    allow_origin_regex=r"^https://kyalo-football-intelligence-[a-z0-9-]+\\.vercel\\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "apikey"],
