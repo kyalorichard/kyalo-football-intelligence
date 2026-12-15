@@ -18,7 +18,7 @@ The commercial platform includes public and premium prediction feeds, match and 
 - `development` is the sole active development branch and the branch used by the staging instructions.
 - `main` is the release branch.
 - Existing feature branches and pull requests must be reconciled before they are closed or deleted. Do not merge into `main` without a release decision.
-- Apply and verify all database migrations `001–027` in order. The API `/ready` probe checks the required schema, including customer watchlists, alert delivery state, saved-prediction history and persistent coverage operations alert state and worker execution telemetry.
+- Apply and verify all database migrations `001–027` in order. The API `/ready` probe checks the core application schema and authentication configuration. The read-only staging audit additionally requires persistent coverage operations alerts (migration 026) and worker execution telemetry (migration 027).
 
 ---
 
