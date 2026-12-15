@@ -98,8 +98,8 @@ def tracked_operation(operation: str):
                                         status TEXT NOT NULL CHECK (status IN ('success','failed')),
                                         started_at TIMESTAMPTZ NOT NULL,
                                         finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                                        duration_ms BIGINT NOT NULL DEFAULT 0,
-                                        records_processed BIGINT,
+                                        duration_ms BIGINT NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+                                        records_processed BIGINT CHECK (records_processed IS NULL OR records_processed >= 0),
                                         details JSONB NOT NULL DEFAULT '{}'::jsonb,
                                         error_summary TEXT
                                     )
