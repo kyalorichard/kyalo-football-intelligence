@@ -11,6 +11,7 @@ import argparse
 import logging
 import os
 import time
+import json
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 
@@ -130,7 +131,7 @@ def daily_pipeline():
                 LOG.info(
                     "Catalogue provider=%s status=%s seasons=%s datasets_loaded=%s/%s "
                     "missing=%s download_failed=%s parse_failed=%s empty=%s errors=%s "
-                    "fixtures_rejected=%s rows=%s",
+                    "fixtures_rejected=%s record_errors=%s rows=%s",
                     item.get("provider"), item.get("status"),
                     ",".join(item.get("seasons_requested", [])) or "not reported",
                     item.get("datasets_loaded", "—"), item.get("datasets_requested", "—"),
@@ -140,8 +141,19 @@ def daily_pipeline():
                     item.get("datasets_empty", "—"),
                     item.get("error_count", "—"),
                     item.get("fixtures_rejected", "—"),
+                    item.get("record_error_count", "—"),
                     item.get("catalogue_fixture_rows", item.get("fixtures_returned", "—")),
                 )
+                for dataset in item.get("dataset_outcomes", []):
+                    if dataset.get("records_skipped"):
+                        LOG.warning(
+                            "Provider record diagnostics: season=%s competition=%s "
+                            "dataset=%s received=%s skipped=%s examples=%s",
+                            dataset.get("season"), dataset.get("competition_code"),
+                            dataset.get("dataset_url"), dataset.get("records_received"),
+                            dataset.get("records_skipped"),
+                            json.dumps(dataset.get("record_errors", [])[:5], default=str),
+                        )
             if failed_providers:
                 catalogue_error = "Catalogue providers failed: " + ", ".join(failed_providers)
             elif not catalogue_succeeded:
