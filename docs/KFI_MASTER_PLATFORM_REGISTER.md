@@ -17,7 +17,7 @@ This register describes repository evidence, not an assertion that every feature
 | Legacy research UI | `app/` | Streamlit research and analysis application | Retained; keep separate from commercial Next.js deployment |
 | Database | `database/migrations/` | PostgreSQL/Supabase schema evolution | Migrations 001–026 present in repository; deployed migration state must be verified |
 | Tests | `tests/`, `api/tests/` | Model, ingestion, storage, settlement, API and commercial regression tests | Significant coverage exists; full acceptance suite remains |
-| Automation | `.github/workflows/`, `api/scripts/` | CI, fixture refresh, backups and commercial workers | Workflows exist; production schedules/secrets/run history need verification |
+| Automation | `.github/workflows/`, `api/scripts/`, `src/kfi/operations.py` | CI, fixture refresh, backups and commercial workers | Fixture/AI, coverage, customer-alert, email-outbox and subscription-reminder execution telemetry is persisted; schedule, secret, delivery and restore acceptance still require staging evidence |
 | Documentation | `docs/` | Methodology, deployment, commercial operations and roadmap | Extensive but some descriptions need reconciliation |
 
 ## 2. Frontend route register
