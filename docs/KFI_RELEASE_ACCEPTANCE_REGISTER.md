@@ -115,3 +115,17 @@ The repository retains a read-only database acceptance audit utility for control
 - The ONNX candidate training test fixture was corrected to provide sufficient observations in each chronological window. The latest quality run on commit `89b4896ba10a284d8e779bdd2b48a06efc5c7e48` passed compilation and all model unit tests. The commercial platform checks passed on commit `553bf4f5569443348fe8668ba35f8ab9c7175281`; the API test job also passed on the preceding integration candidate.
 - Vercel previously returned a build-rate-limit failure. This is an account/build-quota condition, not a code fix; retry the development deployment when Vercel permits another build. The updated API also requires a development Render deployment before browser/API integration can be accepted.
 - Staging migrations, provider refresh, historical recovery, feature snapshot generation, full administrator/member browser journeys, scheduled workers, backup/restore, GPT feed evaluation, live model inference parity and Pesapal sandbox verification remain unaccepted. Payments remain disabled, baseline forecasts remain authoritative, and production release is not approved.
+
+
+## 8. Production read-only readiness audit — 2026-12-16
+
+A separate production-safe audit is available at `api/scripts/audit_production_readonly.py`, with a manual GitHub Actions entry point at `.github/workflows/production-readonly-audit.yml`.
+
+- It uses the existing repository Actions secret `DATABASE_URL`; it does not require or create staging credentials.
+- It requires `KFI_ENVIRONMENT=production` and an explicit read-only acknowledgement.
+- The first database command sets the PostgreSQL transaction to READ ONLY; a read-only state check must pass before audit queries proceed.
+- It applies short statement and lock timeouts and reports aggregate counts/statuses only. It does not select customer identities, email addresses or payment details.
+- It performs no migrations, provider refresh, worker execution, model training/registration, payment actions or model traffic changes.
+- The workflow is manual and retains a JSON artifact for 14 days.
+
+The audit has been committed to `development`, but has **not yet been executed against the production database**. A workflow run and its artifact are required before reporting production database findings. A successful database audit is not full production acceptance; API health, browser journeys, provider freshness, security and backup restoration remain separate gates.
