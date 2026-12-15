@@ -128,7 +128,7 @@ Test at desktop, tablet and narrow mobile widths.
 
 ## 8. Priority 5 — Production operations and release readiness
 
-- [ ] All migrations 001–027 are applied in order to the dedicated staging database.
+- [ ] All migrations 001–028 are applied in order to the dedicated staging database.
 - [ ] API `/health` and `/ready` pass against staging.
 - [ ] Fixture ingestion, prediction generation, match alerts, coverage alerts, email outbox and subscription lifecycle workers have recorded successful runs.
 - [ ] Read-only staging audit reports grouped worker run history, latest run times, durations and error summaries; missing history is treated as awaiting evidence, not healthy.
