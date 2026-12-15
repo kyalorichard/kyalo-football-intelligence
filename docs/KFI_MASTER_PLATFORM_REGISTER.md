@@ -365,7 +365,7 @@ The model serving pointer is currently a control-plane schema only. ONNX artifac
 
 ## Release acceptance source of truth
 
-Use [`docs/KFI_RELEASE_ACCEPTANCE_REGISTER.md`](KFI_RELEASE_ACCEPTANCE_REGISTER.md) as the consolidated implementation-versus-operational-acceptance checklist for final staging and release decisions.
+Use [`docs/KFI_RELEASE_ACCEPTANCE_REGISTER.md`](KFI_RELEASE_ACCEPTANCE_REGISTER.md) as the consolidated implementation-versus-operational-acceptance checklist for final staging and release decisions. Use [`docs/KFI_FIVE_PRIORITY_LOCAL_ACCEPTANCE.md`](KFI_FIVE_PRIORITY_LOCAL_ACCEPTANCE.md) for the coordinated local and staging verification pass across all five priorities.
 
 
 ## Coordinated five-priority finalisation programme — 2026-12-15
