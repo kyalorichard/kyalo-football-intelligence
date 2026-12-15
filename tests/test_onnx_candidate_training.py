@@ -27,8 +27,8 @@ class OnnxCandidateTrainingTests(unittest.TestCase):
     def test_chronological_windows_do_not_overlap(self):
         dates = pd.date_range("2025-01-01", periods=20, freq="D", tz="UTC")
         frame = pd.DataFrame({
-            "date": np.repeat(dates, 5),
-            "target": np.tile([0, 1, 2, 0, 1], len(dates)),
+            "date": np.repeat(dates, 10),
+            "target": np.tile([0, 1, 2, 0, 1, 2, 0, 1, 2, 0], len(dates)),
         })
         train, calibration, test = split_chronologically(
             frame, minimum_train=50, minimum_calibration=20, minimum_test=20
