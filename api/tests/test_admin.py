@@ -276,3 +276,23 @@ def test_platform_setting_rejects_non_boolean_advertising_toggle_before_write():
     assert exc.value.status_code == 422
     assert not conn.calls
     assert not conn.committed
+
+
+def test_every_mutating_admin_route_writes_audit_and_commits():
+    import inspect
+    from app.main import app
+
+    mutations = {"POST", "PUT", "PATCH", "DELETE"}
+    checked = []
+    missing = []
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        methods = set(getattr(route, "methods", set()) or set())
+        if not path.startswith("/v1/admin/") or not methods.intersection(mutations):
+            continue
+        source = inspect.getsource(route.endpoint)
+        checked.append((sorted(methods.intersection(mutations)), path))
+        if "_admin_audit(" not in source or ".commit(" not in source:
+            missing.append((path, sorted(methods.intersection(mutations))))
+    assert checked, "Expected to discover mutating administrator API routes."
+    assert not missing, f"Mutating administrator routes must audit and commit: {missing}"
