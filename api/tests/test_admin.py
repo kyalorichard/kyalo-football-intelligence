@@ -224,3 +224,55 @@ def test_super_admin_bypasses_each_scoped_role(role):
         plan="super_admin",
     )
     assert dependency(admin=super_user).id == super_user.id
+
+
+def test_advertiser_invoice_cannot_be_marked_paid_without_payment_reference():
+    import uuid
+    from app.main import AdvertInvoiceUpdate, update_advertiser_invoice
+
+    admin = UserContext(id="00000000-0000-0000-0000-000000000031", plan="finance_admin")
+    conn = FakeAdminConnection()
+    with pytest.raises(HTTPException) as exc:
+        update_advertiser_invoice(
+            uuid.UUID("00000000-0000-0000-0000-000000000032"),
+            AdvertInvoiceUpdate(status="paid"),
+            admin,
+            conn,
+        )
+    assert exc.value.status_code == 422
+    assert not conn.calls
+    assert not conn.committed
+
+
+def test_platform_setting_rejects_invalid_default_currency_before_write():
+    from app.main import PlatformSettingUpdate, update_platform_setting
+
+    admin = UserContext(id="00000000-0000-0000-0000-000000000033", plan="super_admin")
+    conn = FakeAdminConnection()
+    with pytest.raises(HTTPException) as exc:
+        update_platform_setting(
+            "default_currency",
+            PlatformSettingUpdate(setting_value="EUR"),
+            admin,
+            conn,
+        )
+    assert exc.value.status_code == 422
+    assert not conn.calls
+    assert not conn.committed
+
+
+def test_platform_setting_rejects_non_boolean_advertising_toggle_before_write():
+    from app.main import PlatformSettingUpdate, update_platform_setting
+
+    admin = UserContext(id="00000000-0000-0000-0000-000000000034", plan="super_admin")
+    conn = FakeAdminConnection()
+    with pytest.raises(HTTPException) as exc:
+        update_platform_setting(
+            "advertising_enabled",
+            PlatformSettingUpdate(setting_value="true"),
+            admin,
+            conn,
+        )
+    assert exc.value.status_code == 422
+    assert not conn.calls
+    assert not conn.committed
