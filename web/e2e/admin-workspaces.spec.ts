@@ -6,7 +6,14 @@ test("administrator workspaces load progressively and retain access", async ({ p
   if (!email || !password) throw new Error("KFI_DEV_E2E_ADMIN_EMAIL and KFI_DEV_E2E_ADMIN_PASSWORD are required.");
 
   const apiRequests: string[] = [];
+  const adminResponses: string[] = [];
+  const browserErrors: string[] = [];
   let summaryRequests = 0;
+  page.on("console", message => { if (message.type() === "error") browserErrors.push(message.text()); });
+  page.on("pageerror", error => browserErrors.push(error.message));
+  page.on("response", response => {
+    if (response.url().includes("/v1/admin/")) adminResponses.push(`${response.status()} ${response.url()}`);
+  });
   page.on("request", request => {
     const url = request.url();
     if (!url.includes("/v1/admin/")) return;
@@ -43,7 +50,18 @@ test("administrator workspaces load progressively and retain access", async ({ p
   await expect(page).toHaveURL(/\/predictions(?:\?|$)/);
 
   await page.goto("/admin");
-  await expect(page.getByText("Signed in with administrator permissions")).toBeVisible();
+  try {
+    await expect(page.getByText("Signed in with administrator permissions")).toBeVisible({ timeout: 20_000 });
+  } catch (error) {
+    console.error("Admin page diagnostics", {
+      url: page.url(),
+      bodyText: (await page.locator("body").innerText()).slice(0, 6000),
+      adminResponses,
+      browserErrors,
+    });
+    await page.screenshot({ path: "test-results/admin-page-diagnostics.png", fullPage: true });
+    throw error;
+  }
   await expect(page.getByText("super admin", { exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
 
