@@ -39,6 +39,9 @@ Replace the placeholder with the UUID of the trusted staging account. Do not com
 - Customer directory based on subscription and payment records. The UI displays Auth UUIDs, not email addresses; the API does not use a Supabase service-role key to enumerate private Auth profiles.
 - Subscription review and manual status/plan/period-end administration, with audit entries.
 - Read-only payment transaction monitoring. Payment state remains controlled by verified payment-provider events.
+- Support queue assignment to an active support, operations or super administrator, with server-side role validation and audit logging.
+- First-response SLA monitoring: urgent 1 hour, high 4 hours, normal 24 hours and low 72 hours. The API reports pending, met or breached based on the first administrator response timestamp. These are initial operational targets, not contractual guarantees.
+
 - Advert campaign creation, placement, scheduling, budget metadata, status changes, pause and archive.
 - Public sponsored placements on the homepage, dashboard, fixtures, predictions and performance pages, with basic impression and click counters.
 - Service catalogue availability and access-tier metadata changes.
@@ -75,3 +78,12 @@ The operations administrator can use read-only football diagnostics in the Platf
 - `GET /v1/admin/capabilities`: returns the authenticated administrator's role and effective workspace capability list. API dependencies remain the security boundary; hiding a frontend tab is not authorization.
 
 The marketing analytics endpoint also reports queued, sent and failed marketing-email outbox counts, repeated failures (three or more attempts), and the oldest pending message. The Admin Marketing Growth Centre displays this delivery queue alongside campaign events. Email is the only enabled publishing channel; other channel selections are planning metadata and must not be represented as delivered campaigns.
+
+
+## Support service-level policy
+
+The administrator support queue exposes assignment and first-response SLA fields. Assignments accept only active users with support_admin, operations_admin or super_admin roles. The initial first-response targets are 1 hour for urgent, 4 hours for high, 24 hours for normal and 72 hours for low priority. The first administrator-authored message is treated as the first response. SLA status is calculated at read time; no background scheduler or automated escalation has been configured.
+
+## Protected development browser acceptance
+
+The Vercel development preview is protected by Vercel Deployment Protection. GitHub Actions browser acceptance therefore requires the repository secret KFI_DEV_VERCEL_BYPASS_SECRET, created from the Vercel project's protection-bypass token. The workflow passes it only as the x-vercel-protection-bypass request header. Keep this secret scoped to the development preview and never use it for production.
