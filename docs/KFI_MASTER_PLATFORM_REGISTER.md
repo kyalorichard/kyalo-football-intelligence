@@ -6,6 +6,10 @@
 
 This register describes repository evidence, not an assertion that every feature is deployed or production-operational. A code file, endpoint, migration or CI workflow is evidence of implementation only. Operational completion requires an end-to-end test against the intended environment.
 
+## 0. Active consolidated delivery milestone
+
+The frontend and administrator work is grouped under **KFI-FE-ADMIN-01** in `docs/KFI_FRONTEND_ADMIN_MILESTONE.md`. It covers public discovery, member workflows, shared UX, route integrity, administrator backend workflows, role security, auditability, operations and end-to-end acceptance. It is one integrated acceptance milestone, not a set of independent page releases. Scope is defined; implementation and release evidence remain pending. This does not authorize production writes, schema migrations, payment activation or model promotion.
+
 ## 1. Platform architecture
 
 | Layer | Repository location | Responsibility | Current assessment |
