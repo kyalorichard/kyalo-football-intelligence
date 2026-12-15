@@ -1,9 +1,9 @@
 import { test, expect } from "@playwright/test";
 
 test("administrator workspaces load progressively and retain access", async ({ page }) => {
-  const email = process.env.KFI_E2E_ADMIN_EMAIL;
-  const password = process.env.KFI_E2E_ADMIN_PASSWORD;
-  if (!email || !password) throw new Error("KFI_E2E_ADMIN_EMAIL and KFI_E2E_ADMIN_PASSWORD are required.");
+  const email = process.env.KFI_DEV_E2E_ADMIN_EMAIL;
+  const password = process.env.KFI_DEV_E2E_ADMIN_PASSWORD;
+  if (!email || !password) throw new Error("KFI_DEV_E2E_ADMIN_EMAIL and KFI_DEV_E2E_ADMIN_PASSWORD are required.");
 
   const apiRequests: string[] = [];
   let summaryRequests = 0;
