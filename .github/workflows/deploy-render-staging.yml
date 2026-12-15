@@ -18,6 +18,7 @@ jobs:
     env:
       KFI_STAGING_RENDER_DEPLOY_HOOK_URL: ${{ secrets.KFI_STAGING_RENDER_DEPLOY_HOOK_URL }}
       KFI_STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+      KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
     steps:
       - name: Validate isolated staging target
         shell: bash
@@ -35,6 +36,10 @@ jobs:
             echo "Refusing to deploy or probe the known production API hostname from a staging workflow." >&2
             exit 1
           fi
+          [[ "$KFI_DEV_E2E_BASE_URL" == https://kyalo-football-intelligence-*.vercel.app ]] || {
+            echo "KFI_DEV_E2E_BASE_URL must be the HTTPS Vercel preview origin, not production." >&2
+            exit 1
+          }
       - name: Trigger Render staging deployment
         run: curl --fail --silent --show-error --request POST "$KFI_STAGING_RENDER_DEPLOY_HOOK_URL"
       - name: Wait for staging API health
@@ -52,3 +57,18 @@ jobs:
           done
           echo "Render staging API did not become healthy within 10 minutes." >&2
           exit 1
+
+      - name: Verify preview-origin CORS preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          headers="$(curl --silent --show-error --dump-header - --output /dev/null \
+            --request OPTIONS "$KFI_STAGING_API_URL/v1/admin/summary" \
+            --header "Origin: $KFI_DEV_E2E_BASE_URL" \
+            --header "Access-Control-Request-Method: GET" \
+            --header "Access-Control-Request-Headers: authorization,content-type,apikey")"
+          printf '%s\n' "$headers"
+          printf '%s\n' "$headers" | grep -i -F "access-control-allow-origin: $KFI_DEV_E2E_BASE_URL" >/dev/null || {
+            echo "Render API did not return the expected preview-origin CORS header." >&2
+            exit 1
+          }
