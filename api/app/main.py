@@ -5681,7 +5681,7 @@ def control_model_production_traffic(
            WHERE comparison_id=%s AND challenger_experiment_id=%s AND market=%s""",
         (request.comparison_id, pointer["registry_experiment_id"], market),
     ).fetchone()
-    comparison_evidence = comparison["evidence"] if comparison else {}
+    comparison_evidence = (comparison["evidence"] or {}) if comparison else {}
     if (not comparison or comparison["status"] != "evidence_passed"
             or comparison_evidence.get("cohort_match") is not True
             or int(comparison_evidence.get("n_test") or 0) < 100):
