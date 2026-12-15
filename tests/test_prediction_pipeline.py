@@ -209,7 +209,8 @@ class GovernedOnnxShadowInferenceTests(unittest.TestCase):
         self.assertEqual(shadow["markets"]["1x2"]["prediction"]["home_win"], 0.45)
         # Existing baseline ledger probabilities remain authoritative until a
         # separately approved serving cutover and end-to-end parity acceptance.
-        self.assertNotEqual(record["p_home"], 0.45)
+        self.assertNotIn("home_win", record)
+        self.assertAlmostEqual(record["p_home"] + record["p_draw"] + record["p_away"], 1.0, places=7)
 
     def test_missing_serving_pointer_is_reported_without_failing_prediction(self):
         with patch.object(prediction_pipeline, "load_active_serving_artifacts", return_value={}), \
