@@ -211,6 +211,12 @@ def export_onnx(model, market, output_path: Path):
         "input_schema": {
             "feature_set": FEATURE_SET, "feature_set_version": FEATURE_SET_VERSION,
             "features": list(EXPECTED_FEATURES), "input_name": inputs[0].name,
+            "preprocessing": "median_imputer_standard_scaler_logistic_regression",
+            "imputation_values": {
+                name: float(value) for name, value in zip(
+                    EXPECTED_FEATURES, model.named_steps["imputer"].statistics_
+                )
+            },
         },
         "output_schema": {"output_name": output_name, "labels": labels},
         "onnx_checker": "passed", "onnxruntime_smoke_test": "passed",
