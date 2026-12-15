@@ -2953,8 +2953,52 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
         ).fetchall()
     active_coverage_alerts = sum(1 for item in coverage_operations_alerts if item["resolved_at"] is None)
 
+    health_checks = [
+        {"key": "database", "label": "Database connection", "status": "healthy",
+         "detail": f"PostgreSQL {db['postgres_version']} responded to the operational query."},
+        {"key": "fixture_catalogue", "label": "Fixture catalogue freshness",
+         "status": "healthy" if fixture_freshness["status"] == "fresh" else ("warning" if fixture_freshness["status"] == "stale" else "unknown"),
+         "detail": f"{fixtures['total']} fixtures; freshness {fixture_freshness['status']}."},
+        {"key": "prediction_ledger", "label": "Prediction ledger freshness",
+         "status": "healthy" if prediction_freshness["status"] == "fresh" else ("warning" if prediction_freshness["status"] == "stale" else "unknown"),
+         "detail": f"{predictions['total']} records; freshness {prediction_freshness['status']}."},
+        {"key": "provider_telemetry", "label": "Provider ingestion telemetry",
+         "status": "healthy" if provider_telemetry_available else "unknown",
+         "detail": "Latest provider attempts are recorded." if provider_telemetry_available else "Provider run telemetry table is unavailable; provider health cannot be confirmed."},
+        {"key": "worker_telemetry", "label": "Worker execution telemetry",
+         "status": "healthy" if telemetry_available else "unknown",
+         "detail": f"{len(latest_runs)} latest worker operation records available." if telemetry_available else "Worker run telemetry table is unavailable; scheduled execution cannot be confirmed."},
+        {"key": "coverage_alerts", "label": "Persistent coverage alert queue",
+         "status": "healthy" if coverage_alert_table else "unknown",
+         "detail": f"{active_coverage_alerts} active alert episodes." if coverage_alert_table else "Migration 026 is not applied or the alert-state table is unavailable."},
+        {"key": "authentication", "label": "Supabase authentication configuration",
+         "status": "healthy" if settings.supabase_url and settings.supabase_anon_key else "critical",
+         "detail": "Supabase URL and anon key are configured." if settings.supabase_url and settings.supabase_anon_key else "Required authentication configuration is missing."},
+        {"key": "payments", "label": "Payment processing",
+         "status": "disabled" if not settings.payments_enabled else ("healthy" if settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id else "warning"),
+         "detail": "Payment processing is intentionally disabled." if not settings.payments_enabled else ("Pesapal credentials are configured." if settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id else "Payments are enabled but Pesapal credentials are incomplete.")},
+    ]
+    health_counts = {
+        "critical": sum(1 for item in health_checks if item["status"] == "critical"),
+        "warning": sum(1 for item in health_checks if item["status"] == "warning"),
+        "unknown": sum(1 for item in health_checks if item["status"] == "unknown"),
+        "healthy": sum(1 for item in health_checks if item["status"] == "healthy"),
+        "disabled": sum(1 for item in health_checks if item["status"] == "disabled"),
+    }
+    overall_health = "critical" if health_counts["critical"] else (
+        "warning" if health_counts["warning"] else (
+            "unknown" if health_counts["unknown"] else "healthy"
+        )
+    )
+
     return {
         "checked_at": db["checked_at"].isoformat(),
+        "system_health": {
+            "status": overall_health,
+            "counts": health_counts,
+            "checks": health_checks,
+            "note": "Read-only operational indicators. Unknown means telemetry or evidence is unavailable; disabled payments are informational and do not imply a fault. This is not a production release acceptance decision.",
+        },
         "freshness": {
             "threshold_hours": 8,
             "fixtures": fixture_freshness,
