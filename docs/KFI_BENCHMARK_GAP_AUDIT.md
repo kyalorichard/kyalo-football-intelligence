@@ -58,13 +58,13 @@ KFI already has a broad commercial and intelligence foundation. The next phase s
 - Performance workspace exposes Brier score, log loss, ECE, accuracy, sample sizes and competition/model breakdowns.
 - Premium prediction UI has market groups for 1X2, goals, BTTS, double chance, correct score, corners and cards, and can explain when some markets are unavailable.
 - Model registry and comparison governance require evidence and calibration eligibility.
-- Serving-pointer diagnostics are read-only. The ONNX inference adapter remains disabled and does not route production traffic.
+- The ONNX adapters now consume eligible serving pointers in shadow mode. Shadow predictions are recorded for diagnostics; production traffic remains on the baseline.
 
 **Gaps / risks**
-- The integrated roadmap still marks separate chronological calibration-sample assessment as incomplete.
+- The research evaluator and new staging candidate pipeline use disjoint chronological train, calibration-assessment and final-test cohorts. Real-data evaluation and independent calibration approval remain outstanding.
 - Candidate models are not yet accepted as compared on identical holdout observations across all supported cohorts.
 - Corners and cards require validated event labels and sufficient samples; their UI presence does not establish valid model coverage.
-- The ONNX market-specific feature/input/output contract and inference adapter remain unimplemented/unenabled.
+- The ONNX market-specific feature/input/output contract and shadow inference adapters are implemented. Real-data candidate artifacts, staging runtime parity and production activation remain unverified.
 - A passing registry or pointer diagnostic is not proof of a working production inference pipeline.
 
 **Acceptance**
