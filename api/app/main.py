@@ -1273,6 +1273,16 @@ def prediction_backtest(
             }
         sample = market_forecasts.head(60).copy()
         sample["date"] = sample["date"].astype(str)
+        # Mixed market types have intentionally sparse columns; replace NaN
+        # with JSON null before the FastAPI response encoder sees the records.
+        market_summary_records = (
+            market_summary.astype(object).where(pd.notna(market_summary), None)
+            .to_dict(orient="records")
+        )
+        sample_forecast_records = (
+            sample.astype(object).where(pd.notna(sample), None)
+            .to_dict(orient="records")
+        )
         return {
             "available": True, "evaluation": evaluation,
             "message": (
@@ -1284,8 +1294,8 @@ def prediction_backtest(
             "usable_completed_fixtures": len(usable),
             "competition_filter": competition,
             "minimum_train": minimum_train, "max_test": max_test,
-            "specialist_markets": market_summary.to_dict(orient="records"),
-            "sample_forecasts": sample.to_dict(orient="records"),
+            "specialist_markets": market_summary_records,
+            "sample_forecasts": sample_forecast_records,
             "promotion_eligible": False,
         }
 
