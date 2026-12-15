@@ -2666,6 +2666,7 @@ def admin_model_monitoring(
                   COUNT(*) AS attempts,
                   COUNT(*) FILTER (WHERE market.value->>'status' = 'success') AS successful,
                   COUNT(*) FILTER (WHERE market.value->>'status' = 'unavailable') AS unavailable,
+                  COUNT(*) FILTER (WHERE market.value->>'traffic_routed' = 'true') AS routed_attempts,
                   MAX(p.payload->>'generated_at_utc') AS latest_forecast_at,
                   percentile_cont(0.95) WITHIN GROUP (
                       ORDER BY NULLIF(market.value->'prediction'->>'inference_latency_ms','')::double precision
@@ -2699,8 +2700,9 @@ def admin_model_monitoring(
             "unavailable": int(row["unavailable"] or 0),
             "latest_forecast_at": row["latest_forecast_at"],
             "p95_latency_ms": float(row["p95_latency_ms"]) if row["p95_latency_ms"] is not None else None,
-            "traffic_enabled": bool(row["traffic_enabled"]),
-            "traffic_routed": bool(row["traffic_enabled"] and row["registry_production"]),
+            "traffic_enabled": bool(row["traffic_enabled"] and row["registry_production"]),
+            "routed_attempts": int(row["routed_attempts"] or 0),
+            "traffic_routed": int(row["routed_attempts"] or 0) > 0,
         }
         for row in shadow_rows
     }
