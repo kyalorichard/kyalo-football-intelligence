@@ -5605,6 +5605,8 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
             "status": "no_serving_pointer",
             "control_plane_valid": False,
             "inference_adapter_enabled": False,
+            "shadow_adapter_integrated": True,
+            "production_traffic_routed": False,
             "traffic_changed": False,
             "checks": {"pointer_present": False},
         }
@@ -5641,6 +5643,8 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
         ),
         "control_plane_valid": control_plane_valid,
         "inference_adapter_enabled": False,
+        "shadow_adapter_integrated": True,
+        "production_traffic_routed": False,
         "traffic_changed": False,
         "market": pointer.get("pointer_market"),
         "model_name": pointer.get("pointer_model_name"),
@@ -5652,7 +5656,7 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
         "calibration_status": pointer.get("calibration_status"),
         "experiment_status": pointer.get("experiment_status"),
         "checks": checks,
-        "next_gate": "Implement and validate the market-specific ONNX input/output adapter before routing inference traffic.",
+        "next_gate": "Complete staging shadow-inference parity, latency, fallback and rollback acceptance before a separately approved production cutover.",
     }
 
 
