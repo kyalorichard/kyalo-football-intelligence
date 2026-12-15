@@ -4692,17 +4692,39 @@ def create_advertiser_invoice(request: AdvertInvoiceCreate, admin: UserContext =
     conn.commit()
     return dict(row)
 
+def _advertiser_invoice_transition_allowed(current_status: str, next_status: str) -> bool:
+    """Keep paid and void invoices terminal; enforce the billing lifecycle."""
+    transitions = {
+        "draft": {"draft", "issued", "void"},
+        "issued": {"issued", "paid", "overdue", "void"},
+        "overdue": {"overdue", "paid", "void"},
+        "paid": {"paid"},
+        "void": {"void"},
+    }
+    return next_status in transitions.get(current_status, set())
+
+
 @app.patch("/v1/admin/advertiser-invoices/{invoice_id}")
 def update_advertiser_invoice(invoice_id: uuid.UUID, request: AdvertInvoiceUpdate, admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
-    if request.status not in {"draft","issued","paid","void","overdue"}: raise HTTPException(status_code=422,detail="Unsupported invoice status.")
-    if request.status=="paid" and not (request.payment_reference or "").strip(): raise HTTPException(status_code=422,detail="Verified payment reference is required.")
+    if request.status not in {"draft","issued","paid","void","overdue"}:
+        raise HTTPException(status_code=422,detail="Unsupported invoice status.")
+    if request.status=="paid" and not (request.payment_reference or "").strip():
+        raise HTTPException(status_code=422,detail="Verified payment reference is required.")
+    current = conn.execute(
+        "SELECT status FROM kfi_advertiser_invoices WHERE id=%s FOR UPDATE",
+        (invoice_id,),
+    ).fetchone()
+    if not current:
+        raise HTTPException(status_code=404,detail="Advertiser invoice not found.")
+    if not _advertiser_invoice_transition_allowed(current["status"], request.status):
+        raise HTTPException(status_code=409,detail=f"Invoice cannot transition from {current['status']} to {request.status}.")
     row=conn.execute("""UPDATE kfi_advertiser_invoices SET status=%s,
       issued_at=CASE WHEN %s='issued' THEN COALESCE(issued_at,NOW()) ELSE issued_at END,
-      paid_at=CASE WHEN %s='paid' THEN NOW() ELSE paid_at END,
+      paid_at=CASE WHEN %s='paid' THEN COALESCE(paid_at,NOW()) ELSE paid_at END,
       payment_reference=COALESCE(%s,payment_reference),notes=COALESCE(%s,notes),updated_at=NOW()
       WHERE id=%s RETURNING *""",(request.status,request.status,request.status,request.payment_reference,request.notes,invoice_id)).fetchone()
     if not row: raise HTTPException(status_code=404,detail="Advertiser invoice not found.")
-    _admin_audit(conn,admin,"advertiser.invoice_updated","advertiser_invoice",str(invoice_id),{"status":request.status})
+    _admin_audit(conn,admin,"advertiser.invoice_updated","advertiser_invoice",str(invoice_id),{"from_status":current["status"],"status":request.status})
     conn.commit()
     return dict(row)
 
