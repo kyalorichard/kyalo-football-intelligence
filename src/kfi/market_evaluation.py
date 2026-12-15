@@ -198,7 +198,10 @@ def walk_forward_specialist_market_backtest(
             records.append(_binary_record(base, market, forecast[column], actual))
 
         matrix = np.asarray(forecast["score_matrix"], dtype=float)
+        coverage = score_grid_coverage.setdefault(row.league_id, {"target_n": 0, "scored_n": 0})
+        coverage["target_n"] += 1
         if matrix.ndim == 2 and hg < matrix.shape[0] and ag < matrix.shape[1]:
+            coverage["scored_n"] += 1
             score_probs = matrix.reshape(-1)
             actual_score = hg * matrix.shape[1] + ag
             score_labels = [
@@ -208,6 +211,15 @@ def walk_forward_specialist_market_backtest(
             records.append(_multiclass_record(
                 base, "Correct Score", score_probs, actual_score, score_labels
             ))
+
+        for market, (home_key, away_key, prediction_key, context_key) in COUNT_MARKETS.items():
+            actual_home = pd.to_numeric(pd.Series([target.get(home_key)]), errors="coerce").iloc[0]
+            actual_away = pd.to_numeric(pd.Series([target.get(away_key)]), errors="coerce").iloc[0]
+            distribution = forecast.get(prediction_key)
+            if pd.notna(actual_home) and pd.notna(actual_away) and isinstance(distribution, dict):
+                records.append(_count_record(
+                    base, market, int(actual_home + actual_away), distribution
+                ))
 
     forecasts = pd.DataFrame(records)
     if forecasts.empty:
