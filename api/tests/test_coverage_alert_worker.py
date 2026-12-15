@@ -60,9 +60,10 @@ def test_historical_dataset_failures_and_missing_inventory_are_alerted():
         ]
     })
 
-    assert len(alerts) == 2
+    assert len(alerts) == 3
     assert {item["severity"] for item in alerts} == {"critical", "warning"}
     assert any("TimeoutError" in item["message"] for item in alerts)
+    assert any("no_fixture_records" in item["message"] for item in alerts)
 
 
 def test_alert_fingerprints_are_stable_and_change_when_issue_changes():
