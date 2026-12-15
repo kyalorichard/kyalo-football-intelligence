@@ -328,3 +328,27 @@ def test_admin_audit_log_supports_parameterized_filters_and_pagination():
         "00000000-0000-0000-0000-000000000042", 25, 50,
     )
     assert result == {"items": [], "limit": 25, "offset": 50}
+
+
+@pytest.mark.parametrize(
+    "current,next_status,allowed",
+    [
+        ("draft", "issued", True),
+        ("draft", "void", True),
+        ("issued", "paid", True),
+        ("issued", "overdue", True),
+        ("overdue", "paid", True),
+        ("paid", "paid", True),
+        ("paid", "issued", False),
+        ("paid", "void", False),
+        ("void", "issued", False),
+        ("void", "paid", False),
+        ("draft", "paid", False),
+    ],
+)
+def test_advertiser_invoice_lifecycle_prevents_reopening_or_reversing_terminal_states(
+    current, next_status, allowed
+):
+    from app.main import _advertiser_invoice_transition_allowed
+
+    assert _advertiser_invoice_transition_allowed(current, next_status) is allowed
