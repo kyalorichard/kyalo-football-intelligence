@@ -121,3 +121,12 @@ Successful evidence is cached by the feed-record content hash and reused only wh
 Team names are resolved conservatively against persisted fixture team names and canonical identity keys. Only a unique normalized exact-name match with a non-empty canonical identity key is accepted. Ambiguous, unknown or unkeyed entities are marked for review and are excluded from the Match Centre team-news panel; no fuzzy guess is made. The administrator view reports exact matches, ambiguous entities and unresolved entities, and exposes a read-only queue with safe publisher links and source timestamps. The administrator can create an audited alias mapping against a canonical fixture team identity; existing matching events are updated to the canonical identity, and future enrichment cycles reuse the alias registry. Conflict cases remain blocked until an operator selects a unique canonical identity.
 
 No feed is enabled by default. The news pipeline remains opt-in, the Match Centre request path remains read-only and never calls GPT, and extracted reports do not alter statistical predictions.
+
+
+## Staging ONNX candidate export and governed shadow inference
+
+The staging candidate workflow is `api/scripts/train_export_onnx_candidates.py`, with a manual GitHub Actions entrypoint named **KFI staging ONNX candidate training**. It trains separate 1X2, Over/Under 2.5 and BTTS classifiers from the versioned 14-feature `kfi_match_context@1.0.0` snapshots. Whole kickoff-date cohorts are separated into training, calibration-assessment and untouched final-test windows. The pipeline exports ONNX graphs, validates tensor contracts and CPU inference, and persists candidate experiments and registry entries before optional authenticated artifact staging.
+
+The binary model class order is fixed to match the runtime contract: Over 2.5 before Under 2.5, and BTTS Yes before No. The candidate workflow deliberately does not fit a calibration transform or mark calibration as passed. Metrics are evidence for review, not automatic approval. The forecast worker reads only approved/production registry entries with passed or audited calibration and runs them in shadow mode. User-facing forecasts continue to use the existing baseline.
+
+Run only against the isolated staging database with `KFI_STAGING_DATABASE_URL`, `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_MODEL_EXPERIMENT_WRITES=true` and `--confirm-staging`. The manual workflow additionally requires `KFI_STAGING_API_URL` and a staging super-admin `KFI_STAGING_ADMIN_TOKEN`. Never point it at production.
