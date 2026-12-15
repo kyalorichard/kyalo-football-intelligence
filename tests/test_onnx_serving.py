@@ -12,6 +12,7 @@ from kfi.onnx_serving import (
     build_feature_vector,
     predict_with_fallback,
     run_onnx_1x2,
+    run_onnx_binary,
     validate_1x2_output,
 )
 
@@ -109,6 +110,39 @@ class OnnxServingTests(unittest.TestCase):
         self.assertEqual(result["serving_path"], "baseline_fallback")
         self.assertEqual(result["fallback_reason"], "ServingContractError")
         self.assertEqual(result["home_win"], 0.4)
+
+
+    def test_totals_binary_adapter_validates_and_maps_output(self):
+        class BinarySession(FakeSession):
+            def get_outputs(self):
+                return [FakeTensor("probabilities", [1, 2])]
+
+            def run(self, names, feeds):
+                return [np.asarray([[0.62, 0.38]], dtype=np.float32)]
+
+        class BinaryRuntime:
+            InferenceSession = BinarySession
+
+        artifact = b"binary-model"
+        result = run_onnx_binary(
+            "totals", artifact, hashlib.sha256(artifact).hexdigest(),
+            {"home_elo": 1600, "away_elo": 1500, "elo_difference": 100},
+            INPUT, {"output_name": "probabilities",
+                    "labels": ["over_2_5", "under_2_5"]},
+            runtime=BinaryRuntime,
+        )
+        self.assertAlmostEqual(result["over_2_5"], 0.62, places=5)
+        self.assertAlmostEqual(result["under_2_5"], 0.38, places=5)
+
+    def test_btts_binary_adapter_rejects_wrong_output_order(self):
+        artifact = b"binary-model"
+        with self.assertRaises(ServingContractError):
+            run_onnx_binary(
+                "btts", artifact, hashlib.sha256(artifact).hexdigest(),
+                {"home_elo": 1600, "away_elo": 1500, "elo_difference": 100},
+                INPUT, {"output_name": "probabilities", "labels": ["no", "yes"]},
+                runtime=FakeRuntime,
+            )
 
 
 if __name__ == "__main__":
