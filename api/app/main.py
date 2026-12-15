@@ -4647,6 +4647,18 @@ def reply_to_my_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCrea
     conn.commit()
     return {"sent":True}
 
+def _support_first_response_sla_status(priority: str, created_at: datetime, first_response_at: datetime | None, now: datetime | None = None) -> tuple[datetime, str]:
+    """Return the first-response deadline and status using the support priority policy."""
+    hours = {"urgent": 1, "high": 4, "normal": 24, "low": 72}.get(priority, 24)
+    due_at = created_at + timedelta(hours=hours)
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    if first_response_at is not None:
+        return due_at, "met" if first_response_at <= due_at else "breached"
+    return due_at, "breached" if due_at < current else "pending"
+
+
 @app.get("/v1/admin/support/tickets")
 def admin_support_tickets(status: str | None = Query(default=None,max_length=30), admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
     rows=conn.execute("""SELECT t.id,t.ticket_number,t.user_id,t.subject,t.category,t.priority,t.status,t.assigned_to,t.created_at,t.updated_at,
@@ -4660,12 +4672,13 @@ def admin_support_tickets(status: str | None = Query(default=None,max_length=30)
       WHERE (%s::text IS NULL OR t.status=%s)
       ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,t.updated_at DESC LIMIT 300""",(status,status)).fetchall()
     items=[]
-    now=datetime.now(timezone.utc)
     for row in rows:
         item=dict(row)
-        due=item.get("first_response_due_at")
-        first=item.get("first_response_at")
-        item["first_response_sla_status"]="met" if first and first <= due else ("breached" if not first and due < now else "pending")
+        due, sla_status = _support_first_response_sla_status(
+            item["priority"], item["created_at"], item.get("first_response_at")
+        )
+        item["first_response_due_at"] = due
+        item["first_response_sla_status"] = sla_status
         items.append(item)
     return {"items":items}
 
@@ -4699,6 +4712,13 @@ def admin_update_support_ticket(ticket_id: uuid.UUID, request: SupportTicketUpda
     if not changes: raise HTTPException(status_code=422,detail="Provide ticket fields to update.")
     if changes.get("status") not in {None,"open","in_progress","waiting_customer","resolved","closed"}: raise HTTPException(status_code=422,detail="Unsupported ticket status.")
     if changes.get("priority") not in {None,"low","normal","high","urgent"}: raise HTTPException(status_code=422,detail="Unsupported ticket priority.")
+    if "assigned_to" in changes and changes["assigned_to"] is not None:
+        assignee = conn.execute(
+            "SELECT role FROM kfi_admin_users WHERE user_id=%s AND status='active'",
+            (changes["assigned_to"],),
+        ).fetchone()
+        if not assignee or assignee["role"] not in {"super_admin", "operations_admin", "support_admin"}:
+            raise HTTPException(status_code=422,detail="Assignee must be an active support, operations or super administrator.")
     sets=[f"{k}=%({k})s" for k in changes]
     if changes.get("status") in {"resolved","closed"}: sets.append("resolved_at=COALESCE(resolved_at,NOW())")
     changes["ticket_id"]=ticket_id
