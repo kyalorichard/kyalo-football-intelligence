@@ -158,3 +158,76 @@ def predict_with_fallback(
         baseline["serving_path"] = "baseline_fallback"
         baseline["fallback_reason"] = type(exc).__name__
         return baseline
+
+
+def run_onnx_binary(
+    market: str,
+    artifact: bytes,
+    expected_sha256: str,
+    features: dict,
+    input_schema: dict,
+    output_schema: dict,
+    *,
+    runtime=None,
+) -> dict:
+    """Run a calibrated binary ONNX head for totals (2.5) or BTTS."""
+    contracts = {
+        "totals": ("over_2_5", "under_2_5"),
+        "btts": ("yes", "no"),
+    }
+    if market not in contracts:
+        raise ServingContractError("Unsupported binary market contract.")
+    if not isinstance(artifact, bytes) or not artifact:
+        raise ServingContractError("ONNX artifact bytes are missing.")
+    actual_hash = hashlib.sha256(artifact).hexdigest()
+    if not isinstance(expected_sha256, str) or actual_hash != expected_sha256.lower():
+        raise ServingContractError("ONNX artifact SHA-256 mismatch.")
+    if not isinstance(input_schema, dict) or not isinstance(output_schema, dict):
+        raise ServingContractError("Input and output schemas must be objects.")
+    if input_schema.get("feature_set") != FEATURE_SET or str(
+        input_schema.get("feature_set_version")
+    ) != FEATURE_SET_VERSION:
+        raise ServingContractError("Feature-set contract mismatch.")
+    input_name = input_schema.get("input_name")
+    output_name = output_schema.get("output_name")
+    if not input_name or not output_name or output_schema.get("labels") != list(contracts[market]):
+        raise ServingContractError("Binary output tensor or ordered labels do not match market contract.")
+    vector = build_feature_vector(features, input_schema)
+    if runtime is None:
+        try:
+            import onnxruntime as runtime
+        except ImportError as exc:
+            raise ServingContractError("onnxruntime is not installed.") from exc
+    try:
+        session = runtime.InferenceSession(artifact, providers=["CPUExecutionProvider"])
+        inputs = {item.name: item for item in session.get_inputs()}
+        outputs = {item.name: item for item in session.get_outputs()}
+        if input_name not in inputs or output_name not in outputs:
+            raise ServingContractError("ONNX tensor names do not match the registered contract.")
+        shape = inputs[input_name].shape
+        if len(shape) != 2 or (isinstance(shape[1], int) and shape[1] != vector.shape[1]):
+            raise ServingContractError("ONNX input tensor shape does not match feature count.")
+        result = session.run([output_name], {input_name: vector})
+        if not isinstance(result, list) or len(result) != 1:
+            raise ServingContractError("ONNX runtime returned an unexpected output structure.")
+        values = np.asarray(result[0], dtype=np.float64).reshape(-1)
+        if values.shape != (2,) or not np.isfinite(values).all():
+            raise ServingContractError("Binary ONNX output must contain two finite probabilities.")
+        if (values < 0).any() or (values > 1).any() or not math.isclose(
+            float(values.sum()), 1.0, rel_tol=0.0, abs_tol=1e-5
+        ):
+            raise ServingContractError("Binary probabilities must be in [0,1] and sum to one.")
+    except ServingContractError:
+        raise
+    except Exception as exc:
+        raise ServingContractError(f"ONNX inference failed: {type(exc).__name__}.") from exc
+    return {
+        contracts[market][0]: float(values[0]),
+        contracts[market][1]: float(values[1]),
+        "model_family": "onnx",
+        "market": market,
+        "feature_set": FEATURE_SET,
+        "feature_set_version": FEATURE_SET_VERSION,
+        "artifact_sha256": actual_hash,
+        "inference_status": "success",
+    }
