@@ -389,6 +389,9 @@ def predict_match(fixture: dict, history: pd.DataFrame,
         "yellow_cards": yellows is not None, "red_cards": reds is not None,
     }
     result.update({
+        "corners_distribution": corners,
+        "yellow_cards_distribution": yellows,
+        "red_cards_distribution": reds,
         "expected_corners": corners["mean"] if corners else None,
         "corners_model_family": corners["family"] if corners else "Insufficient data",
         "corners_over_7_5": _count_survival(corners, 7) if corners else None,
