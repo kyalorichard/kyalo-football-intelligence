@@ -22,6 +22,7 @@ test("administrator workspaces load progressively and retain access", async ({ p
 
   await page.goto("/admin");
   await expect(page.getByText("Signed in with administrator permissions")).toBeVisible();
+  await expect(page.getByText("super admin", { exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
 
   // The overview should not eagerly fan out to every administrator endpoint.
