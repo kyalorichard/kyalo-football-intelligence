@@ -51,7 +51,7 @@ jobs:
         run: npm install --no-save --package-lock=false @playwright/test@1.55.0
       - name: Install Chromium
         if: steps.config.outputs.configured == 'true'
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
       - name: Run administrator browser acceptance
         if: steps.config.outputs.configured == 'true'
         env:
