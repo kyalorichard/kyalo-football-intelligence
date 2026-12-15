@@ -38,7 +38,7 @@ The pipeline persists source evidence, extracted events and model experiment met
 The administrator endpoint and Platform Operations Centre display whether the flags and credentials are configured, the evidence/event/run counts and the latest market metrics. They are read-only controls; enabling a flag requires an operator to configure the server environment and redeploy/restart the worker.
 
 ## Market coverage and limits
-The current experimental classifier evaluates 1X2, Over 2.5 and BTTS Yes on a shared chronological holdout. Double Chance can be derived from the 1X2 distribution; Correct Score remains tied to the validated score matrix. Corners and cards are not trained by this first model batch because reliable, consistently populated historical team-statistics labels have not yet been demonstrated across the fixture catalogue. They must be added only after a data-coverage audit and market-specific sample sufficiency check.
+The current experimental classifier evaluates 1X2, Over 2.5 and BTTS Yes on a shared chronological holdout. Double Chance can be derived from the 1X2 distribution; Correct Score remains tied to the validated score matrix. The specialist walk-forward evaluator now assesses corner and card count baselines where complete historical labels and at least 20 prior fixture-level observations are available. These are pooled count-distribution diagnostics only; separate team/opponent models require a broader event-data coverage audit and independent market-specific validation.
 
 The provider registry distinguishes implemented connectors from planned ones. Sportmonks is listed as a potential licensed source but its connector is not implemented in this batch. Existing fixture catalogue ingestion remains the current historical source pipeline; this AI stage does not start a new historical backfill or silently activate paid providers.
 
@@ -55,7 +55,7 @@ These values are operator configuration, not automatically discovered provider l
 
 ## Specialist market evaluation (research-only)
 
-Run `walk_forward_specialist_market_backtest` from `kfi.market_evaluation` to produce strictly chronological, same-competition evaluation records for 1X2, Over 1.5/2.5/3.5 goals, BTTS, all three Double Chance combinations and exact Correct Score. Each target fixture is forecast only from earlier fixtures; simultaneous kickoff cohorts remain intact. The output includes market/competition-level Brier score, log loss, accuracy, binary reliability ECE, Wilson accuracy intervals, training cutoff and sample-gate status.
+Run `walk_forward_specialist_market_backtest` from `kfi.market_evaluation` to produce strictly chronological, same-competition evaluation records for 1X2, Over 1.5/2.5/3.5 goals, BTTS, all three Double Chance combinations, exact Correct Score, total corners, total yellow cards and total red cards when complete event-stat fields are present. Event-stat forecasts are built only from earlier same-competition fixtures. The output includes probability scores and reliability diagnostics for categorical markets, plus MAE, RMSE and count-distribution log loss for event-count markets.
 
 Example:
 
@@ -71,7 +71,7 @@ if error is None:
     print(summary.sort_values(["market", "league_id"]))
 ```
 
-The minimum evaluation threshold is an evidence-sufficiency gate, not a calibration or deployment approval. Results below the threshold are marked `insufficient_sample`. The evaluator does not fit or apply calibrators and does not change the active forecast engine. Correct Score is evaluated as a full scoreline probability distribution; corners/cards remain excluded until a separate validated event-data evaluation is available.
+The minimum evaluation threshold is an evidence-sufficiency gate, not a calibration or deployment approval. Results below the threshold are marked `insufficient_sample`. The evaluator does not fit or apply calibrators and does not change the active forecast engine. Correct Score is evaluated over the finite score matrix; the summary reports the share of target fixtures whose actual score lies inside that matrix. Corner/card count forecasts use pooled same-competition historical distributions and are research diagnostics, not team-specific or calibrated market models. A market is omitted when event statistics are missing or the minimum historical sample is unavailable.
 
 
 ## Feature lineage audit and reproducible experiment persistence
