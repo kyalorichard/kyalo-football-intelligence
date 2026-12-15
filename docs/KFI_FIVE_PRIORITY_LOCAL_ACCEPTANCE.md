@@ -152,3 +152,11 @@ The audit reports schema, data depth, feature snapshots, experiments, model serv
 ## 9. Final release decision
 
 A priority is complete only when its code, database, API, frontend, automated tests and operational evidence agree. Mark each checklist item with the exact staging commit/run evidence. Do not mark the platform production-ready solely because the repository builds or CI passes.
+
+
+## Administrator panel failure handling
+
+- Secondary administrator workspace requests fail independently; a failed panel must not block the shell or successful panels.
+- The admin page retains a structured list of failed panel keys and HTTP/API error details, separate from action-level errors.
+- Administrators can retry the active workspace from the failure notice. The retry re-runs only the requests associated with the selected tab and preserves the existing role-based API gates.
+- During local acceptance, deliberately deny or break one secondary endpoint and confirm the other panels remain visible, the failed endpoint is identified, and retry clears the failure after the endpoint recovers.
