@@ -41,9 +41,13 @@ jobs:
             exit 1
           fi
           case "$KFI_STAGING_API_URL" in
-            https://*) ;;
-            *) echo "KFI_STAGING_API_URL must use HTTPS." >&2; exit 1 ;;
+            https://*.onrender.com) ;;
+            *) echo "KFI_STAGING_API_URL must be the HTTPS staging Render service hostname." >&2; exit 1 ;;
           esac
+          if [[ "$KFI_STAGING_API_URL" == *"kyalo-football-intelligence-1.onrender.com"* ]]; then
+            echo "Refusing to stage candidate artifacts through the known production API hostname." >&2
+            exit 1
+          fi
           if [[ "$KFI_STAGING_DATABASE_URL" == *"production"* ]]; then
             echo "Database URL appears to reference production; refusing to continue." >&2
             exit 1
