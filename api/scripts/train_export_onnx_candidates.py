@@ -409,6 +409,7 @@ def main():
     records = []
     experiment_records = []
     for market in MARKETS:
+        target = MARKETS[market][0]
         model, report, train, calibration, test = train_market(
             frame, market, args.minimum_train_rows,
             args.minimum_calibration_rows, args.minimum_test_rows,
