@@ -140,7 +140,7 @@ Apply migrations 021–024 after migration 020, in order. They add model-registr
 
 ### Staging intelligence validation
 
-After applying migrations 001–026 and confirming `/ready`:
+After applying migrations 001–027 and confirming `/ready`:
 
 1. Preview historical recovery and verify the configured catalogue scope before any backfill.
 2. Generate feature snapshots only after setting `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_FEATURE_SNAPSHOT_WRITES=true`, and explicitly confirming the staging database target. Use the full loaded fixture catalogue as history; keep the target limit bounded.
