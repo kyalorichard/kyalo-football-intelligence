@@ -3671,8 +3671,8 @@ def record_payment_reconciliation(
     admin: UserContext = Depends(require_admin_roles("finance_admin")),
     conn=Depends(db_connection),
 ):
-    if request.statement_amount_minor < 0 or len(request.statement_currency.strip()) != 3:
-        raise HTTPException(status_code=422, detail="Provide a non-negative amount and a three-letter currency.")
+    if request.statement_amount_minor < 0 or not re.fullmatch(r"[A-Za-z]{3}", request.statement_currency.strip()):
+        raise HTTPException(status_code=422, detail="Provide a non-negative amount and a valid three-letter currency code.")
     order = conn.execute(
         "SELECT id,status,amount_minor,currency FROM kfi_payment_orders WHERE id=%s",
         (request.payment_order_id,),
@@ -3680,9 +3680,10 @@ def record_payment_reconciliation(
     if not order:
         raise HTTPException(status_code=404, detail="Payment order not found.")
     currency = request.statement_currency.strip().upper()
-    result = ("order_not_paid" if order["status"] != "paid" else
-              "currency_mismatch" if currency != order["currency"] else
-              "amount_mismatch" if request.statement_amount_minor != order["amount_minor"] else "matched")
+    result = _payment_reconciliation_result(
+        order["status"], order["amount_minor"], order["currency"],
+        request.statement_amount_minor, currency,
+    )
     row = conn.execute(
         """INSERT INTO kfi_payment_reconciliations
            (payment_order_id,provider_statement_reference,statement_amount_minor,
@@ -4351,6 +4352,23 @@ def _payment_amount_matches(received_amount, expected_minor_units: int) -> bool:
 def _payment_can_be_confirmed(valid_provider_result: bool, order_status: str) -> bool:
     """Only a pending order may transition into paid; reversed/failed orders stay terminal."""
     return valid_provider_result and order_status == "pending"
+
+
+def _payment_reconciliation_result(
+    order_status: str,
+    order_amount_minor: int,
+    order_currency: str,
+    statement_amount_minor: int,
+    statement_currency: str,
+) -> str:
+    """Classify a statement row without allowing currency or amount coercion."""
+    if order_status != "paid":
+        return "order_not_paid"
+    if statement_currency != order_currency:
+        return "currency_mismatch"
+    if statement_amount_minor != order_amount_minor:
+        return "amount_mismatch"
+    return "matched"
 
 
 @app.api_route("/v1/webhooks/pesapal", methods=["GET", "POST"])
