@@ -12,7 +12,7 @@ Keep the existing Streamlit app independent. This staging deployment is the Next
 
 ## 1. Supabase staging project
 
-Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply all 25 migrations in this exact order:
+Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply all 26 migrations in this exact order:
 
 - `database/migrations/001_commercial_platform.sql`
 - `database/migrations/002_pesapal_payments.sql`
@@ -39,8 +39,9 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 - `database/migrations/023_model_artifact_intake.sql`
 - `database/migrations/024_model_serving_pointers.sql`
 - `database/migrations/025_ai_team_alias_registry.sql`
+- `database/migrations/026_coverage_operations_alerts.sql`
 
-Verify all 25 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts; 025 is the operator-approved AI team alias registry. Do not apply these migrations to production as part of this runbook.
+Verify all 26 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts; 025 is the operator-approved AI team alias registry. Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
 
@@ -138,7 +139,7 @@ Apply migrations 021–024 after migration 020, in order. They add model-registr
 
 ### Staging intelligence validation
 
-After applying migrations 001–025 and confirming `/ready`:
+After applying migrations 001–026 and confirming `/ready`:
 
 1. Preview historical recovery and verify the configured catalogue scope before any backfill.
 2. Generate feature snapshots only after setting `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_FEATURE_SNAPSHOT_WRITES=true`, and explicitly confirming the staging database target. Use the full loaded fixture catalogue as history; keep the target limit bounded.
@@ -157,6 +158,11 @@ KFI_ENVIRONMENT=staging DATABASE_URL="$KFI_STAGING_DATABASE_URL" PYTHONPATH=api:
   python api/scripts/audit_staging_release.py
 ```
 
-This is read-only. It reports schema completeness, data volumes, recovery campaigns/checkpoints, feature missingness and temporal source-lineage status, experiment manifests, model artifact/serving-pointer state, stored AI events and payment configuration. It does not mutate staging data.
+This is read-only. It reports schema completeness, data volumes, recovery campaigns/checkpoints, feature missingness and temporal source-lineage status, experiment manifests, model artifact/serving-pointer state, stored AI events, payment configuration and persistent coverage-alert episodes. Review active critical/warning alerts and notification timestamps in the report; zero active alerts alone is not proof of provider health. It does not mutate staging data.
 
 Alternatively, run the manual GitHub Actions workflow **KFI staging release acceptance audit** from `development`. It requires the GitHub secret `KFI_STAGING_DATABASE_URL` and stores the JSON report as a workflow artifact. Never point this workflow at production.
+
+
+### Migration 026 — persistent coverage operations alerts
+
+Apply `database/migrations/026_coverage_operations_alerts.sql` after migration 025. It creates the durable alert-episode state used by `api/scripts/coverage_alert_worker.py` and the Administrator Operations Centre. Run the worker only against a local or staging database after the migration is applied. The manual GitHub Actions workflow `KFI coverage operations alerts` requires the dedicated `KFI_STAGING_DATABASE_URL` secret and never falls back to the generic production database secret. The worker queues in-app notices and opted-in email; the email outbox worker handles delivery. Do not schedule it against production without a separate release decision.
