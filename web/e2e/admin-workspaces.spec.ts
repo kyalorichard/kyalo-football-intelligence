@@ -16,7 +16,29 @@ test("administrator workspaces load progressively and retain access", async ({ p
 
   await page.goto("/login");
   await page.getByLabel("Email address").fill(email);
-  await page.locator('input[type="password"]').fill(password);
+  const passwordField = page.locator('input[type="password"]');
+  try {
+    await passwordField.waitFor({ state: "visible", timeout: 10_000 });
+  } catch {
+    const diagnostics = await page.locator("input").evaluateAll(inputs =>
+      inputs.map(input => ({
+        type: (input as HTMLInputElement).type,
+        name: (input as HTMLInputElement).name,
+        id: (input as HTMLInputElement).id,
+        autocomplete: (input as HTMLInputElement).autocomplete,
+        outerHTML: input.outerHTML,
+      }))
+    );
+    console.error("Login page diagnostics", {
+      url: page.url(),
+      title: await page.title(),
+      inputs: diagnostics,
+      bodyText: (await page.locator("body").innerText()).slice(0, 3000),
+    });
+    await page.screenshot({ path: "test-results/login-password-field-missing.png", fullPage: true });
+    throw new Error("Password input was not visible on the deployed login page. See login diagnostics and screenshot.");
+  }
+  await passwordField.fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/predictions(?:\?|$)/);
 
