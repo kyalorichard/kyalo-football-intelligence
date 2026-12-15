@@ -12,7 +12,7 @@ Keep the existing Streamlit app independent. This staging deployment is the Next
 
 ## 1. Supabase staging project
 
-Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply all 27 migrations in this exact order:
+Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply all 28 migrations in this exact order:
 
 - `database/migrations/001_commercial_platform.sql`
 - `database/migrations/002_pesapal_payments.sql`
@@ -41,8 +41,9 @@ Create a new Supabase project dedicated to KFI staging. In its SQL Editor, apply
 - `database/migrations/025_ai_team_alias_registry.sql`
 - `database/migrations/026_coverage_operations_alerts.sql`
 - `database/migrations/027_worker_execution_telemetry.sql`
+- `database/migrations/028_model_serving_traffic_approval.sql`
 
-Verify all 27 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts; 025 is the operator-approved AI team alias registry. Do not apply these migrations to production as part of this runbook.
+Verify all 28 migrations are applied in order and confirm `/ready` returns `status: ready`. The two earlier duplicate migration numbers have been removed: 018 and 019 are the historical recovery pair; 020 is fixture adjudication; 021–024 are model governance, comparison evidence, artifact intake and serving-pointer contracts; 025 is the operator-approved AI team alias registry. Do not apply these migrations to production as part of this runbook.
 
 Record the staging Project URL, anon/public key, and database connection string. Use the connection string intended for external server connections and keep its password private. Enable email/password authentication for staging and configure the staging site's allowed redirect URLs after the Vercel preview URL is known.
 
@@ -140,7 +141,7 @@ Apply migrations 021–024 after migration 020, in order. They add model-registr
 
 ### Staging intelligence validation
 
-After applying migrations 001–027 and confirming `/ready`:
+After applying migrations 001–028 and confirming `/ready`:
 
 1. Preview historical recovery and verify the configured catalogue scope before any backfill.
 2. Generate feature snapshots only after setting `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_FEATURE_SNAPSHOT_WRITES=true`, and explicitly confirming the staging database target. Use the full loaded fixture catalogue as history; keep the target limit bounded.
@@ -187,3 +188,10 @@ The script does not fit a post-hoc calibration transform and always leaves regis
 For administrator browser acceptance, set `KFI_DEV_E2E_BASE_URL` to the HTTPS Vercel **preview** URL for the `development` deployment, never `https://football.richardkyalo.com` or another production hostname. Keep `KFI_DEV_E2E_ADMIN_EMAIL`, `KFI_DEV_E2E_ADMIN_PASSWORD` and `KFI_DEV_VERCEL_BYPASS_SECRET` as GitHub Actions secrets. The workflow intentionally refuses a production URL; correct the secret before rerunning browser acceptance.
 
 Before running, verify migrations 016, 021, 022, 023 and 024 are applied in staging and that the fixture catalogue contains sufficient completed matches and class diversity. The workflow fails closed if any market lacks the configured minimum train, calibration or test sample size.
+
+
+### Model serving approval and rollback
+
+After a candidate has been registered, independently reviewed and moved to the approved registry state, a super-admin may call `POST /v1/admin/model-serving/{market}/activate` to select its validated artifact for shadow inference. This endpoint performs artifact integrity, feature/output contract, runtime readiness and CPU smoke-inference checks. It always sets `traffic_enabled=false`.
+
+Only after shadow inference has at least 100 successful observations in the preceding 30 days, zero unavailable attempts, p95 latency below `KFI_ONNX_MAX_P95_LATENCY_MS` (default 250 ms), a passing matched-cohort comparison with at least 100 test rows, and explicit runtime-parity, fallback and rollback test attestations may a super-admin call `POST /v1/admin/model-serving/{market}/production-traffic` with `enabled=true`. The staging release ID and SHA-256 of the acceptance report are recorded in the serving audit. Disabling traffic immediately restores baseline forecasts on the next generation cycle. Registry retirement/rejection and rollback also disable traffic; rollback selects the target artifact for shadow revalidation only.
