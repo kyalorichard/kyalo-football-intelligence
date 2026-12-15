@@ -186,7 +186,8 @@ def main():
         artifacts = count("kfi_model_artifacts")
         pointers = conn.execute(
             """SELECT market, model_name, model_version, artifact_sha256,
-                      activated_by, activated_at
+                      activated_by, activated_at, traffic_enabled,
+                      traffic_enabled_by, traffic_enabled_at, traffic_disabled_reason
                FROM kfi_model_serving_pointers ORDER BY market"""
         ).fetchall()
         shadow_rows = conn.execute(
@@ -194,7 +195,13 @@ def main():
                       COUNT(*) AS attempts,
                       COUNT(*) FILTER (WHERE market.value->>'status' = 'success') AS successful,
                       COUNT(*) FILTER (WHERE market.value->>'status' = 'unavailable') AS unavailable,
-                      MAX(p.payload->>'generated_at_utc') AS latest_forecast_at
+                      MAX(p.payload->>'generated_at_utc') AS latest_forecast_at,
+                      percentile_cont(0.95) WITHIN GROUP (
+                          ORDER BY NULLIF(market.value->'prediction'->>'inference_latency_ms','')::double precision
+                      ) FILTER (
+                          WHERE market.value->>'status'='success'
+                            AND NULLIF(market.value->'prediction'->>'inference_latency_ms','') IS NOT NULL
+                      ) AS p95_latency_ms
                FROM kfi_prediction_ledger p
                CROSS JOIN LATERAL jsonb_each(
                    CASE
