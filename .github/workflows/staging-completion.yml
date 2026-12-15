@@ -116,11 +116,11 @@ jobs:
       KFI_ENVIRONMENT: staging
       DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
       FOOTBALL_DATA_TOKEN: ${{ secrets.KFI_STAGING_FOOTBALL_DATA_TOKEN }}
-      KFI_DATA_PROVIDERS: ${{ vars.KFI_DATA_PROVIDERS || 'openfootball' }}
+      KFI_DATA_PROVIDERS: ${{ vars.KFI_STAGING_DATA_PROVIDERS || 'openfootball' }}
       DEFAULT_TIMEZONE: Africa/Nairobi
       SYNC_DAYS_AHEAD: "14"
       REFRESH_FULL_CATALOGUE: "true"
-      KFI_ALLOW_HISTORICAL_BACKFILL: ${{ inputs.execute_historical_recovery && 'true' || 'false' }}
+      KFI_ALLOW_HISTORICAL_BACKFILL: "true"
       HISTORY_LAST_MATCHES: "8"
       MAX_TEAMS_PER_RUN: "20"
     steps:
