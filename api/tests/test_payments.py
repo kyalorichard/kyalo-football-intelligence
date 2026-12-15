@@ -1,3 +1,5 @@
+import pytest
+
 from app.main import CheckoutRequest, _json_setting
 
 
@@ -71,3 +73,83 @@ def test_subscription_link_migration_uses_payment_order_foreign_key():
     assert "ADD COLUMN IF NOT EXISTS payment_order_id UUID" in migration
     assert "REFERENCES kfi_payment_orders(id)" in migration
     assert "uq_kfi_subscriptions_payment_order" in migration
+
+
+@pytest.mark.asyncio
+async def test_duplicate_pesapal_callback_is_acknowledged_without_reprocessing(monkeypatch):
+    import app.main as main
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "status": "200",
+                "status_code": "1",
+                "merchant_reference": "KFI-ORDER-1",
+                "amount": 400,
+                "currency": "KES",
+            }
+
+    class FakeHttpClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    class DuplicateEventConnection:
+        def __init__(self):
+            self.calls = []
+            self.committed = False
+
+        def execute(self, query, params):
+            self.calls.append((query, params))
+            if "SELECT id, user_id, plan, amount_minor" in query or "INSERT INTO kfi_payment_events" in query:
+                return self
+            raise AssertionError(f"Unexpected SQL: {query}")
+
+        def fetchone(self):
+            query = self.calls[-1][0]
+            if "SELECT id, user_id, plan, amount_minor" in query:
+                return {
+                    "id": "order-1",
+                    "user_id": "user-1",
+                    "plan": "starter",
+                    "amount_minor": 40000,
+                    "currency": "KES",
+                    "status": "pending",
+                    "provider_order_tracking_id": "tracking-1",
+                }
+            return None
+
+        def commit(self):
+            self.committed = True
+
+    class FakeRequest:
+        method = "GET"
+
+    async def fake_token(client):
+        return "test-token"
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeHttpClient)
+    monkeypatch.setattr(main, "_pesapal_token", fake_token)
+    conn = DuplicateEventConnection()
+
+    result = await main.pesapal_ipn(
+        request=FakeRequest(),
+        order_tracking_id="tracking-1",
+        merchant_reference="KFI-ORDER-1",
+        notification_type="IPNCHANGE",
+        conn=conn,
+    )
+
+    assert result["status"] == 200
+    assert conn.committed
+    assert len(conn.calls) == 2
+    event_query, event_params = conn.calls[1]
+    assert "ON CONFLICT (provider, provider_event_id) DO NOTHING" in event_query
+    assert event_params[0] == "IPNCHANGE:tracking-1:1"
