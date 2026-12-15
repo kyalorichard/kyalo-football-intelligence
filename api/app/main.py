@@ -5409,6 +5409,27 @@ def stage_model_artifact(
         raise HTTPException(status_code=409, detail="Artifact requires a completed persisted experiment.")
     if (experiment["market"], experiment["model_name"], experiment["model_version"]) != (market, model_name, model_version):
         raise HTTPException(status_code=409, detail="Artifact identity does not match its experiment.")
+    existing_artifact = conn.execute(
+        """SELECT artifact_id,artifact_sha256,artifact_size_bytes,validation_status,
+                  input_schema,output_schema
+           FROM kfi_model_artifacts
+           WHERE model_name=%s AND model_version=%s AND market=%s AND artifact_sha256=%s""",
+        (model_name, model_version, market, actual_hash),
+    ).fetchone()
+    if existing_artifact:
+        if (existing_artifact["input_schema"] != request.input_schema
+                or existing_artifact["output_schema"] != request.output_schema):
+            raise HTTPException(status_code=409, detail="This artifact digest is already registered with a different serving schema.")
+        if existing_artifact["validation_status"] != "validated":
+            raise HTTPException(status_code=409, detail="This artifact digest was previously revoked.")
+        return {
+            "artifact_id": str(existing_artifact["artifact_id"]),
+            "market": market, "model_name": model_name, "model_version": model_version,
+            "sha256": actual_hash, "size_bytes": int(existing_artifact["artifact_size_bytes"]),
+            "validation_status": "validated", "already_staged": True,
+            "serving_activated": False,
+        }
+
     artifact_id = str(uuid.uuid4())
     report = {
         "sha256_verified": True,
