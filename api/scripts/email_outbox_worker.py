@@ -101,6 +101,9 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
             "prediction_alert": row.get("alert_prediction_updates", True),
             "settlement_update": row.get("alert_settlement_updates", True),
             "settlement_correction": row.get("alert_settlement_updates", True),
+            # Operations/system notices are sent only while the administrator's
+            # explicit email-alert preference remains enabled.
+            "system": row.get("alert_email_enabled", False),
         }
         if row.get("template_key") in alert_preferences and (
             not row.get("alert_email_enabled", False)
