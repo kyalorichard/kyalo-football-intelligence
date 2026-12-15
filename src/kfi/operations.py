@@ -95,11 +95,11 @@ def tracked_operation(operation: str):
                                         id BIGSERIAL PRIMARY KEY,
                                         service TEXT NOT NULL,
                                         operation TEXT NOT NULL,
-                                        status TEXT NOT NULL CHECK (status IN ('success','failed')),
+                                        status TEXT NOT NULL CONSTRAINT kfi_operation_runs_status_check CHECK (status IN ('success','failed')),
                                         started_at TIMESTAMPTZ NOT NULL,
                                         finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                                        duration_ms BIGINT NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
-                                        records_processed BIGINT CHECK (records_processed IS NULL OR records_processed >= 0),
+                                        duration_ms BIGINT NOT NULL DEFAULT 0 CONSTRAINT kfi_operation_runs_duration_nonnegative CHECK (duration_ms >= 0),
+                                        records_processed BIGINT CONSTRAINT kfi_operation_runs_records_nonnegative CHECK (records_processed IS NULL OR records_processed >= 0),
                                         details JSONB NOT NULL DEFAULT '{}'::jsonb,
                                         error_summary TEXT
                                     )
