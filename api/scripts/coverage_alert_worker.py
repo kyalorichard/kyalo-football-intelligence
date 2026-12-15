@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 import psycopg
 from psycopg.rows import dict_row
@@ -191,12 +192,8 @@ def dispatch_coverage_alerts(conn, coverage: dict) -> dict:
             (
                 key, alert["fingerprint"], alert["severity"], alert["title"],
                 alert["message"], alert["href"],
-                # Set only after at least one active operations admin exists.
-                None if not admins else __import__("datetime").datetime.now(
-                    __import__("datetime").timezone.utc
-                ) if should_notify else (
-                    previous.get("last_notified_at") if previous else None
-                ),
+                # Set only after a notification is queued below.
+                previous.get("last_notified_at") if previous and not is_new_version else None,
             ),
         )
         if should_notify:
