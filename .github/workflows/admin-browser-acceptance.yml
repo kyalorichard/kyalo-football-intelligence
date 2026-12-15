@@ -35,6 +35,9 @@ jobs:
           elif [[ "$KFI_DEV_E2E_BASE_URL" == *"football.richardkyalo.com"* ]]; then
             echo "Production URL is not permitted for development browser acceptance." >&2
             exit 1
+          elif [[ "$KFI_DEV_E2E_BASE_URL" != https://kyalo-football-intelligence-*.vercel.app ]]; then
+            echo "Use this project's HTTPS Vercel preview origin for development browser acceptance." >&2
+            exit 1
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
