@@ -3022,7 +3022,7 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
         },
         "automation": {
             "scheduler": "instrumented" if telemetry_available else "awaiting_first_run",
-            "worker": "not_instrumented",
+            "worker": "partially_instrumented",
             "latest_runs": [
                 {
                     "operation": row["operation"],
@@ -3035,7 +3035,7 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                     "error_summary": row["error_summary"],
                 } for row in latest_runs
             ],
-            "note": "Fixture refresh and prediction cycles are persisted after their next execution. Commercial workers are not yet instrumented.",
+            "note": "Fixture refresh, prediction, coverage operations and customer match-alert executions are persisted when they run. Email-outbox and subscription lifecycle worker run telemetry remain outstanding; queued/sent/failed outbox and subscription states are available in the read-only staging audit.",
         },
         "integrations": {
             "authentication": "configured" if settings.supabase_url and settings.supabase_anon_key else "not_configured",
