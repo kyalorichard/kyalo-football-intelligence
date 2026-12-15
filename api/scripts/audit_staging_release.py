@@ -195,6 +195,7 @@ def main():
                       COUNT(*) AS attempts,
                       COUNT(*) FILTER (WHERE market.value->>'status' = 'success') AS successful,
                       COUNT(*) FILTER (WHERE market.value->>'status' = 'unavailable') AS unavailable,
+                      COUNT(*) FILTER (WHERE market.value->>'traffic_routed' = 'true') AS routed_attempts,
                       MAX(p.payload->>'generated_at_utc') AS latest_forecast_at,
                       percentile_cont(0.95) WITHIN GROUP (
                           ORDER BY NULLIF(market.value->'prediction'->>'inference_latency_ms','')::double precision
