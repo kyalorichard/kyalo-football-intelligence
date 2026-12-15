@@ -5298,6 +5298,16 @@ def validate_onnx_serving_contract(
     features = input_schema.get("features")
     if features != list(EXPECTED_FEATURES):
         raise HTTPException(status_code=422, detail="Input features must exactly match the versioned KFI feature contract.")
+    imputation_values = input_schema.get("imputation_values")
+    if not isinstance(imputation_values, dict) or set(imputation_values) != set(EXPECTED_FEATURES):
+        raise HTTPException(status_code=422, detail="A finite, explicit imputation value is required for every feature.")
+    try:
+        if any(not math.isfinite(float(imputation_values[name])) for name in EXPECTED_FEATURES):
+            raise ValueError("non-finite imputation")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Feature imputation values must all be finite numbers.") from exc
+    if input_schema.get("preprocessing") != "median_imputer_standard_scaler_logistic_regression":
+        raise HTTPException(status_code=422, detail="Unsupported ONNX preprocessing contract.")
     if len(graph_inputs) != 1 or input_schema.get("input_name") not in graph_inputs:
         raise HTTPException(status_code=422, detail="input_name must identify the ONNX graph's single input tensor.")
     if output_schema.get("output_name") not in graph_outputs:
