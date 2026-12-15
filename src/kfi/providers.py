@@ -155,8 +155,8 @@ class OpenFootballClient:
         # OpenFootball normally publishes {"name": ..., "matches": [...]},
         # but tolerate mirrors that expose the match array as the root JSON value.
         if isinstance(payload, list):
-            if not all(isinstance(item, dict) for item in payload):
-                raise ValueError(f"Unexpected OpenFootball list payload: {url}")
+            # Validate individual records in _rows; a malformed item must not
+            # discard every valid fixture in an otherwise usable dataset.
             return {"name": None, "matches": payload}
         if not isinstance(payload, dict) or not isinstance(payload.get("matches"), list):
             raise ValueError(f"Unexpected OpenFootball dataset format: {url}")
@@ -172,41 +172,57 @@ class OpenFootballClient:
         country = _OPENFOOTBALL_COUNTRIES.get(code.split(".", 1)[0])
         competition_id = _canonical_competition_id(country, competition)
         competition_identity = canonical_competition_key(country, competition)
-        rows = []
-        for match in payload.get("matches", []):
-            day, home, away = str(match.get("date") or "")[:10], match.get("team1"), match.get("team2")
-            if not day or not home or not away:
-                continue
-            ft = (match.get("score") or {}).get("ft")
-            hg, ag = (ft[0], ft[1]) if isinstance(ft, (list, tuple)) and len(ft) >= 2 else (None, None)
-            identity = f"openfootball|{code}|{season}|{day}|{_name_key(home)}|{_name_key(away)}"
-            source_payload_hash = hashlib.sha256(
-                json.dumps(match, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-            ).hexdigest()
-            rows.append({
-                "fixture_id": _stable_id(identity), "source_fixture_id": None,
-                "source_id": f"{url}#fixture:{identity}",
-                "source_payload_hash": source_payload_hash,
-                "source_hash_basis": "provider_match_payload",
-                "source_licence_ref": "CC0-1.0",
-                "match_key": _match_key(day, home, away, country, competition),
-                "identity_version": "kfi-identity-v1",
-                "competition_identity_key": competition_identity,
-                "home_identity_key": canonical_team_key(home),
-                "away_identity_key": canonical_team_key(away),
-                "data_source": self.source_name,
-                "source_url": url, "date": day, "kickoff_time_local": match.get("time"),
-                "kickoff_timezone": None,
-                "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
-                "status": "FT" if hg is not None and ag is not None else "NS",
-                "league_id": competition_id, "source_league_id": code, "league": competition,
-                "country": country, "season": season,
-                "home_id": _canonical_team_id(home), "source_home_id": None, "home_team": home,
-                "away_id": _canonical_team_id(away), "source_away_id": None, "away_team": away,
-                "home_goals": hg, "away_goals": ag, "round": match.get("round"),
-                "venue": None, "home_logo": None, "away_logo": None,
-                "league_logo": None, "country_flag": None,
-            })
+        rows, record_errors = [], []
+        matches = payload.get("matches", [])
+        for index, match in enumerate(matches):
+            try:
+                if not isinstance(match, dict):
+                    raise ValueError("match record must be an object, got " + type(match).__name__)
+                day = str(match.get("date") or "")[:10]
+                home, away = match.get("team1"), match.get("team2")
+                if not day or not isinstance(home, str) or not home.strip() or not isinstance(away, str) or not away.strip():
+                    raise ValueError("match record is missing a valid date, team1 or team2")
+                score = match.get("score") or {}
+                if not isinstance(score, dict):
+                    raise ValueError("score field must be an object")
+                ft = score.get("ft")
+                hg, ag = (ft[0], ft[1]) if isinstance(ft, (list, tuple)) and len(ft) >= 2 else (None, None)
+                identity = f"openfootball|{code}|{season}|{day}|{_name_key(home)}|{_name_key(away)}"
+                source_payload_hash = hashlib.sha256(
+                    json.dumps(match, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+                ).hexdigest()
+                rows.append({
+                    "fixture_id": _stable_id(identity), "source_fixture_id": None,
+                    "source_id": f"{url}#fixture:{identity}",
+                    "source_payload_hash": source_payload_hash,
+                    "source_hash_basis": "provider_match_payload",
+                    "source_licence_ref": "CC0-1.0",
+                    "match_key": _match_key(day, home, away, country, competition),
+                    "identity_version": "kfi-identity-v1",
+                    "competition_identity_key": competition_identity,
+                    "home_identity_key": canonical_team_key(home),
+                    "away_identity_key": canonical_team_key(away),
+                    "data_source": self.source_name,
+                    "source_url": url, "date": day, "kickoff_time_local": match.get("time"),
+                    "kickoff_timezone": None,
+                    "kickoff_precision": "local_time_timezone_unknown" if match.get("time") else "date",
+                    "status": "FT" if hg is not None and ag is not None else "NS",
+                    "league_id": competition_id, "source_league_id": code, "league": competition,
+                    "country": country, "season": season,
+                    "home_id": _canonical_team_id(home), "source_home_id": None, "home_team": home,
+                    "away_id": _canonical_team_id(away), "source_away_id": None, "away_team": away,
+                    "home_goals": hg, "away_goals": ag, "round": match.get("round"),
+                    "venue": None, "home_logo": None, "away_logo": None,
+                    "league_logo": None, "country_flag": None,
+                })
+            except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                record_errors.append({"record_index": index, "error_type": type(exc).__name__,
+                                      "error_message": str(exc)[:300]})
+        self._last_rows_report = {
+            "records_received": len(matches),
+            "records_skipped": len(record_errors),
+            "record_errors": record_errors[:50],
+        }
         return rows
 
     def all_fixtures(self):
@@ -249,6 +265,14 @@ class OpenFootballClient:
                 downloaded += 1
                 try:
                     dataset_rows = self._rows(payload, url)
+                    row_report = getattr(self, "_last_rows_report", {})
+                    outcome.update(row_report)
+                    if row_report.get("records_skipped"):
+                        errors.append(
+                            "parse records " + url + ": skipped "
+                            + str(row_report["records_skipped"]) + " of "
+                            + str(row_report.get("records_received", 0)) + " records"
+                        )
                     if not dataset_rows:
                         empty_datasets += 1
                         outcome["status"] = "empty"
@@ -272,6 +296,7 @@ class OpenFootballClient:
             "parse_failures": parse_failures,
             "empty_datasets": empty_datasets,
             "fixture_rows": len(rows),
+            "records_skipped": sum(item.get("records_skipped", 0) for item in dataset_outcomes),
             "seasons_requested": sorted({url.split("/")[-2] for url in urls}),
             "error_count": len(errors),
             "dataset_outcomes": dataset_outcomes,
