@@ -1,0 +1,39 @@
+name: KFI admin browser acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [development]
+    paths:
+      - "web/app/admin/**"
+      - "web/components/AdminCommercialPanels.tsx"
+      - "web/e2e/**"
+      - "web/playwright.config.ts"
+      - ".github/workflows/admin-browser-acceptance.yml"
+
+jobs:
+  admin-browser:
+    if: ${{ secrets.KFI_E2E_BASE_URL != '' && secrets.KFI_E2E_ADMIN_EMAIL != '' && secrets.KFI_E2E_ADMIN_PASSWORD != '' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Install Playwright test runner
+        run: npm install --no-save @playwright/test@1.55.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run administrator browser acceptance
+        env:
+          KFI_E2E_BASE_URL: ${{ secrets.KFI_E2E_BASE_URL }}
+          KFI_E2E_ADMIN_EMAIL: ${{ secrets.KFI_E2E_ADMIN_EMAIL }}
+          KFI_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_E2E_ADMIN_PASSWORD }}
+        run: npx playwright test
