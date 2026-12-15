@@ -1,7 +1,17 @@
 import { defineConfig } from "@playwright/test";
 
-const baseURL = process.env.KFI_DEV_E2E_BASE_URL;
+const baseURL = process.env.KFI_DEV_E2E_BASE_URL?.trim();
 if (!baseURL) throw new Error("KFI_DEV_E2E_BASE_URL is required.");
+
+let parsedBaseURL: URL;
+try {
+  parsedBaseURL = new URL(baseURL);
+} catch {
+  throw new Error("KFI_DEV_E2E_BASE_URL must be an absolute URL, including https:// and the development hostname.");
+}
+if (parsedBaseURL.protocol !== "https:" && parsedBaseURL.protocol !== "http:") {
+  throw new Error("KFI_DEV_E2E_BASE_URL must use http:// or https://.");
+}
 
 export default defineConfig({
   testDir: "./e2e",
@@ -10,7 +20,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: "list",
   use: {
-    baseURL,
+    baseURL: parsedBaseURL.toString(),
     browserName: "chromium",
     headless: true,
     trace: "retain-on-failure",
