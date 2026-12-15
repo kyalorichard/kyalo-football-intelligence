@@ -68,6 +68,7 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const hasLoadedSummary = useRef(false);
   const summaryCache = useRef<{ token: string; value: Summary } | null>(null);
+  const summaryRequestCache = useRef<{ token: string; promise: Promise<Summary> } | null>(null);
   const [saving, setSaving] = useState(false);
   const [campaignName, setCampaignName] = useState("");
   const [advertiser, setAdvertiser] = useState("");
@@ -113,8 +114,24 @@ export default function AdminPage() {
     setPanelFailures([]);
     try {
       const cachedSummary = summaryCache.current?.token === token ? summaryCache.current.value : null;
-      const summaryResponse = cachedSummary ?? await request("/v1/admin/summary");
-      if (!cachedSummary) summaryCache.current = { token, value: summaryResponse as Summary };
+      let summaryResponse: Summary;
+      if (cachedSummary) {
+        summaryResponse = cachedSummary;
+      } else {
+        let pending = summaryRequestCache.current?.token === token
+          ? summaryRequestCache.current.promise : null;
+        if (!pending) {
+          pending = request("/v1/admin/summary").then(value => value as Summary);
+          summaryRequestCache.current = { token, promise: pending };
+        }
+        try {
+          summaryResponse = await pending;
+          summaryCache.current = { token, value: summaryResponse };
+        } catch (summaryError) {
+          if (summaryRequestCache.current?.promise === pending) summaryRequestCache.current = null;
+          throw summaryError;
+        }
+      }
       const role = summaryResponse.role as string;
       setSummary(summaryResponse);
       hasLoadedSummary.current = true;
