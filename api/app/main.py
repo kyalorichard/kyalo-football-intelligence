@@ -5272,6 +5272,40 @@ class ModelArtifactCreate(BaseModel):
 
 
 
+def validate_onnx_serving_contract(
+    market: str,
+    input_schema: dict,
+    output_schema: dict,
+    graph_inputs: list[str],
+    graph_outputs: list[str],
+) -> None:
+    """Fail closed unless the ONNX graph implements the exact KFI serving contract."""
+    from src.kfi.feature_store import EXPECTED_FEATURES
+
+    labels = {
+        "1x2": ["home", "draw", "away"],
+        "totals": ["over_2_5", "under_2_5"],
+        "btts": ["yes", "no"],
+    }.get(market)
+    if not labels:
+        raise HTTPException(status_code=422, detail="Unsupported ONNX market.")
+    if not isinstance(input_schema, dict) or not isinstance(output_schema, dict):
+        raise HTTPException(status_code=422, detail="Input and output schemas must be objects.")
+    if input_schema.get("feature_set") != "kfi_match_context" or str(
+        input_schema.get("feature_set_version")
+    ) != "1.0.0":
+        raise HTTPException(status_code=422, detail="Unsupported KFI feature-set contract.")
+    features = input_schema.get("features")
+    if features != list(EXPECTED_FEATURES):
+        raise HTTPException(status_code=422, detail="Input features must exactly match the versioned KFI feature contract.")
+    if len(graph_inputs) != 1 or input_schema.get("input_name") not in graph_inputs:
+        raise HTTPException(status_code=422, detail="input_name must identify the ONNX graph's single input tensor.")
+    if output_schema.get("output_name") not in graph_outputs:
+        raise HTTPException(status_code=422, detail="output_name must identify an ONNX graph output tensor.")
+    if output_schema.get("labels") != labels:
+        raise HTTPException(status_code=422, detail="Output labels/order do not match the requested market contract.")
+
+
 @app.post("/v1/admin/models/{model_name}/{model_version}/{market}/artifacts", status_code=201)
 def stage_model_artifact(
     model_name: str, model_version: str, market: str,
@@ -5281,7 +5315,7 @@ def stage_model_artifact(
 ):
     """Validate and immutably stage an ONNX artifact; staging never activates serving."""
     market = market.strip().lower()
-    reason = "Artifact passed SHA-256 and ONNX graph validation; staged for serving-adapter integration."
+    reason = "Artifact passed SHA-256, ONNX graph and KFI market-contract validation; staged for shadow inference."
     if request.artifact_format != "onnx":
         raise HTTPException(status_code=422, detail="Only ONNX artifacts are accepted.")
     if len(request.sha256) != 64 or any(ch not in "0123456789abcdef" for ch in request.sha256.lower()):
@@ -5308,10 +5342,9 @@ def stage_model_artifact(
 
     graph_inputs = [item.name for item in model.graph.input]
     graph_outputs = [item.name for item in model.graph.output]
-    if request.input_schema and set(request.input_schema) != set(graph_inputs):
-        raise HTTPException(status_code=422, detail="input_schema keys must match ONNX graph input names.")
-    if request.output_schema and set(request.output_schema) != set(graph_outputs):
-        raise HTTPException(status_code=422, detail="output_schema keys must match ONNX graph output names.")
+    validate_onnx_serving_contract(
+        market, request.input_schema, request.output_schema, graph_inputs, graph_outputs
+    )
 
     registry = conn.execute(
         """SELECT state, experiment_id FROM kfi_model_registry
