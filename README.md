@@ -1,6 +1,6 @@
 # Kyalo Football Intelligence
 
-> **Platform status and architecture:** KFI now has two connected application surfaces: the commercial Next.js + FastAPI platform and the retained Streamlit research workspace. The current architecture, route/API inventory, database migrations, release gates and prioritized work backlog are maintained in [the KFI Master Platform Register](docs/KFI_MASTER_PLATFORM_REGISTER.md). The integrated WP0–WP5 execution sequence and acceptance criteria are maintained in [the KFI Integrated Implementation Roadmap](docs/KFI_INTEGRATED_IMPLEMENTATION_ROADMAP.md). Treat that register as the source of truth for integration and release readiness.
+> **Platform status and architecture:** KFI now has two connected application surfaces: the commercial Next.js + FastAPI platform and the retained Streamlit research workspace. The current architecture, route/API inventory, database migrations, release gates and prioritized work backlog are maintained in [the KFI Master Platform Register](docs/KFI_MASTER_PLATFORM_REGISTER.md). The integrated WP0–WP5 execution sequence and acceptance criteria are maintained in [the KFI Integrated Implementation Roadmap](docs/KFI_INTEGRATED_IMPLEMENTATION_ROADMAP.md). Treat that register as the source of truth for integration and release readiness. The consolidated [five-priority local and staging acceptance plan](docs/KFI_FIVE_PRIORITY_LOCAL_ACCEPTANCE.md) provides the final verification sequence.
 
 ## Current commercial platform architecture
 
