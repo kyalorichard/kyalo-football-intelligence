@@ -21,7 +21,7 @@ export default function AdminCommercialPanels(){
  const api=process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/,"");
  const request=useCallback(async(path:string,options:RequestInit={})=>{
    if(!api) throw new Error("KFI API URL is not configured.");
-   const r=await fetch(api+path,{...options,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",...(options.headers??{})}});
+   const r=await fetch(api+path,{...options,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",...(options.headers??{})},signal:options.signal??AbortSignal.timeout(15000)});
    const data=await r.json().catch(()=>({}));
    if(!r.ok) throw new Error(data.detail??"Request failed.");
    return data;
@@ -36,14 +36,16 @@ export default function AdminCommercialPanels(){
     if(["super_admin","finance_admin","operations_admin"].includes(s.role)){add("invoices","/v1/admin/advertiser-invoices");add("revenue","/v1/admin/revenue");}
     if(["super_admin","operations_admin","support_admin"].includes(s.role))add("tickets","/v1/admin/support/tickets");
     if(s.role==="super_admin"){add("admins","/v1/admin/users");add("settings","/v1/admin/settings");}
-    const results=await Promise.allSettled(tasks);
-    const m=Object.fromEntries(keys.flatMap((key,index)=>{
-      const result=results[index];
-      return result.status==="fulfilled"?[[key,result.value]]:[];
-    }));
+    const setters:Record<string,(value:any)=>void>={
+      invoices:value=>setInvoices(value.items??[]),
+      revenue:value=>setRevenue(value),
+      tickets:value=>setTickets(value.items??[]),
+      admins:value=>setAdmins(value.items??[]),
+      settings:value=>setSettings(value.items??[]),
+    };
+    const results=await Promise.allSettled(tasks.map((task,index)=>task.then(value=>{setters[keys[index]]?.(value);return value;})));
     const failed=keys.filter((key,index)=>results[index].status==="rejected");
-    setInvoices(m.invoices?.items??[]);setRevenue(m.revenue??null);setTickets(m.tickets?.items??[]);setAdmins(m.admins?.items??[]);setSettings(m.settings?.items??[]);
-    if(failed.length) setError(`Some commercial panels could not load: ${failed.join(", ")}. Other available panels remain usable.`);
+    if(failed.length) setError(`Some commercial panels could not load: ${failed.join(", ")}. Other available panels remain usable. Use Refresh to retry.`);
    }catch(e){setError(e instanceof Error?e.message:"Could not load commercial workspaces.");}
  },[request,token]);
  useEffect(()=>{let active=true;(async()=>{try{const {data}=await supabaseBrowser().auth.getSession();if(!data.session?.access_token){window.location.assign("/login");return;}if(active)setToken(data.session.access_token);}catch(e){if(active)setError("Sign-in is required.");}})();return()=>{active=false;};},[]);
