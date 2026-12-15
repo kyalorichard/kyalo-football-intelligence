@@ -6,6 +6,7 @@ from pathlib import Path
 import os
 import base64
 import hashlib
+import importlib.util
 import json
 import math
 import re
@@ -5636,12 +5637,42 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
         ),
     }
     control_plane_valid = all(checks.values())
+    market = str(pointer.get("pointer_market") or "").lower()
+    expected_labels = {
+        "1x2": ["home", "draw", "away"],
+        "totals": ["over_2_5", "under_2_5"],
+        "btts": ["yes", "no"],
+    }.get(market)
+    input_schema = pointer.get("input_schema")
+    output_schema = pointer.get("output_schema")
+    feature_names = input_schema.get("features") if isinstance(input_schema, dict) else None
+    adapter_contract_supported = bool(
+        expected_labels
+        and isinstance(feature_names, list)
+        and feature_names
+        and all(isinstance(name, str) and name for name in feature_names)
+        and len(feature_names) == len(set(feature_names))
+        and input_schema.get("feature_set") == "kfi_match_context"
+        and str(input_schema.get("feature_set_version")) == "1.0.0"
+        and input_schema.get("input_name")
+        and isinstance(output_schema, dict)
+        and output_schema.get("output_name")
+        and output_schema.get("labels") == expected_labels
+    )
+    runtime_available = importlib.util.find_spec("onnxruntime") is not None
+    shadow_inference_ready = bool(
+        control_plane_valid and adapter_contract_supported and runtime_available
+    )
     return {
         "status": (
-            "control_plane_valid_adapter_not_enabled" if control_plane_valid
-            else "control_plane_integrity_failed"
+            "shadow_inference_ready" if shadow_inference_ready else
+            "control_plane_valid_adapter_contract_or_runtime_pending" if control_plane_valid else
+            "control_plane_integrity_failed"
         ),
         "control_plane_valid": control_plane_valid,
+        "adapter_contract_supported": adapter_contract_supported,
+        "onnxruntime_available": runtime_available,
+        "shadow_inference_ready": shadow_inference_ready,
         "inference_adapter_enabled": False,
         "shadow_adapter_integrated": True,
         "production_traffic_routed": False,
@@ -5656,7 +5687,13 @@ def assess_model_serving_pointer(pointer: dict | None) -> dict:
         "calibration_status": pointer.get("calibration_status"),
         "experiment_status": pointer.get("experiment_status"),
         "checks": checks,
-        "next_gate": "Complete staging shadow-inference parity, latency, fallback and rollback acceptance before a separately approved production cutover.",
+        "next_gate": (
+            "Run the forecast worker and evaluate shadow outputs against the baseline."
+            if shadow_inference_ready else
+            "Register the exact market feature/output schemas and install ONNX Runtime."
+            if control_plane_valid else
+            "Resolve artifact integrity, registry approval, calibration and experiment gates."
+        ),
     }
 
 
@@ -5681,6 +5718,8 @@ def model_serving_diagnostics(
                a.experiment_id AS artifact_experiment_id,
                a.artifact_bytes,
                a.artifact_format,
+               a.input_schema,
+               a.output_schema,
                a.validation_status,
                r.model_name AS registry_model_name,
                r.model_version AS registry_model_version,
