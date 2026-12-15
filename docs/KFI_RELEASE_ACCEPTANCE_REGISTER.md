@@ -25,7 +25,7 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 
 ## 2. Canonical database migration order
 
-The repository contains one unique, ordered migration sequence, 001–027. Apply every migration in ascending order on a clean staging database. The complete filename list is maintained in `docs/STAGING_DEPLOYMENT.md`.
+The repository contains one unique, ordered migration sequence, 001–028. Apply every migration in ascending order on a clean staging database. Migration 028 adds the explicit default-off production serving traffic gate. The complete filename list is maintained in `docs/STAGING_DEPLOYMENT.md`.
 
 | Range | Purpose |
 |---|---|
@@ -61,7 +61,7 @@ A green run on a prior commit does not validate a later commit. The commit SHA a
 
 All items below must be verified against the same staging release candidate:
 
-- [ ] Apply migrations 001–027 in order to a dedicated staging database.
+- [ ] Apply migrations 001–028 in order to a dedicated staging database, including migration 028's default-off production traffic gate.
 - [ ] Confirm `GET /health` and `GET /ready` return success; retain the readiness response.
 - [ ] Configure staging Supabase auth, Render API environment and Vercel preview environment; verify registration, login, logout and password recovery.
 - [ ] Run provider refresh and inspect per-provider health, coverage and reconciliation; document actual season/competition counts and gaps.
