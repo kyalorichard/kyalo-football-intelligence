@@ -139,11 +139,11 @@ def walk_forward_specialist_market_backtest(
     minimum_evaluation_n: int = 100,
     reliability_bins: int = 10,
 ):
-    """Evaluate 1X2, totals, BTTS, Double Chance and exact Correct Score.
+    """Evaluate core markets and available corners/card count markets.
 
-    Each fixture is forecast using only earlier same-competition fixtures.
-    Equal kickoff timestamps are never split across the training/test boundary.
-    The returned gate is evidence sufficiency, not a claim of calibration.
+    Every forecast uses only earlier same-competition fixtures, including its
+    event-statistics context. Equal kickoff timestamps remain indivisible.
+    Evidence gates are not calibration or production approval.
     """
     empty = pd.DataFrame()
     if completed is None or completed.empty or not REQUIRED_FIELDS.issubset(completed.columns):
@@ -158,6 +158,7 @@ def walk_forward_specialist_market_backtest(
         return empty, empty, f"Need more than {minimum_train} completed matches."
 
     records = []
+    score_grid_coverage = {}
     targets = _tail_complete_kickoff_cohorts(data, max_test)
     for row in targets.itertuples(index=False):
         target = row._asdict()
@@ -168,7 +169,8 @@ def walk_forward_specialist_market_backtest(
         ]
         if len(train) < minimum_train:
             continue
-        forecast = predict_match(target, train, None)
+        stat_context = _historical_stat_context(train)
+        forecast = predict_match(target, train, stat_context)
         hg, ag = int(row.home_goals), int(row.away_goals)
         base = {
             "date": row.date, "fixture_id": row.fixture_id,
