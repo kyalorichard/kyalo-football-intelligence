@@ -3777,7 +3777,12 @@ def admin_commercial_analytics(
         max(0.0, (now_row["checked_at"] - fixture_state["last_updated"]).total_seconds() / 3600)
         if fixture_state["last_updated"] else None
     )
-    freshness_threshold = float(os.getenv("KFI_ADMIN_FIXTURE_FRESHNESS_HOURS", "8"))
+    try:
+        freshness_threshold = float(os.getenv("KFI_ADMIN_FIXTURE_FRESHNESS_HOURS", "8"))
+        if freshness_threshold <= 0:
+            freshness_threshold = 8.0
+    except (TypeError, ValueError):
+        freshness_threshold = 8.0
     fixture_freshness = {
         "status": "unknown" if fixture_age_hours is None else (
             "fresh" if fixture_age_hours <= freshness_threshold else "stale"
