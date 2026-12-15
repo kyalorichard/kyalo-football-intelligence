@@ -6344,8 +6344,8 @@ def transition_registered_model(
                LEFT JOIN kfi_model_registry cr
                  ON cr.model_name=ce.model_name AND cr.model_version=ce.model_version
                 AND cr.market=ce.market
-               WHERE (ce.model_name='KFI_Baseline_Poisson' OR cr.state IN ('approved','production'))
-               WHERE c.comparison_id=%s AND c.challenger_experiment_id=%s AND c.market=%s""",
+               WHERE c.comparison_id=%s AND c.challenger_experiment_id=%s AND c.market=%s
+                 AND (ce.model_name='KFI_Baseline_Poisson' OR cr.state IN ('approved','production'))""",
             (request.comparison_id, evidence_id, market.lower()),
         ).fetchone()
         if comparison:
