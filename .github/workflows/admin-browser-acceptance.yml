@@ -20,6 +20,7 @@ jobs:
     steps:
       - name: Check staging test configuration
         id: config
+        working-directory: .
         env:
           KFI_E2E_BASE_URL: ${{ secrets.KFI_E2E_BASE_URL }}
           KFI_E2E_ADMIN_EMAIL: ${{ secrets.KFI_E2E_ADMIN_EMAIL }}
