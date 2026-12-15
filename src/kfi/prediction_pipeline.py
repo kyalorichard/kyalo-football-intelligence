@@ -131,6 +131,8 @@ def _shadow_model_outputs(feature_evidence: dict, serving_artifacts: dict | None
             "model_version": artifact.get("model_version"),
             "artifact_id": str(artifact.get("artifact_id")) if artifact.get("artifact_id") else None,
             "artifact_sha256": artifact.get("artifact_sha256"),
+            "registry_state": artifact.get("registry_state"),
+            "traffic_enabled": bool(artifact.get("traffic_enabled", False)),
         }
         try:
             payload = bytes(artifact.get("artifact_bytes") or b"")
@@ -161,6 +163,47 @@ def _shadow_model_outputs(feature_evidence: dict, serving_artifacts: dict | None
     return result
 
 
+
+def _apply_approved_model_outputs(forecast: dict, shadow_result: dict) -> dict:
+    """Route only explicitly traffic-enabled production pointers; otherwise retain baseline."""
+    routed = []
+    markets = shadow_result.get("markets") if isinstance(shadow_result, dict) else {}
+    for market, item in (markets or {}).items():
+        if (item.get("status") != "success"
+                or item.get("registry_state") != "production"
+                or item.get("traffic_enabled") is not True):
+            item["traffic_routed"] = False
+            continue
+        prediction = item.get("prediction") or {}
+        if market == "1x2":
+            forecast["home_win"] = float(prediction["home_win"])
+            forecast["draw"] = float(prediction["draw"])
+            forecast["away_win"] = float(prediction["away_win"])
+        elif market == "totals":
+            forecast["over_2_5"] = float(prediction["over_2_5"])
+            forecast["under_2_5"] = float(prediction["under_2_5"])
+        elif market == "btts":
+            forecast["btts_yes"] = float(prediction["yes"])
+            forecast["btts_no"] = float(prediction["no"])
+        else:
+            item["traffic_routed"] = False
+            continue
+        item["traffic_routed"] = True
+        routed.append(f"{market}:{item.get('model_name')}:{item.get('model_version')}")
+
+    shadow_result["traffic_routed"] = bool(routed)
+    shadow_result["mode"] = "production_traffic" if routed else "shadow"
+    if routed:
+        shadow_result["status"] = "production_inference_applied"
+        forecast["model_family"] = "hybrid_baseline_onnx"
+        forecast["model_version"] = "kfi-serving-" + hashlib.sha256(
+            "|".join(sorted(routed)).encode("utf-8")
+        ).hexdigest()[:16]
+        forecast["calibration_status"] = "market_specific_governed"
+    return shadow_result
+
+
+
 def _prediction_record(fixture: dict, history: pd.DataFrame,
                        stats: pd.DataFrame, generated_at: str,
                        serving_artifacts: dict | None = None) -> dict:
@@ -170,9 +213,10 @@ def _prediction_record(fixture: dict, history: pd.DataFrame,
     evidence_quality = dict(evidence_quality) if isinstance(evidence_quality, dict) else {}
     feature_evidence = _prediction_feature_evidence(fixture, history)
     evidence_quality["feature_snapshot"] = feature_evidence
-    evidence_quality["shadow_model_inference"] = _shadow_model_outputs(
-        feature_evidence, serving_artifacts
-    )
+    shadow_result = _shadow_model_outputs(feature_evidence, serving_artifacts)
+    shadow_result = _apply_approved_model_outputs(forecast, shadow_result)
+    _validate_forecast_probabilities(forecast)
+    evidence_quality["shadow_model_inference"] = shadow_result
     fixture_id = str(fixture["fixture_id"])
     model_version = str(forecast.get("model_version") or MODEL_VERSION)
     prediction_id = hashlib.sha256(
