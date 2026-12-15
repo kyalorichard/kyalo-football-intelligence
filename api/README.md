@@ -1,5 +1,9 @@
 # KFI API
 
+## Render deployment
+
+Configure the Render API service using the repository root as Root Directory, build command `pip install -r api/requirements.txt`, and start command `PYTHONPATH=api uvicorn app.main:app --host 0.0.0.0 --port $PORT`. If Root Directory is `api`, use `pip install -r requirements.txt` and `uvicorn app.main:app --host 0.0.0.0 --port $PORT` instead. See [the Render API deployment guide](../docs/RENDER_API_DEPLOYMENT.md). An explicit Start Command in the Render dashboard overrides the repository Procfile.
+
 ## Local development
 1. Create a virtual environment.
 2. Install: `pip install -r api/requirements-dev.txt`.
