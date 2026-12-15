@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase";
 import AdminCommercialPanels from "@/components/AdminCommercialPanels";
 import WorkspaceNav from "@/components/WorkspaceNav";
@@ -64,6 +64,7 @@ export default function AdminPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  const hasLoadedSummary = useRef(false);
   const [saving, setSaving] = useState(false);
   const [campaignName, setCampaignName] = useState("");
   const [advertiser, setAdvertiser] = useState("");
@@ -104,12 +105,13 @@ export default function AdminPage() {
 
   const load = useCallback(async () => {
     if (!token) return;
-    if (!summary) setLoading(true);
+    if (!hasLoadedSummary.current) setLoading(true);
     setError("");
     try {
       const summaryResponse = await request("/v1/admin/summary");
       const role = summaryResponse.role as string;
       setSummary(summaryResponse);
+      hasLoadedSummary.current = true;
       // Render the administration shell as soon as the role and summary are known.
       // Secondary workspaces continue loading independently in the background.
       setLoading(false);
@@ -206,7 +208,7 @@ export default function AdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [request, token, tab, summary]);
+  }, [request, token, tab]);
 
   const updateAdjudicationDraft = (fixtureId: string, field: string, value: string) => {
     setAdjudicationDrafts(current => ({
