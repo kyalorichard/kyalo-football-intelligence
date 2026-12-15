@@ -49,7 +49,7 @@ def _redact_telemetry_error(value: str | None, limit: int = 500) -> str | None:
     safe = re.sub(r"(?i)(postgres(?:ql)?://)\S+", r"\1[redacted]", safe)
     safe = re.sub(r"(?i)\bBearer\s+\S+", "Bearer [redacted]", safe)
     safe = re.sub(
-        r"(?i)\b[\w.-]*(?:password|secret|token|key|authorization)\b\s*[:=]\s*\S+",
+        r"(?i)\b([\w.-]*(?:password|secret|token|key|authorization))\b\s*[:=]\s*\S+",
         r"\1=[redacted]", safe,
     )
     return safe[:limit] or None
