@@ -43,7 +43,7 @@ BEGIN
     ) THEN
         ALTER TABLE kfi_operation_runs
             ADD CONSTRAINT kfi_operation_runs_duration_nonnegative
-            CHECK (duration_ms >= 0);
+            CHECK (duration_ms >= 0) NOT VALID;
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
@@ -52,6 +52,6 @@ BEGIN
     ) THEN
         ALTER TABLE kfi_operation_runs
             ADD CONSTRAINT kfi_operation_runs_records_nonnegative
-            CHECK (records_processed IS NULL OR records_processed >= 0);
+            CHECK (records_processed IS NULL OR records_processed >= 0) NOT VALID;
     END IF;
 END $$;
