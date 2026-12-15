@@ -396,3 +396,19 @@ The remaining work is being delivered as one integrated programme on `developmen
 - Continue using the existing `development` branch; do not create parallel feature branches.
 - Do not apply migrations to production, enable live payments, activate model inference or deploy production as part of this implementation programme.
 - Local test execution is reserved for the user's consolidated test pass. Test commands and any known unverified acceptance gates must be documented rather than represented as passed.
+
+
+### Administrator integration and auditability update — 2026-12-15
+
+The following repository-level work is now implemented on `development`:
+
+- Administrator navigation checks the authenticated administrator summary and exposes the Admin workspace only to recognized administrator roles. API role dependencies remain the authorization boundary.
+- Commercial administrator panels load independently with settled-request handling, so one unavailable endpoint does not block unrelated panels.
+- Commercial workspace tabs are filtered by the administrator's role; an inaccessible active tab is replaced with the first permitted tab.
+- Super-admin account safeguards have regression coverage: an administrator cannot suspend their own account, scoped role-management cannot promote an account to super-admin, and unsupported status values are rejected.
+- Scoped-role permission regression tests cover operations/support and finance/content separation, plus super-admin bypass. These tests passed in CI on commit `e5fee29fb16ba1119a82e825b1c6f1bb80c4732c`.
+- Additional billing/configuration safeguards reject marking an advertiser invoice paid without a payment reference, unsupported default currencies, and non-boolean advertising settings. The associated API, web and test CI checks passed on commit `5f9de1d9be529c3a290adb4fa2d376e2be661665`.
+
+Code review of the sensitive mutation routes found audit writes paired with commits for the reviewed subscription updates, cancellation/refund decisions, advertiser invoice updates, platform settings, advert campaign updates and support replies/ticket updates. This is a targeted code-level review, not proof that every mutation route is audited or that the audit log has been exercised in a deployed environment.
+
+**Still open:** verify every privileged mutation route and audit payload systematically; complete browser/API acceptance for each administrator role; verify actual deployed migration state and audit-table availability; and run end-to-end workflows against the intended non-production environment. Passing CI does not establish deployment or production acceptance. No production database writes, migrations, payment activation, deployment or merge to `main` were performed in this update.
