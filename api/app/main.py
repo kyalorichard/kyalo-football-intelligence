@@ -2657,6 +2657,34 @@ def admin_model_monitoring(
            ORDER BY model_version,competition,period""",
         (window_days, window_days),
     ).fetchall()
+    shadow_rows = conn.execute(
+        """SELECT market.key AS market,
+                  COUNT(*) AS attempts,
+                  COUNT(*) FILTER (WHERE market.value->>'status' = 'success') AS successful,
+                  COUNT(*) FILTER (WHERE market.value->>'status' = 'unavailable') AS unavailable,
+                  MAX(p.payload->>'generated_at_utc') AS latest_forecast_at
+           FROM kfi_prediction_ledger p
+           CROSS JOIN LATERAL jsonb_each(
+               CASE
+                   WHEN jsonb_typeof(
+                       p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                   ) = 'object'
+                   THEN p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                   ELSE '{}'::jsonb
+               END
+           ) AS market
+           GROUP BY market.key ORDER BY market.key"""
+    ).fetchall()
+    shadow_inference = {
+        row["market"]: {
+            "attempts": int(row["attempts"] or 0),
+            "successful": int(row["successful"] or 0),
+            "unavailable": int(row["unavailable"] or 0),
+            "latest_forecast_at": row["latest_forecast_at"],
+            "traffic_routed": False,
+        }
+        for row in shadow_rows
+    }
     grouped = {}
     for row in rows:
         grouped.setdefault((row["model_version"],row["competition"]),{})[row["period"]] = dict(row)
@@ -2682,8 +2710,9 @@ def admin_model_monitoring(
                       "alerts":alerts,"current":current,"previous":previous,"deltas":deltas})
     return {"window_days":window_days,"minimum_sample":minimum_sample,"items":items,
             "drift_alerts":sum(x["status"]=="drift_review" for x in items),
+            "shadow_inference":shadow_inference,
             "research_only":True,"automatic_retraining":False,"promotion_automatic":False,
-            "note":"Descriptive rolling signals only; investigate sample mix, coverage and result corrections before acting."}
+            "note":"Descriptive rolling signals only; shadow ONNX results are not routed to users. Investigate sample mix, coverage and result corrections before acting."}
 
 @app.get("/v1/admin/model-intelligence")
 def admin_model_intelligence(
