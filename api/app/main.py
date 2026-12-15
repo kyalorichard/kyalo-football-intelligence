@@ -3799,7 +3799,7 @@ def admin_commercial_analytics(
                       finished_at,duration_ms,records_processed,error_summary
                FROM kfi_operation_runs
                WHERE operation ILIKE '%prediction%' OR operation ILIKE '%forecast%'
-               ORDER BY operation,started_at DESC LIMIT 20"""
+               ORDER BY started_at DESC LIMIT 20"""
         ).fetchall()
 
     model_rows = conn.execute(
