@@ -5451,6 +5451,315 @@ def list_model_artifacts(
     return {"items":[dict(row) for row in rows],"serving_activated":False}
 
 
+@app.post("/v1/admin/model-serving/{market}/activate", status_code=200)
+def activate_model_serving_pointer(
+    market: str,
+    request: ModelServingActivate,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    """Select a governed artifact for shadow inference only; never enables production traffic."""
+    market = market.strip().lower()
+    reason = request.reason.strip()
+    if market not in {"1x2", "totals", "btts"}:
+        raise HTTPException(status_code=422, detail="Unsupported model serving market.")
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A concise serving activation reason is required.")
+
+    row = conn.execute(
+        """SELECT a.artifact_id, a.model_name, a.model_version, a.market,
+                  a.experiment_id AS artifact_experiment_id, a.artifact_sha256,
+                  a.artifact_bytes, a.input_schema, a.output_schema,
+                  a.validation_status, r.model_name AS registry_model_name,
+                  r.model_version AS registry_model_version,
+                  r.market AS registry_market, r.experiment_id AS registry_experiment_id,
+                  r.state AS registry_state, r.calibration_status,
+                  e.status AS experiment_status
+           FROM kfi_model_artifacts a
+           JOIN kfi_model_registry r
+             ON r.model_name=a.model_name AND r.model_version=a.model_version
+            AND r.market=a.market
+           JOIN kfi_model_experiments e ON e.experiment_id=a.experiment_id
+           WHERE a.artifact_id=%s AND a.market=%s
+           FOR UPDATE OF r""",
+        (request.artifact_id, market),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Validated model artifact was not found for this market.")
+    pointer = {
+        "pointer_market": market,
+        "pointer_model_name": row["model_name"],
+        "pointer_model_version": row["model_version"],
+        "artifact_id": row["artifact_id"],
+        "artifact_sha256": row["artifact_sha256"],
+        "artifact_bytes": row["artifact_bytes"],
+        "artifact_model_name": row["model_name"],
+        "artifact_model_version": row["model_version"],
+        "artifact_market": row["market"],
+        "artifact_experiment_id": row["artifact_experiment_id"],
+        "validation_status": row["validation_status"],
+        "registry_model_name": row["registry_model_name"],
+        "registry_model_version": row["registry_model_version"],
+        "registry_market": row["registry_market"],
+        "registry_experiment_id": row["registry_experiment_id"],
+        "registry_state": row["registry_state"],
+        "calibration_status": row["calibration_status"],
+        "experiment_status": row["experiment_status"],
+        "input_schema": row["input_schema"],
+        "output_schema": row["output_schema"],
+    }
+    readiness = assess_model_serving_pointer(pointer)
+    if not readiness.get("shadow_inference_ready"):
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Artifact is not ready for shadow inference.", "diagnostics": readiness},
+        )
+
+    try:
+        from src.kfi.onnx_serving import run_onnx_1x2, run_onnx_binary
+        features = row["input_schema"]["imputation_values"]
+        if market == "1x2":
+            smoke = run_onnx_1x2(
+                bytes(row["artifact_bytes"]), row["artifact_sha256"],
+                features, row["input_schema"], row["output_schema"],
+            )
+        else:
+            smoke = run_onnx_binary(
+                market, bytes(row["artifact_bytes"]), row["artifact_sha256"],
+                features, row["input_schema"], row["output_schema"],
+            )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"ONNX CPU smoke inference failed: {type(exc).__name__}.",
+        ) from exc
+
+    existing = conn.execute(
+        "SELECT artifact_id, traffic_enabled FROM kfi_model_serving_pointers WHERE market=%s FOR UPDATE",
+        (market,),
+    ).fetchone()
+    if existing and existing["traffic_enabled"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Disable production traffic explicitly before changing the selected serving artifact.",
+        )
+    conn.execute(
+        """INSERT INTO kfi_model_serving_pointers
+           (market,artifact_id,model_name,model_version,artifact_sha256,activated_by,activated_at,reason,
+            traffic_enabled,traffic_enabled_by,traffic_enabled_at,traffic_disabled_reason)
+           VALUES (%s,%s,%s,%s,%s,%s,NOW(),%s,FALSE,NULL,NULL,NULL)
+           ON CONFLICT (market) DO UPDATE SET
+             artifact_id=EXCLUDED.artifact_id,
+             model_name=EXCLUDED.model_name,
+             model_version=EXCLUDED.model_version,
+             artifact_sha256=EXCLUDED.artifact_sha256,
+             activated_by=EXCLUDED.activated_by,
+             activated_at=NOW(),
+             reason=EXCLUDED.reason,
+             traffic_enabled=FALSE,
+             traffic_enabled_by=NULL,
+             traffic_enabled_at=NULL,
+             traffic_disabled_reason=NULL""",
+        (market, row["artifact_id"], row["model_name"], row["model_version"],
+         row["artifact_sha256"], admin.id, reason),
+    )
+    conn.execute(
+        """INSERT INTO kfi_model_serving_audit
+           (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+           VALUES (%s,%s,%s,'activated',%s,%s,%s::jsonb)""",
+        (market, existing["artifact_id"] if existing else None, row["artifact_id"],
+         admin.id, reason, json.dumps({
+             "mode": "shadow_only", "traffic_enabled": False,
+             "readiness": readiness, "smoke_inference_status": smoke.get("inference_status"),
+             "smoke_inference_latency_ms": smoke.get("inference_latency_ms"),
+         })),
+    )
+    _admin_audit(conn, admin, "model.serving_pointer_activated", "model_serving_pointer",
+                 market, {"artifact_id": str(row["artifact_id"]), "model_name": row["model_name"],
+                          "model_version": row["model_version"], "traffic_enabled": False,
+                          "reason": reason})
+    conn.commit()
+    return {
+        "status": "shadow_pointer_activated", "market": market,
+        "artifact_id": str(row["artifact_id"]), "model_name": row["model_name"],
+        "model_version": row["model_version"], "traffic_enabled": False,
+        "production_traffic_routed": False,
+        "smoke_inference_status": smoke.get("inference_status"),
+    }
+
+
+@app.post("/v1/admin/model-serving/{market}/production-traffic", status_code=200)
+def control_model_production_traffic(
+    market: str,
+    request: ModelServingTrafficApproval,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    """Enable traffic only after persisted shadow evidence and explicit release attestations."""
+    market = market.strip().lower()
+    reason = request.reason.strip()
+    if market not in {"1x2", "totals", "btts"}:
+        raise HTTPException(status_code=422, detail="Unsupported model serving market.")
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A concise traffic-control reason is required.")
+
+    pointer = conn.execute(
+        """SELECT p.market, p.artifact_id, p.model_name, p.model_version,
+                  p.artifact_sha256, p.traffic_enabled,
+                  a.artifact_bytes, a.input_schema, a.output_schema, a.validation_status,
+                  a.experiment_id AS artifact_experiment_id, a.market AS artifact_market,
+                  r.model_name AS registry_model_name, r.model_version AS registry_model_version,
+                  r.market AS registry_market, r.experiment_id AS registry_experiment_id,
+                  r.state AS registry_state, r.calibration_status,
+                  e.status AS experiment_status
+           FROM kfi_model_serving_pointers p
+           JOIN kfi_model_artifacts a ON a.artifact_id=p.artifact_id
+           JOIN kfi_model_registry r
+             ON r.model_name=p.model_name AND r.model_version=p.model_version
+            AND r.market=p.market
+           JOIN kfi_model_experiments e ON e.experiment_id=a.experiment_id
+           WHERE p.market=%s FOR UPDATE OF p,r""",
+        (market,),
+    ).fetchone()
+    if not pointer:
+        raise HTTPException(status_code=404, detail="No selected serving pointer exists for this market.")
+
+    if not request.enabled:
+        conn.execute(
+            """UPDATE kfi_model_serving_pointers
+               SET traffic_enabled=FALSE, traffic_disabled_reason=%s
+               WHERE market=%s""",
+            (reason, market),
+        )
+        conn.execute(
+            """INSERT INTO kfi_model_serving_audit
+               (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+               VALUES (%s,%s,%s,'deactivated',%s,%s,%s::jsonb)""",
+            (market, pointer["artifact_id"], pointer["artifact_id"], admin.id, reason,
+             json.dumps({"traffic_enabled": False, "pointer_retained_for_shadow": True})),
+        )
+        _admin_audit(conn, admin, "model.production_traffic_disabled", "model_serving_pointer",
+                     market, {"artifact_id": str(pointer["artifact_id"]), "reason": reason})
+        conn.commit()
+        return {"status": "production_traffic_disabled", "market": market,
+                "production_traffic_routed": False, "baseline_fallback": True}
+
+    if pointer["registry_state"] != "production":
+        raise HTTPException(status_code=409, detail="The selected model must first pass governance and enter production registry state.")
+    if pointer["calibration_status"] not in {"passed", "waived_with_audit"}:
+        raise HTTPException(status_code=409, detail="Production traffic requires passed calibration or an audited waiver.")
+    if not request.comparison_id or not request.runtime_parity_passed or not request.fallback_test_passed or not request.rollback_test_passed:
+        raise HTTPException(status_code=422, detail="Matched-cohort comparison, runtime parity, fallback and rollback evidence are all required.")
+    if not request.staging_release_id or len(request.staging_release_id.strip()) > 160:
+        raise HTTPException(status_code=422, detail="A verified staging release identifier is required.")
+    evidence_hash = (request.evidence_report_sha256 or "").strip().lower()
+    if len(evidence_hash) != 64 or any(ch not in "0123456789abcdef" for ch in evidence_hash):
+        raise HTTPException(status_code=422, detail="evidence_report_sha256 must be a SHA-256 digest.")
+
+    comparison = conn.execute(
+        """SELECT status,evidence FROM kfi_model_comparisons
+           WHERE comparison_id=%s AND challenger_experiment_id=%s AND market=%s""",
+        (request.comparison_id, pointer["registry_experiment_id"], market),
+    ).fetchone()
+    comparison_evidence = comparison["evidence"] if comparison else {}
+    if (not comparison or comparison["status"] != "evidence_passed"
+            or comparison_evidence.get("cohort_match") is not True
+            or int(comparison_evidence.get("n_test") or 0) < 100):
+        raise HTTPException(status_code=409, detail="A passing matched-cohort comparison with at least 100 final-test rows is required.")
+
+    telemetry = conn.execute(
+        """SELECT COUNT(*) AS attempts,
+                  COUNT(*) FILTER (WHERE market.value->>'status'='success') AS successful,
+                  COUNT(*) FILTER (WHERE market.value->>'status'='unavailable') AS unavailable,
+                  percentile_cont(0.95) WITHIN GROUP (
+                      ORDER BY NULLIF(market.value->'prediction'->>'inference_latency_ms','')::double precision
+                  ) FILTER (
+                      WHERE market.value->>'status'='success'
+                        AND NULLIF(market.value->'prediction'->>'inference_latency_ms','') IS NOT NULL
+                  ) AS p95_latency_ms
+           FROM kfi_prediction_ledger p
+           CROSS JOIN LATERAL jsonb_each(
+               CASE
+                   WHEN jsonb_typeof(p.payload->'evidence_quality'->'shadow_model_inference'->'markets')='object'
+                   THEN p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                   ELSE '{}'::jsonb
+               END
+           ) AS market
+           WHERE market.key=%s
+             AND NULLIF(p.payload->>'generated_at_utc','')::timestamptz >= NOW() - INTERVAL '30 days'""",
+        (market,),
+    ).fetchone()
+    attempts = int(telemetry["attempts"] or 0)
+    successful = int(telemetry["successful"] or 0)
+    unavailable = int(telemetry["unavailable"] or 0)
+    p95_latency = float(telemetry["p95_latency_ms"]) if telemetry["p95_latency_ms"] is not None else None
+    try:
+        latency_limit = float(os.getenv("KFI_ONNX_MAX_P95_LATENCY_MS", "250"))
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="KFI_ONNX_MAX_P95_LATENCY_MS is invalid.") from exc
+    if latency_limit <= 0 or p95_latency is None or p95_latency > latency_limit:
+        raise HTTPException(status_code=409, detail="Shadow inference p95 latency is missing or exceeds the configured production limit.")
+    if attempts < 100 or successful < 100 or unavailable != 0:
+        raise HTTPException(status_code=409, detail="Require at least 100 successful shadow inferences and zero unavailable results in the last 30 days.")
+
+    readiness = assess_model_serving_pointer(dict(pointer))
+    if not readiness.get("shadow_inference_ready"):
+        raise HTTPException(status_code=409, detail={"message": "Serving pointer is not inference-ready.", "diagnostics": readiness})
+    try:
+        from src.kfi.onnx_serving import run_onnx_1x2, run_onnx_binary
+        features = pointer["input_schema"]["imputation_values"]
+        if market == "1x2":
+            smoke = run_onnx_1x2(bytes(pointer["artifact_bytes"]), pointer["artifact_sha256"],
+                                 features, pointer["input_schema"], pointer["output_schema"])
+        else:
+            smoke = run_onnx_binary(market, bytes(pointer["artifact_bytes"]), pointer["artifact_sha256"],
+                                    features, pointer["input_schema"], pointer["output_schema"])
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"Final ONNX CPU smoke test failed: {type(exc).__name__}.") from exc
+
+    conn.execute(
+        """UPDATE kfi_model_serving_pointers
+           SET traffic_enabled=TRUE, traffic_enabled_by=%s, traffic_enabled_at=NOW(),
+               traffic_disabled_reason=NULL
+           WHERE market=%s""",
+        (admin.id, market),
+    )
+    details = {
+        "traffic_enabled": True,
+        "comparison_id": request.comparison_id,
+        "cohort_match": True,
+        "n_test": int(comparison_evidence.get("n_test") or 0),
+        "shadow_attempts_30d": attempts,
+        "shadow_successful_30d": successful,
+        "shadow_unavailable_30d": unavailable,
+        "shadow_p95_latency_ms": p95_latency,
+        "configured_p95_latency_limit_ms": latency_limit,
+        "runtime_parity_passed": request.runtime_parity_passed,
+        "fallback_test_passed": request.fallback_test_passed,
+        "rollback_test_passed": request.rollback_test_passed,
+        "staging_release_id": request.staging_release_id,
+        "evidence_report_sha256": evidence_hash,
+        "smoke_inference_status": smoke.get("inference_status"),
+    }
+    conn.execute(
+        """INSERT INTO kfi_model_serving_audit
+           (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+           VALUES (%s,%s,%s,'activated',%s,%s,%s::jsonb)""",
+        (market, pointer["artifact_id"], pointer["artifact_id"], admin.id, reason, json.dumps(details)),
+    )
+    _admin_audit(conn, admin, "model.production_traffic_enabled", "model_serving_pointer",
+                 market, {"artifact_id": str(pointer["artifact_id"]), **details, "reason": reason})
+    conn.commit()
+    return {
+        "status": "production_traffic_enabled",
+        "market": market,
+        "production_traffic_routed": True,
+        "takes_effect_on_next_forecast_generation": True,
+        "shadow_p95_latency_ms": p95_latency,
+        "shadow_successful_30d": successful,
+    }
+
+
 @app.get("/v1/admin/models/{model_name}/{model_version}/{market}/history")
 def model_registry_history(
     model_name: str, model_version: str, market: str,
