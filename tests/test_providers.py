@@ -93,6 +93,36 @@ class MultiProviderNormalizationTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(client._last_rows_report["records_skipped"], 1)
 
+    def test_openfootball_treats_zero_zero_score_array_as_unplayed_placeholder(self):
+        client = OpenFootballClient()
+        rows = client._rows({"matches": [{
+            "date": "2025-08-16", "team1": "Aston Villa FC", "team2": "Newcastle United FC",
+            "score": [0, 0],
+        }]}, "https://example.test/2025-26/en.1.json")
+        self.assertEqual(rows[0]["status"], "NS")
+        self.assertIsNone(rows[0]["home_goals"])
+        self.assertIsNone(rows[0]["away_goals"])
+        self.assertEqual(client._last_rows_report["records_skipped"], 0)
+
+    def test_openfootball_accepts_nonzero_score_array_as_completed_score(self):
+        client = OpenFootballClient()
+        rows = client._rows({"matches": [{
+            "date": "2025-08-16", "team1": "A", "team2": "B", "score": [2, 1],
+        }]}, "https://example.test/2025-26/en.1.json")
+        self.assertEqual(rows[0]["status"], "FT")
+        self.assertEqual((rows[0]["home_goals"], rows[0]["away_goals"]), (2, 1))
+
+    def test_openfootball_rejects_invalid_score_arrays_and_goal_values(self):
+        client = OpenFootballClient()
+        rows = client._rows({"matches": [
+            {"date": "2025-08-16", "team1": "A", "team2": "B", "score": [1]},
+            {"date": "2025-08-17", "team1": "C", "team2": "D", "score": [-1, 0]},
+            {"date": "2025-08-18", "team1": "E", "team2": "F", "score": {"ft": [1, "0"]}},
+        ]}, "https://example.test/2025-26/en.1.json")
+        self.assertEqual(rows, [])
+        self.assertEqual(client._last_rows_report["records_skipped"], 3)
+        self.assertTrue(all("score" in error["error_message"] for error in client._last_rows_report["record_errors"]))
+
     def test_openfootball_does_not_invent_scores_for_unplayed_match(self):
         client = OpenFootballClient()
         rows = client._rows(
