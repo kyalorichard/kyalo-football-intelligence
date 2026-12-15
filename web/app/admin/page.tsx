@@ -149,8 +149,8 @@ export default function AdminPage() {
 
       const applyPanel = (key: string, value: any) => {
         switch (key) {
-          case "operations": setOperations(value ? { ...value, football_integrity: undefined } : null); break;
-          case "footballIntegrity": setOperations((current: any) => current ? { ...current, football_integrity: value } : current); break;
+          case "operations": setOperations((current: any) => value ? { ...value, football_integrity: current?.football_integrity ?? null } : current); break;
+          case "footballIntegrity": setOperations((current: any) => ({ ...(current ?? {}), football_integrity: value })); break;
           case "identityReview": setIdentityReview(value); break;
           case "fixtureAdjudications": setFixtureAdjudications(value.items ?? []); break;
           case "aiIntelligence": setAiIntelligence(value); break;
@@ -635,7 +635,7 @@ export default function AdminPage() {
     <div className="adminHeading"><div><div className="eyebrow">PLATFORM OPERATIONS</div><h2>Administrator Control Centre</h2><p className="sectionLead">Manage subscriptions, payments, advertising campaigns and KFI services.</p></div><button className="adminRefresh" onClick={() => void load()} disabled={loading}>Refresh data</button></div>
     {error && <div className="error" role="alert">{error}</div>}
     {notice && <div className="adminNotice" role="status">{notice}</div>}
-    {loading ? <div className="empty"><h3>Loading administration data…</h3></div> : error && !summary ? <div className="empty"><h3>Administrator access unavailable</h3><p>Your account must be provisioned in the KFI administrator registry. Contact the platform owner if you believe this is an error.</p></div> :
+    {loading ? <div className="empty"><h3>Verifying administrator access…</h3></div> : error && !summary ? <div className="empty"><h3>Administrator access unavailable</h3><p>Your account must be provisioned in the KFI administrator registry. Contact the platform owner if you believe this is an error.</p></div> :
     <>
       <div className="adminIdentity"><span>Signed in with administrator permissions</span><strong>{summary?.role?.replaceAll("_", " ")}</strong></div>
       <div className="adminTabs" role="tablist">{visibleTabs.map(item=><button key={item.id} className={tab===item.id?"active":""} onClick={()=>setTab(item.id)} role="tab" aria-selected={tab===item.id}>{item.label}</button>)}</div>
