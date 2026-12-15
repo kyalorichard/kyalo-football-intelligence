@@ -78,9 +78,11 @@ def tracked_operation(operation: str):
                 records_processed = None
                 if isinstance(result, dict):
                     details = _safe_telemetry_details(result)
-                    records_processed = result.get("records_processed")
-                elif isinstance(result, (int, float)):
-                    records_processed = int(result)
+                    candidate_count = result.get("records_processed")
+                    if isinstance(candidate_count, (int, float)) and not isinstance(candidate_count, bool):
+                        records_processed = max(0, int(candidate_count))
+                elif isinstance(result, (int, float)) and not isinstance(result, bool):
+                    records_processed = max(0, int(result))
                 try:
                     import os
                     import psycopg
