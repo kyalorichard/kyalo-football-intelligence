@@ -85,9 +85,9 @@ def _wilson_interval(successes: int, n: int, z: float = 1.96):
 
 
 COUNT_MARKETS = {
-    "Total corners": ("home_corners", "away_corners", "expected_corners", "corners"),
-    "Total yellow cards": ("home_yellow_cards", "away_yellow_cards", "expected_yellow_cards", "yellow_cards"),
-    "Total red cards": ("home_red_cards", "away_red_cards", "expected_red_cards", "red_cards"),
+    "Total corners": ("home_corners", "away_corners", "corners_distribution", "corners"),
+    "Total yellow cards": ("home_yellow_cards", "away_yellow_cards", "yellow_cards_distribution", "yellow_cards"),
+    "Total red cards": ("home_red_cards", "away_red_cards", "red_cards_distribution", "red_cards"),
 }
 
 def _historical_stat_context(train: pd.DataFrame) -> pd.DataFrame | None:
