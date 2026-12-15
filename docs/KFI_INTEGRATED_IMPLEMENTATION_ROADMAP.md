@@ -334,3 +334,32 @@ Repository code and CI acceptance are distinct from live catalogue volume, entit
 | G. Integrated release acceptance | Python quality and commercial API/web CI have passed on the latest code candidate. | Run the full staging migration, database/API audits, browser journeys, security checks, payment sandbox matrix and backup/restore acceptance before production sign-off. |
 
 **Interpretation:** code-side implementation is substantially complete across the seven workstreams, but the programme is not operationally complete or production-accepted until the external gates above have evidence for one exact staging release candidate. No staging migration, historical import, provider refresh, GPT feed execution, model promotion, payment activation or production deployment is claimed by this status table.
+
+
+## M7 coordinated five-priority finalisation — 2026-12-15
+
+This update consolidates the next delivery pass across all five user priorities. Work remains on the existing `development` branch; this is not a production release authorization.
+
+### Cross-priority implementation added
+
+- **Data intelligence:** durable coverage-alert episodes now feed the existing administrator notification and email-outbox infrastructure. Migration 026 stores alert state, fingerprints, recovery timestamps and notification timestamps. A staging-only workflow supports manual execution and an opt-in 15-minute schedule using only `KFI_STAGING_DATABASE_URL`.
+- **Prediction intelligence:** the read-only staging audit continues to report feature-store temporal evidence, experiment cohorts, model artifact and serving-pointer state. It explicitly keeps inference traffic outside the audit and does not promote models.
+- **Football experience:** the existing route and API foundation remains the target for integrated browser acceptance; no new parallel Match Centre, fixture, prediction or watchlist implementation is introduced by this update.
+- **Commercial and administration:** the staging audit now reports aggregate subscription states, payment-order states, email-outbox states, administrator role/status counts, advertising campaign states and deferred-alert queue totals. It does not expose customer PII.
+- **Production operations:** the staging audit now requires customer alert state tables from migrations 013–014 and persistent coverage alert state from migration 026. Staging documentation, API README, repository README and deployment runbook now reference migrations 001–026.
+
+### Five-priority acceptance still required
+
+1. **Data intelligence:** run the provider refresh and bounded historical recovery against staging; reconcile expected versus represented competition-season datasets and source provenance; review alert episodes and notification delivery.
+2. **Prediction intelligence:** create/review separate calibration and holdout evidence per market/cohort, confirm minimum sample gates and event-statistics availability, and keep model serving unchanged.
+3. **Football experience:** run the completed/upcoming/live/postponed/sparse-fixture journeys, combined fixture filters, public-versus-premium access, watchlist CRUD, notification preferences and responsive accessibility checks.
+4. **Commercial and administration:** verify sandbox payment initiation/callback/idempotency, subscription entitlements and lifecycle, admin role boundaries, campaign billing/reconciliation, support and referral workflows. Keep live payments disabled.
+5. **Production operations:** verify scheduled staging workers, secrets, retries, email delivery, backup restoration, security/licensing and rollback evidence for one exact staging candidate.
+
+### Current execution safeguards
+
+- Migration 026 has been added to repository documentation; no database has been migrated by this update.
+- The coverage-alert schedule is opt-in through repository variable `KFI_ENABLE_STAGING_COVERAGE_ALERTS=true`; it always uses the dedicated staging secret and `KFI_ENVIRONMENT=staging`.
+- The read-only staging audit reports persistent coverage alerts and aggregate commercial/notification queue evidence. A zero-alert count is not a health assertion.
+- No local tests were run in this implementation pass; the consolidated local test pass remains reserved for the user.
+- No production deployment, production database change, live payment activation or model inference activation was performed.
