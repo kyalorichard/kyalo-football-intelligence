@@ -25,9 +25,12 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 
 ## 2. Canonical database migration order
 
-The repository now has one unique migration sequence, 001–025:
+The repository now has one unique migration sequence, 001–027: Migration 026 adds persistent coverage alert episodes; migration 027 adds durable worker execution telemetry.
 
 - 001–017: commercial platform, payment, admin, marketing, support, customer alert and intelligence contracts.
+- 018–020: historical recovery jobs/outcomes and fixture-result adjudications.
+- 021–024: model registry governance, comparison evidence, ONNX artifact intake and serving pointers.
+- 025–027: approved AI team aliases, persistent coverage alert episodes and worker execution telemetry.
 - 018: historical recovery campaigns and dataset checkpoints.
 - 019: structured historical recovery outcomes.
 - 020: fixture-result adjudication ledger.
@@ -52,7 +55,7 @@ A green run on a prior commit does not validate a later commit. The commit SHA a
 
 All items below must be verified against the same staging release candidate:
 
-- [ ] Apply migrations 001–025 in order to a dedicated staging database.
+- [ ] Apply migrations 001–027 in order to a dedicated staging database.
 - [ ] Confirm `GET /health` and `GET /ready` return success; retain the readiness response.
 - [ ] Configure staging Supabase auth, Render API environment and Vercel preview environment; verify registration, login, logout and password recovery.
 - [ ] Run provider refresh and inspect per-provider health, coverage and reconciliation; document actual season/competition counts and gaps.
