@@ -22,3 +22,36 @@ CREATE INDEX IF NOT EXISTS idx_kfi_operation_runs_status_started
 
 COMMENT ON TABLE kfi_operation_runs IS
     'Execution metadata for scheduled KFI workers; do not store credentials, tokens, raw provider payloads or personal data in details/error_summary.';
+
+-- The worker can create this table before the numbered migration is applied.
+-- Add the same constraints when that idempotent bootstrap table already exists.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.kfi_operation_runs'::regclass
+          AND conname = 'kfi_operation_runs_status_check'
+    ) THEN
+        ALTER TABLE kfi_operation_runs
+            ADD CONSTRAINT kfi_operation_runs_status_check
+            CHECK (status IN ('success', 'failed'));
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.kfi_operation_runs'::regclass
+          AND conname = 'kfi_operation_runs_duration_nonnegative'
+    ) THEN
+        ALTER TABLE kfi_operation_runs
+            ADD CONSTRAINT kfi_operation_runs_duration_nonnegative
+            CHECK (duration_ms >= 0);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.kfi_operation_runs'::regclass
+          AND conname = 'kfi_operation_runs_records_nonnegative'
+    ) THEN
+        ALTER TABLE kfi_operation_runs
+            ADD CONSTRAINT kfi_operation_runs_records_nonnegative
+            CHECK (records_processed IS NULL OR records_processed >= 0);
+    END IF;
+END $$;
