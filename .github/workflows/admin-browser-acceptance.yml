@@ -13,24 +13,41 @@ on:
 
 jobs:
   admin-browser:
-    if: ${{ secrets.KFI_E2E_BASE_URL != '' && secrets.KFI_E2E_ADMIN_EMAIL != '' && secrets.KFI_E2E_ADMIN_PASSWORD != '' }}
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
     steps:
+      - name: Check staging test configuration
+        id: config
+        env:
+          KFI_E2E_BASE_URL: ${{ secrets.KFI_E2E_BASE_URL }}
+          KFI_E2E_ADMIN_EMAIL: ${{ secrets.KFI_E2E_ADMIN_EMAIL }}
+          KFI_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_E2E_ADMIN_PASSWORD }}
+        run: |
+          if [ -n "$KFI_E2E_BASE_URL" ] && [ -n "$KFI_E2E_ADMIN_EMAIL" ] && [ -n "$KFI_E2E_ADMIN_PASSWORD" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Staging browser tests skipped: configure KFI_E2E_BASE_URL, KFI_E2E_ADMIN_EMAIL and KFI_E2E_ADMIN_PASSWORD repository secrets."
+          fi
       - uses: actions/checkout@v4
+        if: steps.config.outputs.configured == 'true'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - if: steps.config.outputs.configured == 'true'
       - name: Install frontend dependencies
         run: npm ci
+      - if: steps.config.outputs.configured == 'true'
       - name: Install Playwright test runner
         run: npm install --no-save @playwright/test@1.55.0
+      - if: steps.config.outputs.configured == 'true'
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      - if: steps.config.outputs.configured == 'true'
       - name: Run administrator browser acceptance
         env:
           KFI_E2E_BASE_URL: ${{ secrets.KFI_E2E_BASE_URL }}
