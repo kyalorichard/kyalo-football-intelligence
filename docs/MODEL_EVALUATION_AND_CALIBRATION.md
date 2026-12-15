@@ -84,7 +84,7 @@ The shared `kfi.intelligence_contracts` module provides storage-agnostic governa
 
 ## Persistent model registry and administrator governance
 
-Migration `018_model_registry_governance.sql` hardens the registry created by migration 016. It adds the `rejected` terminal state and market/state indexes while preserving the database invariant of at most one production model per market.
+Migration `021_model_registry_governance.sql` hardens the registry created by migration 016. It adds the `rejected` terminal state and market/state indexes while preserving the database invariant of at most one production model per market.
 
 The administrator API now exposes:
 - `GET /v1/admin/models` — filter registry entries by market and lifecycle state, including linked experiment metrics.
