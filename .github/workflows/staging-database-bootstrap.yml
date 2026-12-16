@@ -139,7 +139,6 @@ jobs:
             PYTHONPATH=api:. python api/scripts/audit_staging_release.py > kfi-staging-release-audit.json
           audit_exit=$?
           set -e
-          cat kfi-staging-release-audit.json
           python - "$audit_exit" <<'PY'
           import json
           import sys
