@@ -475,6 +475,26 @@ def main():
             **artifact,
         }
         baseline["model_name"] = "KFI_Baseline_Poisson"
+        baseline_holdout = baseline["metrics"]["holdout"]
+        candidate_record["metrics"]["baseline_comparison"] = {
+            "baseline_model": baseline["model_name"],
+            "baseline_version": baseline["model_version"],
+            "same_chronological_holdout": True,
+            "baseline_holdout": baseline_holdout,
+            "candidate_minus_baseline": {
+                "brier_score": round(holdout_metrics["brier_score"] - baseline_holdout["brier_score"], 8),
+                "log_loss": round(holdout_metrics["log_loss"] - baseline_holdout["log_loss"], 8),
+                "ece": round(holdout_metrics["ece"] - baseline_holdout["ece"], 8),
+                "accuracy": round(holdout_accuracy - baseline_holdout["accuracy"], 8),
+            },
+            "interpretation": {
+                "brier_score": "lower_is_better",
+                "log_loss": "lower_is_better",
+                "ece": "lower_is_better",
+                "accuracy": "higher_is_better",
+            },
+            "promotion_decision": "not_evaluated_pending_independent_governance_review",
+        }
         records.append(candidate_record)
         experiment_records.extend([baseline, candidate_record])
 
