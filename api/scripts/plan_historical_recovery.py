@@ -37,9 +37,10 @@ def _create_job(datasets):
           (job_id,provider_id,plan_hash,selected_datasets,total_datasets)
           VALUES (%s,'openfootball',%s,%s::jsonb,%s)""",
           (job_id,_plan_hash(datasets),json.dumps(datasets),len(datasets)))
-        conn.executemany("""INSERT INTO kfi_historical_recovery_dataset_runs
-          (job_id,dataset_url,season,competition_code) VALUES (%s,%s,%s,%s)""",
-          [(job_id,d["dataset_url"],d["season"],d["competition_code"]) for d in datasets])
+        with conn.cursor() as cur:
+            cur.executemany("""INSERT INTO kfi_historical_recovery_dataset_runs
+              (job_id,dataset_url,season,competition_code) VALUES (%s,%s,%s,%s)""",
+              [(job_id,d["dataset_url"],d["season"],d["competition_code"]) for d in datasets])
     return job_id
 
 def _load_job(job_id):
