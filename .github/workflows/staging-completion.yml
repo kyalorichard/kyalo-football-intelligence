@@ -8,6 +8,13 @@ on:
         required: true
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      execute_historical_recovery:
+        description: "Execute the bounded OpenFootball recovery plan against the isolated staging database"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +24,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  staging_schema_migration:
+    name: Apply the idempotent traffic-approval migration to isolated staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KFI_ENVIRONMENT: staging
+      STAGING_DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+      PRODUCTION_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - name: Reject missing or production database targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+          staging = os.environ.get("STAGING_DATABASE_URL", "").strip()
+          production = os.environ.get("PRODUCTION_DATABASE_URL", "").strip()
+          if os.environ.get("KFI_ENVIRONMENT") != "staging":
+              raise SystemExit("Refusing migration outside staging.")
+          if not staging or not production:
+              raise SystemExit("Both KFI_STAGING_DATABASE_URL and the production DATABASE_URL safety reference are required.")
+          def identity(value):
+              parsed = urlparse(value)
+              return (parsed.hostname, parsed.path)
+          if staging == production or identity(staging) == identity(production):
+              raise SystemExit("Staging database resolves to the production database; migration refused.")
+          print("Database target guard passed. Connection values were not printed.")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client
+      - name: Apply migration 028 to staging only
+        env:
+          DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+          PGOPTIONS: "-c lock_timeout=5000 -c statement_timeout=30000"
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/migrations/028_model_serving_traffic_approval.sql
+      - name: Verify traffic-approval columns
+        env:
+          DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "
+            SELECT CASE WHEN COUNT(*) = 4 THEN 'PASS' ELSE 'FAIL' END
+            FROM information_schema.columns
+            WHERE table_schema='public'
+              AND table_name='kfi_model_serving_pointers'
+              AND column_name IN ('traffic_enabled','traffic_enabled_by','traffic_enabled_at','traffic_disabled_reason');
+          " | grep -qx PASS
+
   preflight:
+    needs: staging_schema_migration
     name: Verify isolated staging services
     runs-on: ubuntu-latest
     timeout-minutes: 10

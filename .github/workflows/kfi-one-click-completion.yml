@@ -1,0 +1,207 @@
+name: KFI one-click platform completion
+
+on:
+  workflow_dispatch:
+    inputs:
+      execute_historical_recovery:
+        description: "Run the bounded historical recovery campaign against isolated staging (additional provider calls)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-one-click-completion
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: Phase 1 and 4 – code quality, API tests and frontend build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install API test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r api/requirements-dev.txt
+      - name: Compile Python application and workers
+        run: python -m compileall -q api src
+      - name: Run API regression tests
+        env:
+          PYTHONPATH: api
+        run: pytest -q api/tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+      - name: Audit production frontend dependencies
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
+      - name: Lint and type-check frontend
+        working-directory: web
+        run: npm run lint
+      - name: Build frontend
+        working-directory: web
+        run: npm run build
+
+  production_read_only_audit:
+    name: Phase 1 and 7 – production read-only audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KFI_ENVIRONMENT: production
+      KFI_AUDIT_ACKNOWLEDGE_READ_ONLY: "true"
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PAYMENTS_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit dependencies
+        run: pip install -r api/requirements.txt
+      - name: Run aggregate-only production audit
+        shell: bash
+        run: |
+          set -o pipefail
+          test -n "$DATABASE_URL"
+          PYTHONPATH=api:. python api/scripts/audit_production_readonly.py | tee production-readiness-audit.json
+      - name: Retain production readiness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-production-readiness-audit
+          path: production-readiness-audit.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  staging_completion:
+    name: Phases 1–6 – isolated staging completion
+    uses: ./.github/workflows/staging-completion.yml
+    with:
+      execute_historical_recovery: ${{ inputs.execute_historical_recovery }}
+    secrets: inherit
+
+  worker_configuration:
+    name: Phase 6 – background worker readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      KFI_SUPABASE_URL: ${{ secrets.KFI_SUPABASE_URL }}
+      KFI_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.KFI_SUPABASE_SERVICE_ROLE_KEY }}
+      KFI_RESEND_API_KEY: ${{ secrets.KFI_RESEND_API_KEY }}
+      KFI_EMAIL_FROM: ${{ secrets.KFI_EMAIL_FROM }}
+      KFI_WEB_BASE_URL: ${{ vars.KFI_WEB_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile worker entry points
+        run: python -m compileall -q api/scripts
+      - name: Record worker configuration without exposing secret values
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          required = [
+              "DATABASE_URL", "KFI_SUPABASE_URL",
+              "KFI_SUPABASE_SERVICE_ROLE_KEY", "KFI_RESEND_API_KEY",
+              "KFI_EMAIL_FROM", "KFI_WEB_BASE_URL",
+          ]
+          missing = [name for name in required if not os.getenv(name, "").strip()]
+          report = {
+              "environment": "production_configuration_inventory",
+              "checked_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+              "status": "complete" if not missing else "attention_required",
+              "missing_configuration_names": missing,
+              "secret_values_exposed": False,
+              "workers_executed": False,
+              "note": "This is a configuration check only. Production workers were not executed to avoid sending real emails or changing customer records."
+          }
+          with open("kfi-worker-readiness.json", "w", encoding="utf-8") as f:
+              json.dump(report, f, indent=2)
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Retain worker readiness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-worker-readiness
+          path: kfi-worker-readiness.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  final_completion_report:
+    name: Consolidate all phase outcomes
+    if: always()
+    needs:
+      - quality
+      - production_read_only_audit
+      - staging_completion
+      - worker_configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - name: Download reports produced by all phases
+        uses: actions/download-artifact@v4
+        with:
+          path: completion-artifacts
+      - name: Build consolidated completion summary
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          PRODUCTION_AUDIT: ${{ needs.production_read_only_audit.result }}
+          STAGING: ${{ needs.staging_completion.result }}
+          WORKERS: ${{ needs.worker_configuration.result }}
+        run: |
+          python - <<'PY'
+          import json, os
+          outcomes = {
+              "code_quality_and_frontend": os.environ["QUALITY"],
+              "production_read_only_audit": os.environ["PRODUCTION_AUDIT"],
+              "staging_completion": os.environ["STAGING"],
+              "worker_configuration": os.environ["WORKERS"],
+          }
+          passed = all(value == "success" for value in outcomes.values())
+          report = {
+              "project": "Kyalo Football Intelligence",
+              "pipeline": "KFI one-click platform completion",
+              "phase_outcomes": outcomes,
+              "overall_status": "all_pipeline_jobs_passed_pending_human_release_approval" if passed else "attention_required",
+              "production_deployment_performed": False,
+              "live_payments_activated": False,
+              "production_model_traffic_activated": False,
+              "next_action": "Review all retained artifacts and obtain explicit production release approval." if passed else "Inspect failed jobs and retained diagnostic artifacts; do not activate production.",
+          }
+          with open("kfi-one-click-completion-summary.json", "w", encoding="utf-8") as f:
+              json.dump(report, f, indent=2)
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Retain consolidated completion package
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-one-click-completion-package
+          path: |
+            kfi-one-click-completion-summary.json
+            completion-artifacts/
+          if-no-files-found: warn
+          retention-days: 30
