@@ -169,3 +169,8 @@ A priority is complete only when its code, database, API, frontend, automated te
 - [ ] The overall status is derived from component checks and is explicitly not a production release acceptance decision.
 - [ ] Deliberately remove or withhold optional telemetry evidence and confirm the UI reports unknown rather than zero failures or healthy status.
 - [ ] Confirm payments disabled is informational and does not trigger a critical operational failure.
+
+
+## Environment architecture update — 2026-12-16
+
+KFI's accepted architecture uses the existing production Supabase project only; no persistent staging Supabase project or staging database is provisioned. Staging is a stateless Render API health/CORS endpoint plus Vercel Preview UI/build checks. Database migrations, ingestion, feature-store writes, ML candidate registration, authenticated customer journeys, subscriptions and payment callbacks must be validated against disposable local/CI PostgreSQL and test-auth infrastructure. Do not point staging services or test jobs at production. The database-dependent staging GitHub Actions workflows have been retired; the supported orchestration entry point is **KFI one-click platform completion**.
