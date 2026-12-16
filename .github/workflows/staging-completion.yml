@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           import os
-          from urllib.parse import urlparse
+          from urllib.parse import unquote, urlparse
           staging = os.environ.get("STAGING_DATABASE_URL", "").strip()
           production = os.environ.get("PRODUCTION_DATABASE_URL", "").strip()
           if os.environ.get("KFI_ENVIRONMENT") != "staging":
@@ -48,9 +48,20 @@ jobs:
               raise SystemExit("Both KFI_STAGING_DATABASE_URL and the production DATABASE_URL safety reference are required.")
           def identity(value):
               parsed = urlparse(value)
-              return (parsed.hostname, parsed.path)
-          if staging == production or identity(staging) == identity(production):
-              raise SystemExit("Staging database resolves to the production database; migration refused.")
+              host = (parsed.hostname or "").lower()
+              username = unquote(parsed.username or "")
+              project_ref = None
+              if host.startswith("db.") and host.endswith(".supabase.co"):
+                  project_ref = host.split(".")[1]
+              if username.startswith("postgres.") and not project_ref:
+                  project_ref = username.split(".", 1)[1]
+              return (host, parsed.path, project_ref)
+          staging_identity = identity(staging)
+          production_identity = identity(production)
+          same_endpoint = staging_identity[:2] == production_identity[:2]
+          same_supabase_project = bool(staging_identity[2]) and staging_identity[2] == production_identity[2]
+          if staging == production or same_endpoint or same_supabase_project:
+              raise SystemExit("Staging database resolves to the production database/project; migration refused.")
           print("Database target guard passed. Connection values were not printed.")
           PY
       - uses: actions/checkout@v4
