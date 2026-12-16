@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
+      KFI_STAGING_MIGRATION_DATABASE_URL: ${{ secrets.KFI_STAGING_MIGRATION_DATABASE_URL }}
       KFI_STAGING_DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
       KFI_ENVIRONMENT: staging
       PAYMENTS_ENABLED: "false"
@@ -40,29 +41,37 @@ jobs:
           import os
           from urllib.parse import unquote, urlsplit
 
-          raw = os.environ.get("KFI_STAGING_DATABASE_URL", "").strip()
-          if not raw:
-              raise SystemExit("Missing GitHub Actions secret: KFI_STAGING_DATABASE_URL")
+          def parse_url(secret_name):
+              raw = os.environ.get(secret_name, "").strip()
+              if not raw:
+                  raise SystemExit(f"Missing GitHub Actions secret: {secret_name}")
+              parsed = urlsplit(raw)
+              host = (parsed.hostname or "").lower()
+              database = unquote(parsed.path.lstrip("/"))
+              role = unquote(parsed.username or "")
+              if parsed.scheme not in {"postgres", "postgresql"}:
+                  raise SystemExit(f"{secret_name} is not a PostgreSQL URL.")
+              if host not in allowed_hosts:
+                  raise SystemExit(f"{secret_name} does not point to the pinned KFI Neon staging project.")
+              if database != "kfi_staging":
+                  raise SystemExit(f"{secret_name} does not target kfi_staging.")
+              if not parsed.password:
+                  raise SystemExit(f"{secret_name} has no password.")
+              return host, database, role
 
-          parsed = urlsplit(raw)
-          host = (parsed.hostname or "").lower()
-          database = unquote(parsed.path.lstrip("/"))
-          role = unquote(parsed.username or "")
           allowed_hosts = {
               "ep-soft-morning-bgnnxn4w-pooler.c-9.eu-central-1.aws.neon.tech",
               "ep-soft-morning-bgnnxn4w.c-9.eu-central-1.aws.neon.tech",
           }
-          if parsed.scheme not in {"postgres", "postgresql"}:
-              raise SystemExit("Refusing non-PostgreSQL connection URL.")
-          if host not in allowed_hosts:
-              raise SystemExit("Refusing unexpected database host; this workflow is pinned to the KFI Neon staging project.")
-          if database != "kfi_staging":
-              raise SystemExit("Refusing database other than kfi_staging.")
-          if role != "kfi_staging_owner":
-              raise SystemExit("Use the kfi_staging_owner connection for schema migrations.")
-          if not parsed.password:
-              raise SystemExit("Connection URL has no password.")
-          print(f"Validated isolated staging target: host={host}; database={database}; role={role}.")
+          migration = parse_url("KFI_STAGING_MIGRATION_DATABASE_URL")
+          application = parse_url("KFI_STAGING_DATABASE_URL")
+          if migration[2] != "kfi_staging_owner":
+              raise SystemExit("KFI_STAGING_MIGRATION_DATABASE_URL must use kfi_staging_owner.")
+          if application[2] != "kfi_staging_app":
+              raise SystemExit("KFI_STAGING_DATABASE_URL must use restricted role kfi_staging_app.")
+          if migration[:2] != application[:2]:
+              raise SystemExit("Migration-owner and application URLs must target the same staging database.")
+          print(f"Validated isolated staging target: host={migration[0]}; database={migration[1]}; migration role={migration[2]}; app role={application[2]}.")
           PY
 
       - name: Install PostgreSQL client
@@ -74,9 +83,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+          psql "$KFI_STAGING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
             --command "SELECT current_database() AS database_name, current_user AS role_name, current_setting('server_version') AS postgres_version;"
-          psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+          psql "$KFI_STAGING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
             --command "CREATE TABLE IF NOT EXISTS public.kfi_schema_migrations (filename TEXT PRIMARY KEY, sha256 CHAR(64) NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
 
       - name: Verify and apply migrations 001 through 028 in order
@@ -99,7 +108,7 @@ jobs:
 
             file="${migrations[$index]}"
             hash="$(sha256sum "$file" | awk '{print $1}')"
-            existing="$(psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v filename="$filename" -Atq \
+            existing="$(psql "$KFI_STAGING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v filename="$filename" -Atq \
               --command "SELECT sha256 FROM public.kfi_schema_migrations WHERE filename = :'filename';")"
 
             if [[ -n "$existing" ]]; then
@@ -116,13 +125,13 @@ jobs:
             cat "$file" > "$wrapper"
             printf "\nINSERT INTO public.kfi_schema_migrations(filename, sha256) VALUES ('%s', '%s');\n" \
               "$filename" "$hash" >> "$wrapper"
-            psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction --file "$wrapper"
+            psql "$KFI_STAGING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction --file "$wrapper"
             rm -f "$wrapper"
             trap - EXIT
             echo "Applied successfully: $filename"
           done
 
-          psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+          psql "$KFI_STAGING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
             --command "SELECT COUNT(*) AS applied_migrations, MIN(filename) AS first_migration, MAX(filename) AS last_migration FROM public.kfi_schema_migrations;"
 
       - name: Install API audit dependencies
