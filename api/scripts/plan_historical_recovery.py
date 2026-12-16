@@ -89,8 +89,13 @@ def _run_job(job_id):
                                     if item.get("provider") == "openfootball"]
                 outcomes = provider_reports[-1].get("dataset_outcomes", []) if provider_reports else []
                 outcome = classify_recovery_outcome(outcomes, url)
-                status = outcome["status"]
-                err_type, err_msg = outcome.get("error_type"), outcome.get("error_message")
+                provider_status = outcome["status"]
+                # The recovery table's constrained status vocabulary stores all
+                # terminal provider failures as "failed"; preserve the precise
+                # download/parse classification in error_type for diagnostics.
+                status = "failed" if provider_status in {"download_failed", "parse_failed"} else provider_status
+                err_type = outcome.get("error_type") or (provider_status if status == "failed" else None)
+                err_msg = outcome.get("error_message")
                 imported = int(outcome.get("fixtures_imported", count))
             except Exception as exc:
                 catalog_report = get_last_catalog_report()
@@ -98,8 +103,9 @@ def _run_job(job_id):
                                     if item.get("provider") == "openfootball"]
                 outcomes = provider_reports[-1].get("dataset_outcomes", []) if provider_reports else []
                 outcome = classify_recovery_outcome(outcomes, url)
-                status = outcome["status"]
-                err_type = outcome.get("error_type") or type(exc).__name__
+                provider_status = outcome["status"]
+                status = "failed" if provider_status in {"download_failed", "parse_failed"} else provider_status
+                err_type = outcome.get("error_type") or (provider_status if status == "failed" else type(exc).__name__)
                 err_msg = outcome.get("error_message") or str(exc)[:500]
                 imported = int(outcome.get("fixtures_imported", 0))
             with _connect() as conn:
