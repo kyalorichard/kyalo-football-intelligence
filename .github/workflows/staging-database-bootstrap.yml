@@ -1,0 +1,167 @@
+name: KFI isolated staging database bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_staging:
+        description: Confirm migrations should be applied only to the dedicated Neon kfi_staging database
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-isolated-staging-database
+  cancel-in-progress: false
+
+jobs:
+  migrate_and_audit:
+    name: Apply numbered migrations and audit isolated staging
+    if: github.ref == 'refs/heads/development' && inputs.confirm_staging == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      KFI_STAGING_DATABASE_URL: ${{ secrets.KFI_STAGING_DATABASE_URL }}
+      KFI_ENVIRONMENT: staging
+      PAYMENTS_ENABLED: "false"
+    steps:
+      - name: Check out development
+        uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Validate the exact Neon staging target
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from urllib.parse import unquote, urlsplit
+
+          raw = os.environ.get("KFI_STAGING_DATABASE_URL", "").strip()
+          if not raw:
+              raise SystemExit("Missing GitHub Actions secret: KFI_STAGING_DATABASE_URL")
+
+          parsed = urlsplit(raw)
+          host = (parsed.hostname or "").lower()
+          database = unquote(parsed.path.lstrip("/"))
+          role = unquote(parsed.username or "")
+          allowed_hosts = {
+              "ep-soft-morning-bgnnxn4w-pooler.c-9.eu-central-1.aws.neon.tech",
+              "ep-soft-morning-bgnnxn4w.c-9.eu-central-1.aws.neon.tech",
+          }
+          if parsed.scheme not in {"postgres", "postgresql"}:
+              raise SystemExit("Refusing non-PostgreSQL connection URL.")
+          if host not in allowed_hosts:
+              raise SystemExit("Refusing unexpected database host; this workflow is pinned to the KFI Neon staging project.")
+          if database != "kfi_staging":
+              raise SystemExit("Refusing database other than kfi_staging.")
+          if role != "kfi_staging_owner":
+              raise SystemExit("Use the kfi_staging_owner connection for schema migrations.")
+          if not parsed.password:
+              raise SystemExit("Connection URL has no password.")
+          print(f"Validated isolated staging target: host={host}; database={database}; role={role}.")
+          PY
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Verify database identity and create migration ledger
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            --command "SELECT current_database() AS database_name, current_user AS role_name, current_setting('server_version') AS postgres_version;"
+          psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            --command "CREATE TABLE IF NOT EXISTS public.kfi_schema_migrations (filename TEXT PRIMARY KEY, sha256 CHAR(64) NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+
+      - name: Verify and apply migrations 001 through 028 in order
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t migrations < <(find database/migrations -maxdepth 1 -type f -name '[0-9][0-9][0-9]_*.sql' | sort)
+          if [[ "${#migrations[@]}" -ne 28 ]]; then
+            echo "Expected exactly 28 numbered migration files; found ${#migrations[@]}." >&2
+            exit 1
+          fi
+
+          for index in "${!migrations[@]}"; do
+            expected="$(printf '%03d' "$((index + 1))")"
+            filename="$(basename "${migrations[$index]}")"
+            if [[ "$filename" != "$expected"_*.sql ]]; then
+              echo "Migration sequence gap or ordering error at $filename (expected prefix $expected)." >&2
+              exit 1
+            fi
+
+            file="${migrations[$index]}"
+            hash="$(sha256sum "$file" | awk '{print $1}')"
+            existing="$(psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v filename="$filename" -Atq \
+              --command "SELECT sha256 FROM public.kfi_schema_migrations WHERE filename = :'filename';")"
+
+            if [[ -n "$existing" ]]; then
+              if [[ "$existing" != "$hash" ]]; then
+                echo "Checksum mismatch for already-applied migration $filename; refusing to continue." >&2
+                exit 1
+              fi
+              echo "Already applied and checksum verified: $filename"
+              continue
+            fi
+
+            wrapper="$(mktemp)"
+            trap 'rm -f "$wrapper"' EXIT
+            cat "$file" > "$wrapper"
+            printf "\nINSERT INTO public.kfi_schema_migrations(filename, sha256) VALUES ('%s', '%s');\n" \
+              "$filename" "$hash" >> "$wrapper"
+            psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction --file "$wrapper"
+            rm -f "$wrapper"
+            trap - EXIT
+            echo "Applied successfully: $filename"
+          done
+
+          psql "$KFI_STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            --command "SELECT COUNT(*) AS applied_migrations, MIN(filename) AS first_migration, MAX(filename) AS last_migration FROM public.kfi_schema_migrations;"
+
+      - name: Install API audit dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r api/requirements.txt
+
+      - name: Run read-only staging release audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          KFI_ENVIRONMENT=staging DATABASE_URL="$KFI_STAGING_DATABASE_URL" PAYMENTS_ENABLED=false \
+            PYTHONPATH=api:. python api/scripts/audit_staging_release.py > kfi-staging-release-audit.json
+          audit_exit=$?
+          set -e
+          cat kfi-staging-release-audit.json
+          python - "$audit_exit" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path("kfi-staging-release-audit.json").read_text(encoding="utf-8"))
+          schema = report.get("checks", {}).get("required_schema", {})
+          if schema.get("status") != "pass":
+              raise SystemExit("Staging schema audit failed; inspect the retained JSON report.")
+          print(
+              "Required schema is complete. "
+              f"Data/release audit status: {report.get('overall_status', 'unknown')}. "
+              "An empty fixture catalogue or missing operational evidence remains an acceptance gap."
+          )
+          PY
+
+      - name: Retain staging migration and audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-staging-database-bootstrap
+          path: |
+            kfi-staging-release-audit.json
+          if-no-files-found: warn
+          retention-days: 30
