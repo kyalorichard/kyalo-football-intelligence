@@ -1,67 +1,69 @@
 # KFI One-Click Platform Completion Runbook
 
-## Purpose
+## Architecture
 
-This is the single manual orchestration entry point for the seven KFI completion phases. It runs code quality, the production read-only audit, isolated staging completion, and worker configuration checks in parallel where dependencies permit. The staging workflow retains the required order: schema migration, staging API deployment, data refresh, feature snapshots, ML candidate evaluation, commercial regression tests, browser acceptance, and final staging audit.
+KFI uses one existing Supabase production project. No second or persistent staging database is provisioned.
+
+- Production: existing Supabase project, existing Render production API/workers, Vercel Production domain.
+- Staging: separate Render API service in stateless mode and Vercel Preview deployments from `development`.
+- Development: GitHub `development` branch, automated Python/API tests, frontend lint/build.
+- Database integration tests: use disposable local/CI PostgreSQL instances only. They are destroyed after each run and are never shared with production.
+- Production database audit: aggregate-only PostgreSQL read-only transaction.
+
+## Required GitHub Actions configuration
+
+### Production read-only audit and worker inventory
+
+- `DATABASE_URL` — existing production PostgreSQL connection.
+- `KFI_SUPABASE_URL` — production Supabase URL, used only for configuration inventory.
+- `KFI_SUPABASE_SERVICE_ROLE_KEY` — production worker configuration inventory only; never exposed in logs and never used to execute workers.
+- `KFI_RESEND_API_KEY` — production email configuration inventory only.
+- `KFI_EMAIL_FROM` — verified production sender.
+- Repository variable `KFI_WEB_BASE_URL` — production web origin.
+
+### Stateless staging smoke tests
+
+- `KFI_STAGING_API_URL` — separate Render staging service HTTPS URL.
+- `KFI_STAGING_RENDER_DEPLOY_HOOK_URL` — deploy hook for that staging service only.
+- `KFI_DEV_E2E_BASE_URL` — this project's HTTPS Vercel Preview URL from `development`, never the production domain.
+
+No `KFI_STAGING_DATABASE_URL`, staging Supabase credentials, staging admin account, production Supabase credentials or payment credentials are required by the staging smoke job.
+
+## Render staging service configuration
+
+Create a separate Render Web Service connected to this repository's `development` branch.
+
+- Root directory: repository root.
+- Build command: `pip install -r api/requirements.txt`.
+- Start command: `PYTHONPATH=api:. uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+- Health check: `/health`.
+- Set `APP_VERSION=staging`, `PAYMENTS_ENABLED=false`, and `ALLOWED_ORIGINS` to the minimum required origins.
+- Leave `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, Pesapal credentials, service-role keys and email credentials unset.
+- Do not copy production environment variables into the staging service.
+
+The staging API is intentionally stateless. Its `/health` endpoint and CORS are checked. Database-backed API routes will return unavailable until a separately isolated database is intentionally provisioned. Never point this service at production to make those routes work.
+
+## Vercel Preview configuration
+
+Use the existing Vercel project and Preview deployments for `development`. Set `NEXT_PUBLIC_KFI_API_URL` to the stateless staging Render API URL. Do not configure production Supabase credentials in Preview. Authenticated flows and database-backed screens are not accepted as staging-tested under this architecture.
 
 ## Launch
 
-1. Open **GitHub → Actions → KFI one-click platform completion**.
-2. Select **Run workflow** and choose the `development` branch.
-3. Leave historical recovery disabled for the first run unless the staging provider quota and the bounded recovery plan have been reviewed.
-4. Download the `kfi-one-click-completion-package` artifact after the run. It contains the consolidated JSON summary and phase diagnostics.
-5. Also review `kfi-production-readiness-audit`, `kfi-staging-completion-audit`, `kfi-staging-feature-audit`, `kfi-staging-onnx-candidates`, and `kfi-worker-readiness` when produced.
-
-## Required GitHub Actions secrets
-
-### Production read-only audit
-
-- `DATABASE_URL` — production PostgreSQL connection. The audit enforces a PostgreSQL read-only transaction and uses aggregate-only queries.
-
-### Isolated staging
-
-- `KFI_STAGING_DATABASE_URL`
-- `KFI_STAGING_API_URL`
-- `KFI_STAGING_ADMIN_TOKEN`
-- `KFI_STAGING_RENDER_DEPLOY_HOOK_URL`
-- `KFI_DEV_E2E_BASE_URL` — this project's HTTPS Vercel preview URL, never the production domain.
-- `KFI_DEV_E2E_ADMIN_EMAIL`
-- `KFI_DEV_E2E_ADMIN_PASSWORD`
-- `KFI_DEV_VERCEL_BYPASS_SECRET` — required only when the preview is protected.
-- `KFI_STAGING_FOOTBALL_DATA_TOKEN` — required if the selected staging provider requires it.
-
-### Production worker configuration inventory
-
-- `KFI_SUPABASE_URL`
-- `KFI_SUPABASE_SERVICE_ROLE_KEY`
-- `KFI_RESEND_API_KEY`
-- `KFI_EMAIL_FROM`
-
-### Repository variables
-
-- `KFI_STAGING_DATA_PROVIDERS` — defaults to `openfootball`.
-- `KFI_WEB_BASE_URL` — public customer web origin for worker links.
-
-Never put secret values in repository files, workflow inputs, logs, or issue comments.
+1. Open GitHub Actions → **KFI one-click platform completion**.
+2. Select `development` and run the workflow.
+3. Download `kfi-one-click-completion-package` and inspect its JSON summary.
+4. Review `kfi-production-readiness-audit`, `kfi-staging-smoke-evidence`, and `kfi-worker-readiness`.
 
 ## Safety boundaries
 
-- The production audit is read-only. It does not run migrations, deploy services, initiate payments, send email, or alter customer records.
-- Migration 028 is applied only to the isolated staging database. The workflow compares host, database and detectable Supabase project identity with the production connection before executing it.
-- The production read-only audit checks whether migration 028's four traffic-approval columns are already present; it reports a gap but never applies the migration to production.
-- Data refresh, feature snapshot writes, historical recovery, and ML candidate staging target staging only.
-- Historical recovery is an explicit opt-in because it can make many provider requests.
-- Production workers are not executed by this completion workflow. Their configuration is inventoried without exposing secret values or sending customer communications.
-- Pesapal live activation, production model traffic activation, and production deployment remain explicit human-approved release actions.
+- The production audit enforces a PostgreSQL read-only transaction and aggregate-only queries.
+- No production migrations, writes, fixture ingestion, feature snapshot writes, model registration, payment attempts, email delivery or production deployment are performed.
+- The staging service must have no production database URL, Supabase service-role key, live payment credentials or production email credentials.
+- Production workers are inventoried but not executed.
+- Database-backed staging acceptance, authenticated customer journeys, subscription/payment callback tests and ML candidate registration are explicitly not covered without an isolated database.
+- Use a disposable local/CI PostgreSQL database for automated migration and integration tests. Do not use production as a test database.
+- Live payment activation, production model traffic and production deployment require separate human approval.
 
-## Phase exit criteria
+## Release gates
 
-1. Infrastructure and schema: staging database identity verified; migration 028 applied; API health, readiness and CORS checks pass; production audit report retained.
-2. Data intelligence: fixture refresh and historical recovery evidence retained; provider and competition-season coverage reviewed.
-3. ML: leakage-aware feature snapshots audited; 1X2, totals and BTTS candidates trained, evaluated and staged; no automatic production activation.
-4. Frontend and administration: lint, build, API tests and staging Playwright acceptance pass.
-5. Commercial: API regression tests pass; Pesapal sandbox transaction matrix is separately evidenced before any live activation.
-6. Operations: worker configuration inventory, backup/restore evidence, monitoring and alert checks reviewed.
-7. Release: all artifacts reviewed and a separate production release approval recorded.
-
-A green workflow is necessary but not sufficient for production release. The final decision must also review coverage completeness, model calibration, payment sandbox evidence, backup restoration, security and operational monitoring.
+A successful workflow is not full production acceptance. Review provider freshness, fixture coverage, model calibration, payment sandbox evidence, backup restoration, monitoring, security and authenticated browser journeys before a production release.
