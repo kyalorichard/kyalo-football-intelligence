@@ -24,7 +24,7 @@ Neon staging project details:
 - Project was provisioned empty; no production data was copied or replicated.
 - The project is on the Neon Free plan with a small compute allocation. The account's default scale-to-zero behavior and six-hour history retention are retained.
 
-The migration-owner credential is for controlled schema migrations only. Use the restricted `kfi_staging_app` credential for the Render staging API. Never put the owner connection string into the Render runtime environment.
+The migration-owner credential is for controlled schema migrations only. Use the restricted `kfi_staging_app` credential for the Render staging API. Never put the owner connection string into the Render runtime environment or use it for routine API/model-research operations.
 
 ## 2. Neon connection setup
 
@@ -33,8 +33,8 @@ Open the [KFI staging Neon project](https://console.neon.tech/app/projects/shiny
 When copying a connection string:
 1. Select branch `staging`.
 2. Select database `kfi_staging`.
-3. Select role `kfi_staging_owner` when creating the GitHub Actions secret used for schema migrations.
-4. Select role `kfi_staging_app` when configuring the Render API runtime.
+3. Select role `kfi_staging_owner` when creating the GitHub Actions secret `KFI_STAGING_MIGRATION_DATABASE_URL` used only for schema migrations.
+4. Select role `kfi_staging_app` when creating `KFI_STAGING_DATABASE_URL` and configuring the Render API runtime.
 5. Use the SSL-enabled connection string. Do not paste connection strings or passwords into source code, issues, or chat.
 
 The restricted application role was connectivity-tested and can use the `public` schema. It cannot create objects there. Apply schema changes through the migration-owner role.
@@ -72,7 +72,8 @@ Use the existing Vercel project and Preview deployments for the `development` br
 
 Add the following repository secrets where required by the corresponding workflow:
 
-- `KFI_STAGING_DATABASE_URL`: Neon connection string for `kfi_staging` using the migration-owner role `kfi_staging_owner`. This is used by the isolated staging database bootstrap and other explicitly staging-only database workflows. It must not point to production.
+- `KFI_STAGING_DATABASE_URL`: Neon connection string for `kfi_staging` using the restricted application role `kfi_staging_app`. Use for staging database audits, research scripts and the Render runtime; it must not point to production.
+- `KFI_STAGING_MIGRATION_DATABASE_URL`: Neon connection string for `kfi_staging` using `kfi_staging_owner`. Use only for the manual schema-bootstrap workflow; never use it in the Render runtime.
 - `KFI_STAGING_API_URL`: HTTPS hostname of the separate Render staging service.
 - `KFI_STAGING_RENDER_DEPLOY_HOOK_URL`: deploy hook belonging only to the staging service.
 - `KFI_DEV_E2E_BASE_URL`: HTTPS Vercel Preview URL from `development`, never the production domain.
@@ -91,7 +92,7 @@ Run it from **Actions → KFI isolated staging database bootstrap → Run workfl
 - Confirm staging: `true`.
 
 The workflow:
-1. Validates that the supplied URL points to the pinned KFI Neon staging host, database `kfi_staging`, and role `kfi_staging_owner`.
+1. Validates that both supplied URLs point to the pinned KFI Neon staging host and database `kfi_staging`, with the expected `kfi_staging_owner` and `kfi_staging_app` roles.
 2. Refuses Supabase or any other database target.
 3. Applies migration files 001–028 in numeric order, with a SHA-256 migration ledger and per-file transaction.
 4. Runs the read-only staging release audit.
