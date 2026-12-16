@@ -84,7 +84,7 @@ KFI_ENVIRONMENT=staging DATABASE_URL="$KFI_STAGING_DATABASE_URL" \
 
 The audit reports required schema, fixture/prediction volumes, historical recovery checkpoints, feature completeness and temporal provenance, persisted market experiments, model artifacts/serving pointers, stored AI events and payment release status. It does not modify the database and does not replace browser, authorization, payment sandbox, scheduled-worker or backup-restore testing.
 
-A manual GitHub Actions workflow, **KFI staging release acceptance audit**, runs the same script on `development`. Configure `KFI_STAGING_DATABASE_URL` as a GitHub Actions secret containing only the dedicated staging connection string. The report is retained as a workflow artifact.
+The manual workflow **KFI isolated staging database bootstrap** runs this audit after applying migrations. It connects with `KFI_STAGING_DATABASE_URL` using the restricted `kfi_staging_app` role, and retains the JSON report as a workflow artifact.
 
 
 ## Staging ONNX candidate training
