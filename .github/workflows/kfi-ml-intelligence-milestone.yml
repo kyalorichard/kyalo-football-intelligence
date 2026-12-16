@@ -163,7 +163,14 @@ jobs:
           markets = {item.get("market") for item in records}
           if markets != expected:
               raise SystemExit(f"Expected candidates for {sorted(expected)}; found {sorted(markets)}.")
+          baselines = manifest.get("baseline_experiments", [])
+          baseline_markets = {item.get("market") for item in baselines}
+          if baseline_markets != expected:
+              raise SystemExit(f"Expected same-cohort Poisson baselines for {sorted(expected)}; found {sorted(baseline_markets)}.")
           for item in records:
+              comparison = item.get("metrics", {}).get("baseline_comparison")
+              if not comparison or not comparison.get("same_chronological_holdout"):
+                  raise SystemExit(f"Missing same-cohort baseline comparison for {item.get('market')}.")
               path = Path(item["artifact_path"])
               if not path.is_file():
                   path = root / f"{item['market']}.onnx"
@@ -203,10 +210,12 @@ jobs:
                   {"market": item.get("market"), "model_version": item.get("model_version"),
                    "experiment_id": item.get("experiment_id"),
                    "holdout_metrics": item.get("metrics", {}).get("holdout"),
+                   "baseline_comparison": item.get("metrics", {}).get("baseline_comparison"),
                    "promotion_eligible": item.get("promotion_eligible", False),
                    "artifact_sha256": item.get("artifact_sha256")}
                   for item in (manifest or {}).get("records", [])
               ],
+              "baseline_experiments": (manifest or {}).get("baseline_experiments", []),
               "candidate_manifest_status": (manifest or {}).get("status", "not_created"),
               "production_database_accessed": False,
               "production_forecast_engine_changed": False,
