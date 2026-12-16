@@ -34,8 +34,6 @@ PYTHONPATH=api pytest -q api/tests/test_coverage.py api/tests/test_coverage_aler
 
 6. Re-run without changing the underlying issue to verify deduplication. Then resolve the source condition and run again to verify the recovery notice. Reintroduce the same issue after recovery to confirm a new alert episode is created.
 
-## Staging workflow
+## Environment policy
 
-The manual GitHub Actions workflow `.github/workflows/coverage-ops-alerts.yml` uses only `KFI_STAGING_DATABASE_URL`. It is deliberately manual and does not use the scheduled production `DATABASE_URL` secret. Run it only after local validation and staging migration application.
-
-Do not schedule this worker against production until staging behaviour, recipient configuration, and email delivery have been explicitly accepted.
+The former staging coverage-alert workflow has been retired because KFI does not maintain a persistent staging database. Validate this worker against a disposable local PostgreSQL database with synthetic administrators and test preferences. The production worker remains a separately approved operational deployment; do not point a staging or local worker at production.
