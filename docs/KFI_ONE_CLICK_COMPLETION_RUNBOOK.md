@@ -47,7 +47,8 @@ Never put secret values in repository files, workflow inputs, logs, or issue com
 ## Safety boundaries
 
 - The production audit is read-only. It does not run migrations, deploy services, initiate payments, send email, or alter customer records.
-- Migration 028 is applied only to the isolated staging database. The workflow compares the staging database identity with the production connection before executing it.
+- Migration 028 is applied only to the isolated staging database. The workflow compares host, database and detectable Supabase project identity with the production connection before executing it.
+- The production read-only audit checks whether migration 028's four traffic-approval columns are already present; it reports a gap but never applies the migration to production.
 - Data refresh, feature snapshot writes, historical recovery, and ML candidate staging target staging only.
 - Historical recovery is an explicit opt-in because it can make many provider requests.
 - Production workers are not executed by this completion workflow. Their configuration is inventoried without exposing secret values or sending customer communications.

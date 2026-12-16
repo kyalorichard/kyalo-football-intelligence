@@ -160,6 +160,17 @@ def main() -> int:
                        WHERE table_schema='public' AND table_name='kfi_model_serving_pointers'"""
                 ).fetchall()
             }
+            required_traffic_columns = {
+                "traffic_enabled", "traffic_enabled_by",
+                "traffic_enabled_at", "traffic_disabled_reason",
+            }
+            missing_traffic_columns = sorted(required_traffic_columns - columns)
+            report["checks"]["model_serving_traffic_approval"] = {
+                "status": "pass" if not missing_traffic_columns else "attention_required",
+                "required_columns": sorted(required_traffic_columns),
+                "missing_columns": missing_traffic_columns,
+                "note": "Traffic approval is a schema gate only; this audit never enables production model traffic.",
+            }
             safe_fields = [c for c in (
                 "market", "traffic_enabled", "activated_at", "traffic_enabled_at"
             ) if c in columns]
@@ -197,9 +208,13 @@ def main() -> int:
         }
         report["database_read_only_confirmed"] = True
 
+    schema_complete = not report["checks"]["schema"]["missing_tables"]
+    traffic_schema_complete = (
+        report["checks"].get("model_serving_traffic_approval", {}).get("status") == "pass"
+    )
     report["overall_status"] = (
         "schema_complete_needs_operational_review"
-        if not report["checks"]["schema"]["missing_tables"]
+        if schema_complete and traffic_schema_complete
         else "attention_required"
     )
     report["limitations"] = [
