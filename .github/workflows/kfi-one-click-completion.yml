@@ -262,7 +262,7 @@ jobs:
               "production_database_modified": False,
               "live_payments_activated": False,
               "production_model_traffic_activated": False,
-              "note": "This pipeline does not validate authenticated customer journeys, database writes, subscription flows, payment callbacks, or model candidate registration in staging because no isolated staging database is configured."
+              "note": "This pipeline does not apply staging migrations or validate database-backed customer journeys, subscription flows, payment callbacks, or model candidate registration. Run the separate KFI isolated staging database bootstrap and other staging acceptance gates; this workflow is not proof of database acceptance."
           }
           with open("kfi-one-click-completion-summary.json", "w", encoding="utf-8") as f:
               json.dump(report, f, indent=2)
