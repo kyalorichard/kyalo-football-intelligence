@@ -87,7 +87,21 @@ Never paste secret values into chat, source files or workflow logs. Do not reuse
 - Verify backup retention and perform a restore rehearsal in an isolated target.
 - Review security boundaries, CORS, rate limits, webhook signature validation and secret handling.
 
-## 6. Acceptance status and release controls
+## 6. Browser isolation finding — 17 December 2026
+
+The first Playwright run confirmed that the Vercel Preview was issuing requests to `https://kyalo-football-intelligence-1.onrender.com`, the production API. The browser run was read-only and did not activate payments or modify model routing, but it is not a valid staging test.
+
+Both public and administrator browser suites now require `KFI_STAGING_API_URL`, block requests to any other Render API origin, and fail when no staging API traffic is observed. The workflows also reject the production website hostname.
+
+Before rerunning:
+1. In Vercel Project Settings → Environment Variables, set `NEXT_PUBLIC_KFI_API_URL` for the **Preview** environment to the exact staging Render API URL stored as GitHub secret `KFI_STAGING_API_URL`.
+2. Redeploy the current `development` Preview so the public client bundle receives the new value.
+3. Ensure the staging API has a non-production authentication configuration and a dedicated staging administrator account. Do not reuse production Supabase/Auth credentials or a production administrator account.
+4. Rerun `KFI public site browser acceptance`, then `KFI admin browser acceptance`.
+
+The public browser suite previously reported three passing checks and a fixture filter mismatch on the old Preview build; the subsequent isolation run blocked the production API origin as designed. Do not weaken the guard or accept a browser result while the Preview targets production.
+
+## 7. Acceptance status and release controls
 
 **Current status: staging data pipeline passed; website acceptance is pending.**
 
