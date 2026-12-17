@@ -108,8 +108,10 @@ jobs:
 
             file="${migrations[$index]}"
             hash="$(sha256sum "$file" | awk '{print $1}')"
-            existing="$(psql "$KFI_STAGING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v filename="$filename" -Atq \
-              --command "SELECT sha256 FROM public.kfi_schema_migrations WHERE filename = :'filename';")"
+            existing="$(psql "$KFI_STAGING_MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v filename="$filename" -Atq <<'SQL'
+          SELECT sha256 FROM public.kfi_schema_migrations WHERE filename = :'filename';
+          SQL
+          )"
 
             if [[ -n "$existing" ]]; then
               if [[ "$existing" != "$hash" ]]; then
