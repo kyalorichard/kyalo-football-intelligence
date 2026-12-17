@@ -1,5 +1,44 @@
 import { test, expect } from "@playwright/test";
 
+const blockedApiOrigins = new WeakMap<object, string[]>();
+const stagingApiRequests = new WeakMap<object, number>();
+
+test.beforeEach(async ({ page }) => {
+  const baseURL = process.env.KFI_DEV_E2E_BASE_URL?.trim();
+  const stagingApiURL = process.env.KFI_STAGING_API_URL?.trim();
+  if (!baseURL || !stagingApiURL) {
+    throw new Error("KFI_DEV_E2E_BASE_URL and KFI_STAGING_API_URL are required for isolated browser acceptance.");
+  }
+  const previewOrigin = new URL(baseURL).origin;
+  const stagingApiOrigin = new URL(stagingApiURL).origin;
+  const secret = process.env.KFI_DEV_VERCEL_BYPASS_SECRET;
+  const blocked: string[] = [];
+  blockedApiOrigins.set(page, blocked);
+  stagingApiRequests.set(page, 0);
+
+  // One route enforces API isolation and scopes the Vercel bypass to Preview only.
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.hostname.endsWith(".onrender.com")) {
+      if (url.origin !== stagingApiOrigin) {
+        blocked.push(url.origin);
+        await route.abort();
+        return;
+      }
+      stagingApiRequests.set(page, (stagingApiRequests.get(page) ?? 0) + 1);
+    }
+    const headers = { ...route.request().headers() };
+    if (secret && url.origin === previewOrigin) {
+      headers["x-vercel-protection-bypass"] = secret;
+    }
+    await route.continue({ headers });
+  });
+});
+
+test.afterEach(async ({ page }) => {
+  expect(blockedApiOrigins.get(page) ?? []).toEqual([]);
+});
+
 test.beforeEach(async ({ page }) => {
   const secret = process.env.KFI_DEV_VERCEL_BYPASS_SECRET;
   const baseURL = process.env.KFI_DEV_E2E_BASE_URL?.trim();
