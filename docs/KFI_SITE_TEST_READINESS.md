@@ -36,6 +36,8 @@ The audit reports 10 represented competition-season pairs across five countries 
 1. Confirm the latest `KFI quality checks` run passes. It covers shared model/data tests, including the new audit-helper tests.
 2. Confirm the latest `KFI commercial platform checks` run passes. It covers API regression tests, frontend dependency audit, TypeScript checks and the Next.js build.
 3. Confirm the latest `KFI staging data and model research completion` run passes if the audit or data pipeline changes.
+4. Run `KFI public site browser acceptance` for homepage, fixtures, predictions and narrow-mobile smoke tests.
+5. Run `KFI admin browser acceptance` for authenticated administrator workspaces.
 
 Do not use a green run from an earlier commit as evidence for the current head.
 
@@ -54,6 +56,7 @@ Never paste secret values into chat, source files or workflow logs. Do not reuse
 ## 5. Website acceptance sequence
 
 ### Public site and API
+- Run `.github/workflows/public-site-browser-acceptance.yml` against the configured development Vercel Preview. It checks homepage navigation, fixture filters, prediction filters, application-error states and horizontal overflow at a narrow mobile viewport.
 - Open the Vercel Preview and confirm the landing page, navigation, fixture listings and prediction pages render.
 - Confirm the frontend calls the staging API, not the production API.
 - Verify API `/health` and `/ready`, CORS from the Preview origin, and clear error/empty states.
