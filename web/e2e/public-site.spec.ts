@@ -1,5 +1,16 @@
 import { test, expect } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  const secret = process.env.KFI_DEV_VERCEL_BYPASS_SECRET;
+  const baseURL = process.env.KFI_DEV_E2E_BASE_URL?.trim();
+  if (!secret || !baseURL) return;
+  const previewOrigin = new URL(baseURL).origin;
+  await page.route(previewOrigin + "/**", async route => {
+    const headers = { ...route.request().headers(), "x-vercel-protection-bypass": secret };
+    await route.continue({ headers });
+  });
+});
+
 test("public homepage exposes the main football journeys", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("See the match");
