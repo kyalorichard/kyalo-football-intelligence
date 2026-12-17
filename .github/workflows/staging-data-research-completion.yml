@@ -188,7 +188,7 @@ jobs:
               raise SystemExit("Staging schema audit failed.")
           if not volume.get("fixtures", 0):
               raise SystemExit("Staging still has no fixture records.")
-          if not features.get("snapshot_count", features.get("snapshots", 0)):
+          if not features.get("snapshots_audited", 0):
               print("WARNING: feature snapshot count was not exposed in the audit summary; inspect feature_store report.")
           print("Staging audit captured. Operational acceptance gaps remain subject to review.")
           PY
