@@ -94,7 +94,7 @@ Run it from **Actions → KFI isolated staging database bootstrap → Run workfl
 The workflow:
 1. Validates that both supplied URLs point to the pinned KFI Neon staging host and database `kfi_staging`, with the expected `kfi_staging_owner` and `kfi_staging_app` roles.
 2. Refuses Supabase or any other database target.
-3. Applies migration files 001–028 in numeric order, with a SHA-256 migration ledger and per-file transaction.
+3. Applies migration files 001–029 in numeric order, with a SHA-256 migration ledger and per-file transaction.
 4. Runs the read-only staging release audit.
 5. Retains the audit JSON as a GitHub Actions artifact.
 
