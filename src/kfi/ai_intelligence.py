@@ -150,6 +150,11 @@ def build_match_features(history: pd.DataFrame, fixture: dict) -> dict[str, floa
                           rows.home_goals.to_numpy(float), rows.away_goals.to_numpy(float))
         conceded = np.where(rows.home_id.to_numpy() == team_id,
                             rows.away_goals.to_numpy(float), rows.home_goals.to_numpy(float))
+        if len(rows) == 0:
+            # A team with no prior completed fixtures has no valid form
+            # estimate. Return finite neutral placeholders and a zero count;
+            # callers must exclude the fixture until both teams have history.
+            return 0.0, 0.0, 0
         return float(scored.mean()), float(conceded.mean()), int(len(rows))
 
     hs, hc, hn = team_summary(home_rows, home_id)
@@ -409,9 +414,20 @@ def train_experimental_market_models(fixtures: pd.DataFrame, minimum_rows: int =
         return {"status": "dependency_missing", "rows": len(feature_rows), "markets": {}}
     x = pd.DataFrame(feature_rows, columns=list(FEATURE_COLUMNS))
     y_frame = pd.DataFrame(label_rows)
-    split = max(1, int(len(x) * 0.8))
-    if split >= len(x):
+    # Split on a date boundary, not a row index: multiple fixtures commonly
+    # share a kickoff date and must never appear in both training and holdout.
+    proposed_split = max(1, int(len(x) * 0.8))
+    if proposed_split >= len(x):
         return {"status": "insufficient_holdout", "rows": len(x), "markets": {}}
+    last_training_date = pd.Timestamp(feature_dates[proposed_split - 1])
+    split = next(
+        (index for index, value in enumerate(feature_dates)
+         if pd.Timestamp(value) > last_training_date),
+        len(x),
+    )
+    if split < 1 or split >= len(x):
+        return {"status": "insufficient_chronological_holdout", "rows": len(x),
+                "markets": {}, "promotion_eligible": False}
     x_train, x_test = x.iloc[:split], x.iloc[split:]
     markets = {}
     for key, title in (
