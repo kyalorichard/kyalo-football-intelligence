@@ -7,7 +7,7 @@ on:
     paths:
       - "web/app/admin/**"
       - "web/components/AdminCommercialPanels.tsx"
-      - "web/e2e/**"
+      - "web/e2e/admin-workspaces.spec.ts"
       - "web/playwright.config.ts"
       - "api/app/main.py"
       - "api/requirements.txt"
