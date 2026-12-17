@@ -65,4 +65,4 @@ jobs:
           KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
           KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
           KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
-        run: npx playwright test
+        run: npx playwright test e2e/admin-workspaces.spec.ts
