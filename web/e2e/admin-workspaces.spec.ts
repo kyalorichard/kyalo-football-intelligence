@@ -37,19 +37,7 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }) => {
   expect(blockedApiOrigins.get(page) ?? []).toEqual([]);
-});
-
-test.beforeEach(async ({ page }) => {
-  const secret = process.env.KFI_DEV_VERCEL_BYPASS_SECRET;
-  const baseURL = process.env.KFI_DEV_E2E_BASE_URL?.trim();
-  if (!secret || !baseURL) return;
-  const previewOrigin = new URL(baseURL).origin;
-  // Apply the protection bypass only to the protected Vercel preview host.
-  // Never leak this Vercel-specific header to the Render API or font/CDN hosts.
-  await page.route(`${previewOrigin}/**`, async route => {
-    const headers = { ...route.request().headers(), "x-vercel-protection-bypass": secret };
-    await route.continue({ headers });
-  });
+  expect(stagingApiRequests.get(page) ?? 0).toBeGreaterThan(0);
 });
 
 test("administrator workspaces load progressively and retain access", async ({ page }) => {
