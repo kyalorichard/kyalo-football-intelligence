@@ -27,6 +27,7 @@ jobs:
         working-directory: .
         env:
           BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+          STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
         shell: bash
         run: |
           set -euo pipefail
@@ -42,7 +43,11 @@ jobs:
             echo "Use this project's HTTPS Vercel Preview origin." >&2
             exit 1
           fi
-          echo "Non-production Preview target validated."
+          if [[ "$STAGING_API_URL" != https://*.onrender.com ]] || [[ "$STAGING_API_URL" == *"kyalo-football-intelligence-1.onrender.com"* ]]; then
+            echo "KFI_STAGING_API_URL must be the separate non-production Render API hostname." >&2
+            exit 1
+          fi
+          echo "Non-production Preview and isolated staging API targets validated."
 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,6 +65,7 @@ jobs:
         env:
           KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
           KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
+          KFI_STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
           CI: "true"
         run: npx playwright test e2e/public-site.spec.ts
       - name: Retain browser diagnostics
