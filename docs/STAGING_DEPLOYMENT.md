@@ -1,6 +1,6 @@
 # KFI staging deployment runbook
 
-**Last updated:** 16 December 2026  
+**Last updated:** 17 December 2026  
 **Scope:** isolated staging database and application services. Production infrastructure remains separate and unchanged.
 
 ## 1. Environment separation
@@ -122,3 +122,29 @@ A complete schema is only the first staging gate. The new database begins empty.
 - Scheduled worker execution, email delivery, backup/restore rehearsal and security review.
 
 Keep live payments disabled, the production baseline forecast authoritative, and production model traffic behind a separate explicit approval. Do not merge to `main` or claim production readiness solely from a successful staging migration or audit.
+
+## 9. One-run staging data and research completion
+
+After the staging API is healthy and the isolated schema bootstrap has passed, dispatch **KFI staging data and model research completion** from GitHub Actions on the `development` branch (`.github/workflows/staging-data-research-completion.yml`).
+
+Required repository secret:
+- `KFI_STAGING_DATABASE_URL`: Neon `kfi_staging` URL using restricted role `kfi_staging_app`. The workflow validates the PostgreSQL scheme, Neon host suffix, database name and role before connecting. It does not read the generic production `DATABASE_URL`.
+
+Default bounded inputs:
+- Seasons: `2023-24,2024-25`.
+- Competitions: `en.1,de.1,es.1,it.1,fr.1`.
+- Maximum recovery datasets: 40 (workflow allows 1–100).
+- Feature snapshots: latest 500 eligible fixtures (workflow allows 1–5000).
+
+The workflow executes, in order:
+1. Verifies staging identity and required tables.
+2. Runs resumable OpenFootball historical recovery and rejects failed or unfinished dataset runs.
+3. Builds leakage-aware feature snapshots using the complete fixture catalogue as historical context and checks temporal-order diagnostics.
+4. Persists chronological market research experiment metadata. Research records are non-promotable.
+5. Runs the read-only integrated staging release audit.
+6. Retains recovery, feature, research and audit JSON reports as a 30-day artifact.
+
+The run is a data/research milestone, not release acceptance. Review dataset-level gaps, expected competition-season coverage, feature completeness and source-time provenance, holdout metrics and calibration before any model decision. ONNX artifact intake, browser/customer journey tests, payment sandbox verification, worker/backup tests and human release approval remain separate gates. Payments stay disabled; no model serving pointer or production traffic is changed.
+
+If a run is interrupted, use the persisted recovery job UUID with the recovery CLI's `--resume-job` option only against the same verified staging database. Do not rerun with production credentials.
+
