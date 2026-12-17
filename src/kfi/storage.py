@@ -39,9 +39,8 @@ def _read_table(path, table):
             import psycopg
             with psycopg.connect(url, connect_timeout=8) as conn:
                 with conn.cursor() as cur:
-                    cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
-                        record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+                    # Runtime roles are intentionally denied CREATE privileges.
+                    # Tables must be provisioned by numbered migrations.
                     cur.execute(f"SELECT payload FROM {table}")
                     rows = [row[0] for row in cur.fetchall()]
             _LAST_DATABASE_ERROR = None
@@ -84,9 +83,8 @@ def _write_table(frame, path, table, key_columns, *, advisory_lock_key=None):
             cur.execute("SET LOCAL idle_in_transaction_session_timeout = '30s'")
             if advisory_lock_key is not None:
                 cur.execute("SELECT pg_advisory_xact_lock(%s)", (advisory_lock_key,))
-            cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
-                record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+            # Runtime roles are intentionally denied CREATE privileges.
+            # Tables must be provisioned by numbered migrations.
             for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
                 batch = values[start:start + DB_WRITE_BATCH_SIZE]
                 cur.executemany(
@@ -276,9 +274,8 @@ def _save_fixture_rows_postgres_once(incoming):
             with conn.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = '300s'")
                 cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
-                cur.execute("""CREATE TABLE IF NOT EXISTS kfi_fixtures (
-                    record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+                # kfi_fixtures is provisioned by migration 029; the runtime
+                # application role must not attempt schema DDL.
                 cur.execute(
                     """SELECT record_key, payload FROM kfi_fixtures
                        WHERE record_key = ANY(%s)
