@@ -103,12 +103,34 @@ def main():
             "competition_season_completeness": "review_required",
             "acceptance_note": "Two or more seasons are a minimum historical-depth signal, not proof of complete global league coverage. Review each competition-season against its expected fixture count.",
         }
+        competition_season_rows = conn.execute(
+            """SELECT
+                   COALESCE(NULLIF(payload->>'country', ''), 'unknown') AS country,
+                   COALESCE(NULLIF(payload->>'league', ''),
+                            NULLIF(payload->>'competition', ''), 'unknown') AS competition,
+                   COALESCE(NULLIF(payload->>'season', ''), 'unknown') AS season,
+                   COUNT(*) AS fixtures,
+                   COUNT(*) FILTER (
+                       WHERE UPPER(COALESCE(payload->>'status', '')) IN ('FT','AET','PEN')
+                   ) AS completed_fixtures,
+                   MIN(NULLIF(payload->>'date', '')::timestamptz) AS first_kickoff,
+                   MAX(NULLIF(payload->>'date', '')::timestamptz) AS last_kickoff
+               FROM kfi_fixtures
+               GROUP BY 1,2,3
+               ORDER BY 1,2,3"""
+        ).fetchall()
+        report["checks"]["competition_season_coverage"] = {
+            "status": "inventory_reconciliation_required",
+            "represented_pairs": len(competition_season_rows),
+            "items": [dict(row) for row in competition_season_rows],
+            "note": "These are represented database cohorts, not proof of expected source completeness. Compare each cohort with the provider's published inventory before accepting coverage.",
+        }
         if fixtures == 0:
             report["warnings"].append("Fixture catalogue is empty; provider ingestion must run before functional acceptance.")
         elif season_count < 2:
             report["warnings"].append("Only one or zero distinct seasons are represented; historical expansion remains incomplete.")
         else:
-            report["warnings"].append("Competition-season fixture completeness still requires reconciliation against provider inventories.")
+            report["warnings"].append("Competition-season cohorts are reported; expected-versus-observed source inventory reconciliation remains required.")
 
         recovery = conn.execute(
             """SELECT status, COUNT(*) AS n FROM kfi_historical_recovery_jobs
@@ -172,16 +194,26 @@ def main():
                       BOOL_AND(promotion_eligible=FALSE) AS all_research_only
                FROM kfi_model_experiments GROUP BY market,status ORDER BY market,status"""
         ).fetchall()
-        experiment_counts = {
-            str(row["status"]).strip().lower(): int(row["n"])
-            for row in experiments
-        }
+        experiment_counts = {}
+        for row in experiments:
+            state = str(row["status"]).strip().lower()
+            experiment_counts[state] = experiment_counts.get(state, 0) + int(row["n"])
+        experiment_detail = conn.execute(
+            """SELECT market, status, model_name, model_version,
+                      train_start, train_end, holdout_start, holdout_end,
+                      train_n, holdout_n, metrics, data_snapshot_hash,
+                      feature_snapshot_hash, promotion_eligible
+               FROM kfi_model_experiments
+               ORDER BY market, model_name, model_version"""
+        ).fetchall()
         report["checks"]["model_experiments"] = {
             "items": [dict(row) for row in experiments],
-            "experiment_count": sum(experiment_counts.values()),
+            "experiment_count": sum(int(row["n"]) for row in experiments),
             "status_counts": experiment_counts,
+            "evaluation_details": [dict(row) for row in experiment_detail],
+            "markets_represented": sorted({str(row["market"]) for row in experiment_detail}),
             "status": "review_required" if experiments else "no_experiments",
-            "acceptance_note": "Experiment records are not evidence of calibrated performance; inspect holdout metrics, sample size, calibration and promotion eligibility per market.",
+            "acceptance_note": "Review each market's training/holdout sample sizes, raw and calibrated metrics, snapshot hashes and promotion eligibility. Experiment records alone do not establish calibration or release readiness.",
         }
         artifacts = count("kfi_model_artifacts")
         pointers = conn.execute(
