@@ -1,7 +1,7 @@
 # KFI consolidated release acceptance register
 
 **Branch:** `development`  
-**Assessment date:** 2026-12-16  
+**Assessment date:** 2026-12-17  
 **Purpose:** one release-control view separating repository implementation from production evidence.
 
 This register is intentionally conservative. A route, migration, workflow or UI in GitHub is evidence of implementation only; it is not proof that a database migration has been applied, a worker has run, a provider has returned data, or a deployment is healthy.
@@ -25,7 +25,7 @@ This register is intentionally conservative. A route, migration, workflow or UI 
 
 ## 2. Canonical database migration order
 
-The repository contains one unique, ordered migration sequence, 001–028. Apply every migration in ascending order on a clean staging database. Migration 028 adds the explicit default-off production serving traffic gate. The complete filename list is maintained in `docs/STAGING_DEPLOYMENT.md`.
+The repository contains one unique, ordered migration sequence, 001–029. The isolated Neon staging database has successfully applied and verified all 34 required tables. Apply every migration in ascending order on any newly provisioned environment. Migration 028 adds the explicit default-off production serving traffic gate; migration 029 adds fixture and prediction-ledger storage. The complete filename list is maintained in `docs/STAGING_DEPLOYMENT.md`.
 
 | Range | Purpose |
 |---|---|
@@ -36,8 +36,9 @@ The repository contains one unique, ordered migration sequence, 001–028. Apply
 | 026 | Persistent coverage operations alert episodes |
 | 027 | Durable background-worker execution telemetry |
 | 028 | Default-off production model-serving traffic approval |
+| 029 | Fixture catalogue and prediction ledger storage contracts |
 
-The former duplicate-numbered model migrations have been replaced by canonical versions 021–024. Migration 028 separates shadow pointer activation from production traffic approval and defaults traffic to off. Do not assume a database has been migrated merely because the SQL files exist. Verify each staging migration and retain the application evidence.
+The former duplicate-numbered model migrations have been replaced by canonical versions 021–024. Migration 028 separates shadow pointer activation from production traffic approval and defaults traffic to off. Migration 029 provides the fixture catalogue and prediction ledger contracts. The staging bootstrap workflow completed migrations 001–029 and verified 34/34 required tables; retain the workflow artifact as evidence. Do not assume another environment has been migrated merely because the SQL files exist.
 
 ## 3.1 ML integration update — 2026-12-16
 
@@ -62,7 +63,7 @@ A green run on a prior commit does not validate a later commit. The commit SHA a
 
 All items below must be verified against the same staging release candidate:
 
-- [ ] Apply migrations 001–028 in order to a dedicated staging database, including migration 028's default-off production traffic gate.
+- [x] Apply migrations 001–029 in order to the dedicated Neon staging database; 34/34 required tables verified. Re-verify the migration ledger for any other environment.
 - [ ] Confirm `GET /health` and `GET /ready` return success; retain the readiness response.
 - [ ] Configure staging Supabase auth, Render API environment and Vercel preview environment; verify registration, login, logout and password recovery.
 - [ ] Run provider refresh and inspect per-provider health, coverage and reconciliation; document actual season/competition counts and gaps.
@@ -70,7 +71,7 @@ All items below must be verified against the same staging release candidate:
 - [ ] Generate bounded feature snapshots on staging and verify idempotency, feature coverage and point-in-time restrictions.
 - [ ] Exercise public fixtures, Match Centre, predictions, performance, coverage, premium entitlements, saved teams and alerts on desktop and mobile.
 - [ ] Verify admin roles, audit events, fixture adjudication and model governance actions with separate test accounts.
-- [ ] Apply migrations 023–024 in staging and verify the serving-pointer diagnostics and immutable artifact tables.
+- [ ] Verify migrations 023–024 in staging and verify the serving-pointer diagnostics and immutable artifact tables.
 - [ ] Run the staging ONNX candidate training workflow with the dedicated staging database/API/admin secrets; review the generated manifest and all three market metrics.
 - [ ] Verify artifact intake rejects bad hashes, invalid ONNX graphs, wrong feature order, wrong tensor names and market output-label mismatches.
 - [ ] Register and compare candidates on matched holdout cohorts; complete independent calibration review, runtime parity, latency, fallback and rollback tests. Keep user traffic on the baseline until super-admin approval and release acceptance.
@@ -150,3 +151,19 @@ The workflow does not apply SQL migrations, deploy or modify production services
 ## Environment architecture update — 2026-12-16
 
 KFI retains the existing production Supabase project and now also has a separate Neon staging PostgreSQL project (`kfi-staging`, database `kfi_staging`) provisioned on 2026-12-16. The staging database is empty and its migrations have not yet been applied. The new manual bootstrap workflow validates the pinned Neon host/database/owner role and applies migrations 001–028 with a SHA-256 ledger. GitHub secret configuration and the workflow run remain outstanding. The existing **KFI one-click platform completion** workflow continues to provide stateless Render health/CORS and Vercel Preview smoke checks plus a separate production read-only audit; it does not perform staging database migrations or database-backed acceptance. Never point staging services or tests at production.
+
+
+## 9. Staging evidence update — 2026-12-17
+
+The staging data/research workflow completed successfully on commit `8b66de9497327b23a874ddf43843569ffeb64d43` (run [50048226657](https://github.com/kyalorichard/kyalo-football-intelligence/actions/runs/50048226657)).
+
+- 34/34 required tables present.
+- 10/10 selected OpenFootball datasets completed; 3,504 fixtures imported across five countries, ten competitions and two seasons.
+- 500 feature snapshots inserted with 100% feature completeness, zero temporal-order violations and source availability timestamps on all 500.
+- Three research-only experiments persisted for 1X2, Over 2.5 and BTTS. Training ended 2025-02-08 and holdout began 2025-02-09.
+- No prediction ledger records, ONNX artifacts, serving pointers, worker execution history or payment orders were present. Production traffic was not routed and payments remained disabled.
+- The read-only audit status was `schema_ready_needs_acceptance`; it explicitly requires competition-season source inventory reconciliation, browser journeys, worker delivery evidence, payment sandbox tests, security checks and backup restoration.
+
+The staging audit has since been improved to expose represented competition-season cohorts and per-market experiment evidence, and its experiment-count aggregation bug has a regression test. See `docs/KFI_SITE_TEST_READINESS.md` for the site testing handoff and exact non-production configuration requirements.
+
+This evidence establishes that the bounded staging data/research pipeline ran successfully. It does not establish full website acceptance or production readiness.
