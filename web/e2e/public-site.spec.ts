@@ -54,7 +54,7 @@ test("fixture centre renders searchable filters and a result state", async ({ pa
   await expect(page.getByLabel("Country")).toBeVisible();
   await expect(page.getByLabel("Competition")).toBeVisible();
   await expect(page.getByLabel("Season")).toBeVisible();
-  await expect(page.getByLabel("Status")).toBeVisible();
+  await expect(page.getByLabel("Match status")).toBeVisible();
   await expect(page.locator("body")).not.toContainText("Application error");
 });
 
