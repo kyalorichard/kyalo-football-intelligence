@@ -1,0 +1,72 @@
+name: KFI public site browser acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [development]
+    paths:
+      - "web/app/**"
+      - "web/components/**"
+      - "web/e2e/public-site.spec.ts"
+      - "web/playwright.config.ts"
+      - ".github/workflows/public-site-browser-acceptance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  public-site-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Validate non-production Preview target
+        id: target
+        working-directory: .
+        env:
+          BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$BASE_URL" ]]; then
+            echo "KFI_DEV_E2E_BASE_URL is required; configure the current development Vercel Preview URL." >&2
+            exit 1
+          fi
+          if [[ "$BASE_URL" == *"football.richardkyalo.com"* ]]; then
+            echo "Production domain is prohibited for browser acceptance." >&2
+            exit 1
+          fi
+          if [[ "$BASE_URL" != https://kyalo-football-intelligence-*.vercel.app ]]; then
+            echo "Use this project's HTTPS Vercel Preview origin." >&2
+            exit 1
+          fi
+          echo "Non-production Preview target validated."
+
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.55.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run public site browser acceptance
+        env:
+          KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+          KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
+          CI: "true"
+        run: npx playwright test e2e/public-site.spec.ts
+      - name: Retain browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-public-site-browser-results
+          path: web/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
