@@ -48,7 +48,7 @@ Required GitHub Actions secrets (configure in repository Settings → Secrets an
 - `KFI_DEV_E2E_BASE_URL`: current HTTPS Vercel Preview URL for the `development` branch. It must not be `https://football.richardkyalo.com` or any production origin.
 - `KFI_DEV_E2E_ADMIN_EMAIL` and `KFI_DEV_E2E_ADMIN_PASSWORD`: dedicated non-production administrator account.
 - `KFI_DEV_VERCEL_BYPASS_SECRET`: only if the Preview deployment is protected.
-- `KFI_STAGING_API_URL`: separate Render staging API hostname.
+- `KFI_STAGING_API_URL`: separate Render staging API hostname. The Vercel Preview variable `NEXT_PUBLIC_KFI_API_URL` must point to this exact origin; browser tests now block any other Render API origin and fail if no staging API traffic is observed.
 - `KFI_STAGING_DATABASE_URL`: Neon `kfi_staging` database using restricted role `kfi_staging_app`, only for staging workflows.
 
 Never paste secret values into chat, source files or workflow logs. Do not reuse production accounts or credentials.
