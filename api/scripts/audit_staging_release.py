@@ -10,6 +10,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
+def summarize_experiment_groups(rows):
+    """Aggregate grouped experiment rows without dropping repeated status groups."""
+    status_counts = {}
+    total = 0
+    for row in rows:
+        state = str(row["status"]).strip().lower()
+        count = int(row["n"])
+        status_counts[state] = status_counts.get(state, 0) + count
+        total += count
+    return total, status_counts
+
+
 REQUIRED_TABLES = (
     "kfi_fixtures", "kfi_prediction_ledger", "kfi_fixture_adjudications",
     "kfi_feature_snapshots", "kfi_model_experiments", "kfi_model_registry",
@@ -194,10 +206,7 @@ def main():
                       BOOL_AND(promotion_eligible=FALSE) AS all_research_only
                FROM kfi_model_experiments GROUP BY market,status ORDER BY market,status"""
         ).fetchall()
-        experiment_counts = {}
-        for row in experiments:
-            state = str(row["status"]).strip().lower()
-            experiment_counts[state] = experiment_counts.get(state, 0) + int(row["n"])
+        experiment_count, experiment_counts = summarize_experiment_groups(experiments)
         experiment_detail = conn.execute(
             """SELECT market, status, model_name, model_version,
                       train_start, train_end, holdout_start, holdout_end,
@@ -208,7 +217,7 @@ def main():
         ).fetchall()
         report["checks"]["model_experiments"] = {
             "items": [dict(row) for row in experiments],
-            "experiment_count": sum(int(row["n"]) for row in experiments),
+            "experiment_count": experiment_count,
             "status_counts": experiment_counts,
             "evaluation_details": [dict(row) for row in experiment_detail],
             "markets_represented": sorted({str(row["market"]) for row in experiment_detail}),
