@@ -93,7 +93,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t migrations < <(find database/migrations -maxdepth 1 -type f -name '[0-9][0-9][0-9]_*.sql' | sort)
-          if [[ "${#migrations[@]}" -ne 28 ]]; then
+          if [[ "${#migrations[@]}" -ne 29 ]]; then
             echo "Expected exactly 29 numbered migration files; found ${#migrations[@]}." >&2
             exit 1
           fi
