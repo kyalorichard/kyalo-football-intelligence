@@ -1,3 +1,5 @@
+import unittest
+
 from kfi.providers import SportmonksClient
 
 
@@ -24,24 +26,27 @@ def sample_fixture(state="1st Half"):
     }
 
 
-def test_sportmonks_normalises_live_fixture_and_scores():
-    row = SportmonksClient._normalise(sample_fixture())
-    assert row["status"] == "1H"
-    assert row["home_team"] == "Home FC"
-    assert row["away_team"] == "Away FC"
-    assert row["home_goals"] == 2
-    assert row["away_goals"] == 1
-    assert row["live_minute"] == 37
-    assert row["match_key"]
-    assert row["source_fixture_id"] == 987654
+class SportmonksProviderTests(unittest.TestCase):
+    def test_normalises_live_fixture_and_scores(self):
+        row = SportmonksClient._normalise(sample_fixture())
+        self.assertEqual(row["status"], "1H")
+        self.assertEqual(row["home_team"], "Home FC")
+        self.assertEqual(row["away_team"], "Away FC")
+        self.assertEqual(row["home_goals"], 2)
+        self.assertEqual(row["away_goals"], 1)
+        self.assertEqual(row["live_minute"], 37)
+        self.assertTrue(row["match_key"])
+        self.assertEqual(row["source_fixture_id"], 987654)
+
+    def test_maps_terminal_and_break_states(self):
+        self.assertEqual(SportmonksClient._status({"name": "Half Time"}), "HT")
+        self.assertEqual(SportmonksClient._status({"name": "2nd Half"}), "2H")
+        self.assertEqual(SportmonksClient._status({"name": "Finished"}), "FT")
+        self.assertEqual(SportmonksClient._status({"name": "Postponed"}), "PST")
+
+    def test_maps_inplay_state_to_live(self):
+        self.assertEqual(SportmonksClient._status({"name": "In Progress"}), "LIVE")
 
 
-def test_sportmonks_maps_terminal_and_break_states():
-    assert SportmonksClient._status({"name": "Half Time"}) == "HT"
-    assert SportmonksClient._status({"name": "2nd Half"}) == "2H"
-    assert SportmonksClient._status({"name": "Finished"}) == "FT"
-    assert SportmonksClient._status({"name": "Postponed"}) == "PST"
-
-
-def test_sportmonks_maps_inplay_state_to_live():
-    assert SportmonksClient._status({"name": "In Progress"}) == "LIVE"
+if __name__ == "__main__":
+    unittest.main()
