@@ -569,7 +569,7 @@ class SportmonksClient:
 def get_configured_providers():
     """Default to open data; paid/suspended API-Football is never called implicitly."""
     names = [x.strip().lower() for x in _setting(
-        "KFI_DATA_PROVIDERS", "openfootball,football_data"
+        "KFI_DATA_PROVIDERS", "openfootball,football_data,sportmonks"
     ).split(",") if x.strip()]
     providers = []
     for name in names:
