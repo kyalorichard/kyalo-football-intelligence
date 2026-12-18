@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from .provider import normalize_fixture, extract_team_match_stats
-from .providers import get_configured_providers, OpenFootballClient, FootballDataClient, APIFootballClient
+from .providers import get_configured_providers, OpenFootballClient, FootballDataClient, APIFootballClient, SportmonksClient
 from .storage import save_fixtures, save_stats
 from .operations import record_provider_run
 import time
@@ -107,6 +107,16 @@ def _merge_fixture(existing, incoming):
         merged["status"] = incoming["status"]
         merged["home_goals"] = incoming["home_goals"]
         merged["away_goals"] = incoming["away_goals"]
+    elif str(incoming.get("status") or "").upper() in {"LIVE", "1H", "2H", "HT", "ET", "P"}:
+        merged["status"] = incoming["status"]
+        for field in ("home_goals", "away_goals"):
+            if incoming.get(field) is not None:
+                merged[field] = incoming[field]
+    elif str(existing.get("status") or "").upper() in {"LIVE", "1H", "2H", "HT", "ET", "P"} and str(incoming.get("status") or "").upper() in {"NS", "TBD", ""}:
+        merged["status"] = existing["status"]
+        for field in ("home_goals", "away_goals"):
+            if existing.get(field) is not None:
+                merged[field] = existing[field]
     else:
         for field in ("home_goals", "away_goals"):
             if merged.get(field) is None and secondary.get(field) is not None:
@@ -484,3 +494,42 @@ def sync_team_history(
     if stat_rows:
         save_stats(stat_rows)
     return len(combined), len(stat_rows)
+
+
+def sync_live_scores():
+    """Fetch the current Sportmonks livescore board and persist canonical fixtures."""
+    clients = [client for client in get_configured_providers() if isinstance(client, SportmonksClient)]
+    if not clients:
+        raise RuntimeError("Sportmonks is not configured. Set SPORTMONKS_API_TOKEN and include sportmonks in KFI_DATA_PROVIDERS.")
+    combined, reports, errors = {}, [], []
+    run_id = str(uuid.uuid4())
+    for client in clients:
+        started = datetime.now(dt_timezone.utc)
+        monotonic_started = time.monotonic()
+        status, error_type, count = "success", None, 0
+        try:
+            rows, rejected = _validate_fixture_rows(client.live_fixtures())
+            retrieved_at = datetime.now(dt_timezone.utc).isoformat()
+            for row in rows:
+                row["retrieved_at_utc"] = retrieved_at
+                _attach_source_provenance(row, retrieved_at, run_id)
+                _add_fixture(combined, row)
+            count = len(rows)
+            if rejected or getattr(client, "last_report", {}).get("fixtures_skipped"):
+                status = "partial"
+            reports.append({"provider": client.source_name, "status": status, "fixtures_returned": count,
+                            "fixtures_rejected": len(rejected), "provider_report": getattr(client, "last_report", {})})
+        except Exception as exc:
+            status, error_type = "failed", type(exc).__name__
+            errors.append(f"{client.source_name}: {type(exc).__name__}: {exc}")
+            reports.append({"provider": client.source_name, "status": status, "error": str(exc)})
+        finally:
+            record_provider_run(client.source_name, "live_score_sync", status, started,
+                                int((time.monotonic() - monotonic_started) * 1000), count, error_type,
+                                {"errors": errors[:5]})
+    if not combined:
+        raise RuntimeError("Sportmonks returned no usable livescore fixtures. " + "; ".join(errors))
+    saved = save_fixtures(list(combined.values()))
+    return {"fixtures_received": len(combined), "fixtures_saved_or_merged": saved,
+            "providers": reports, "errors": errors,
+            "retrieved_at_utc": datetime.now(dt_timezone.utc).isoformat()}
