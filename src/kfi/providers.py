@@ -423,6 +423,149 @@ class FootballDataClient:
         return [self._normalise(m) for m in self._get_matches(dateFrom=date_from, dateTo=date_to)]
 
 
+
+class SportmonksClient:
+    """Sportmonks v3 live-score adapter. The API token is read server-side only."""
+    source_name = "sportmonks"
+    base_url = "https://api.sportmonks.com/v3/football"
+
+    def __init__(self, token=None, session=None):
+        self.token = token or _setting("SPORTMONKS_API_TOKEN")
+        if not self.token:
+            raise ValueError("SPORTMONKS_API_TOKEN is not configured.")
+        self.session = session or _build_http_session()
+        self.session.headers.update({"Authorization": self.token, "Accept": "application/json"})
+
+    def _get(self, endpoint, **params):
+        response = self.session.get(f"{self.base_url}/{endpoint.lstrip('/')}", params=params, timeout=(5, 20))
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise ValueError("Sportmonks returned an unexpected response structure.")
+        return payload["data"]
+
+    @staticmethod
+    def _status(state):
+        name = state.get("name") if isinstance(state, dict) else state
+        key = re.sub(r"[^a-z0-9]+", " ", str(name or "").casefold()).strip()
+        mapping = {
+            "not started": "NS", "scheduled": "NS", "to be played": "NS",
+            "inplay": "LIVE", "in play": "LIVE", "live": "LIVE",
+            "1st half": "1H", "first half": "1H", "2nd half": "2H", "second half": "2H",
+            "half time": "HT", "halftime": "HT", "extra time": "ET",
+            "after extra time": "AET", "penalty shootout": "PEN", "penalties": "PEN",
+            "finished": "FT", "full time": "FT", "after penalties": "PEN",
+            "postponed": "PST", "cancelled": "CANC", "canceled": "CANC",
+            "suspended": "SUSP", "abandoned": "ABD",
+        }
+        return mapping.get(key, "LIVE")
+
+    @staticmethod
+    def _teams(fixture):
+        home = away = None
+        for participant in fixture.get("participants") or []:
+            location = str((participant.get("meta") or {}).get("location") or "").casefold()
+            if location == "home":
+                home = participant
+            elif location == "away":
+                away = participant
+        return home, away
+
+    @staticmethod
+    def _goals(fixture):
+        goals = {"home": None, "away": None}
+        for item in fixture.get("scores") or []:
+            description = str(item.get("description") or "").upper()
+            score = item.get("score") or {}
+            participant = str(score.get("participant") or item.get("participant") or "").casefold()
+            value = score.get("goals", score.get("score"))
+            if participant in goals and value is not None and description in {
+                "CURRENT", "2ND_HALF", "1ST_HALF", "ET", "PENALTY_SHOOTOUT", ""
+            }:
+                try:
+                    goals[participant] = int(value)
+                except (TypeError, ValueError):
+                    pass
+        return goals["home"], goals["away"]
+
+    @staticmethod
+    def _minute(fixture):
+        values = []
+        for period in fixture.get("periods") or []:
+            value = period.get("minutes", period.get("minute"))
+            try:
+                if value is not None:
+                    values.append(int(value))
+            except (TypeError, ValueError):
+                pass
+        return max(values) if values else None
+
+    @staticmethod
+    def _normalise(fixture):
+        home, away = SportmonksClient._teams(fixture)
+        if not home or not away:
+            raise ValueError("Sportmonks fixture is missing home/away participants.")
+        home_name, away_name = home.get("name"), away.get("name")
+        starting_at = str(fixture.get("starting_at") or "")
+        day = starting_at[:10]
+        if not day or not home_name or not away_name:
+            raise ValueError("Sportmonks fixture is missing kickoff date or team names.")
+        league = fixture.get("league") or {}
+        country_obj = league.get("country")
+        country = country_obj.get("name") if isinstance(country_obj, dict) else country_obj
+        league_name = league.get("name") or str(fixture.get("league_id") or "Unknown competition")
+        home_goals, away_goals = SportmonksClient._goals(fixture)
+        state = fixture.get("state") or {}
+        identity = f"sportmonks|{fixture.get('id')}|{day}|{normalize_identity_name(home_name)}|{normalize_identity_name(away_name)}"
+        return {
+            "fixture_id": _stable_id(identity),
+            "source_fixture_id": fixture.get("id"),
+            "source_id": f"sportmonks:fixture:{fixture.get('id')}",
+            "data_source": "sportmonks",
+            "source_url": "https://www.sportmonks.com/football-api/",
+            "source_licence_ref": "provider-terms:sportmonks",
+            "kickoff_precision": "datetime",
+            "date": starting_at,
+            "status": SportmonksClient._status(state),
+            "league_id": _stable_id(f"sportmonks:league:{fixture.get('league_id')}"),
+            "source_league_id": fixture.get("league_id"),
+            "league": league_name,
+            "country": country,
+            "season": (fixture.get("season") or {}).get("name") if isinstance(fixture.get("season"), dict) else None,
+            "home_id": _stable_id(f"sportmonks:team:{home.get('id')}"),
+            "source_home_id": home.get("id"),
+            "home_team": home_name,
+            "away_id": _stable_id(f"sportmonks:team:{away.get('id')}"),
+            "source_away_id": away.get("id"),
+            "away_team": away_name,
+            "home_goals": home_goals,
+            "away_goals": away_goals,
+            "match_key": _match_key(day, home_name, away_name, country, league_name),
+            "identity_version": "kfi-identity-v1",
+            "competition_identity_key": canonical_competition_key(country, league_name),
+            "home_identity_key": canonical_team_key(home_name),
+            "away_identity_key": canonical_team_key(away_name),
+            "venue": (fixture.get("venue") or {}).get("name") if isinstance(fixture.get("venue"), dict) else None,
+            "live_minute": SportmonksClient._minute(fixture),
+            "sportmonks_state_id": fixture.get("state_id"),
+            "sportmonks_events": fixture.get("events") or [],
+            "sportmonks_periods": fixture.get("periods") or [],
+        }
+
+    def live_fixtures(self):
+        # The daily livescores feed includes scheduled, in-play and recently completed games.
+        payload = self._get("livescores", include="participants;scores;state;periods;events;league;season;venue")
+        rows, errors = [], []
+        for item in payload:
+            try:
+                rows.append(self._normalise(item))
+            except (TypeError, ValueError, AttributeError) as exc:
+                errors.append(str(exc))
+        self.last_report = {"fixtures_received": len(payload), "fixtures_normalised": len(rows),
+                            "fixtures_skipped": len(errors), "errors": errors[:10]}
+        return rows
+
+
 def get_configured_providers():
     """Default to open data; paid/suspended API-Football is never called implicitly."""
     names = [x.strip().lower() for x in _setting(
@@ -440,6 +583,10 @@ def get_configured_providers():
             key = _setting("API_FOOTBALL_KEY")
             if key:
                 providers.append(APIFootballClient(api_key=key))
+        elif name in {"sportmonks", "sport_monks"}:
+            token = _setting("SPORTMONKS_API_TOKEN")
+            if token:
+                providers.append(SportmonksClient(token=token))
     return providers
 
 
