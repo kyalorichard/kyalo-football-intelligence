@@ -215,6 +215,17 @@ def _merge_fixture_frames(old, incoming):
                     best["home_goals"] = finished["home_goals"]
                     best["away_goals"] = finished["away_goals"]
                 else:
+                    live_statuses = {"LIVE", "IN_PLAY", "1H", "2H", "HT", "ET", "P"}
+                    scheduled_statuses = {"NS", "TBD", "SCHEDULED", "TIMED", ""}
+                    prior_live = next((
+                        row for row in reversed(records[:-1])
+                        if str(row.get("status") or "").upper() in live_statuses
+                    ), None)
+                    if prior_live is not None and str(best.get("status") or "").upper() in scheduled_statuses:
+                        best["status"] = prior_live["status"]
+                        for field in ("home_goals", "away_goals"):
+                            if prior_live.get(field) is not None:
+                                best[field] = prior_live[field]
                     for field in ("home_goals", "away_goals"):
                         if best.get(field) is None:
                             for candidate in secondary:
