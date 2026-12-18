@@ -1,6 +1,10 @@
+import sys
 import unittest
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kfi.providers import SportmonksClient
+from kfi.ingest import _merge_fixture
 
 
 def sample_fixture(state="1st Half"):
@@ -46,6 +50,26 @@ class SportmonksProviderTests(unittest.TestCase):
 
     def test_maps_inplay_state_to_live(self):
         self.assertEqual(SportmonksClient._status({"name": "In Progress"}), "LIVE")
+
+    def test_live_snapshot_supersedes_scheduled_snapshot(self):
+        scheduled = {"fixture_id": 1, "match_key": "same", "kickoff_precision": "datetime",
+                     "status": "NS", "home_goals": None, "away_goals": None}
+        live = {"fixture_id": 2, "match_key": "same", "kickoff_precision": "datetime",
+                "status": "1H", "home_goals": 1, "away_goals": 0}
+        merged = _merge_fixture(scheduled, live)
+        self.assertEqual(merged["status"], "1H")
+        self.assertEqual(merged["home_goals"], 1)
+        self.assertEqual(merged["away_goals"], 0)
+
+    def test_scheduled_snapshot_does_not_revert_existing_live_snapshot(self):
+        live = {"fixture_id": 1, "match_key": "same", "kickoff_precision": "datetime",
+                "status": "2H", "home_goals": 2, "away_goals": 1}
+        scheduled = {"fixture_id": 2, "match_key": "same", "kickoff_precision": "datetime",
+                     "status": "NS", "home_goals": None, "away_goals": None}
+        merged = _merge_fixture(live, scheduled)
+        self.assertEqual(merged["status"], "2H")
+        self.assertEqual(merged["home_goals"], 2)
+        self.assertEqual(merged["away_goals"], 1)
 
 
 if __name__ == "__main__":
