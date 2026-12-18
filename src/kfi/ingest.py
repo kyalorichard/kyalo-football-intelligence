@@ -527,8 +527,11 @@ def sync_live_scores():
             record_provider_run(client.source_name, "live_score_sync", status, started,
                                 int((time.monotonic() - monotonic_started) * 1000), count, error_type,
                                 {"errors": errors[:5]})
+    if not combined and errors:
+        raise RuntimeError("Sportmonks live-score sync failed. " + "; ".join(errors))
     if not combined:
-        raise RuntimeError("Sportmonks returned no usable livescore fixtures. " + "; ".join(errors))
+        return {"fixtures_received": 0, "fixtures_saved_or_merged": 0, "providers": reports,
+                "errors": [], "retrieved_at_utc": datetime.now(dt_timezone.utc).isoformat()}
     saved = save_fixtures(list(combined.values()))
     return {"fixtures_received": len(combined), "fixtures_saved_or_merged": saved,
             "providers": reports, "errors": errors,
