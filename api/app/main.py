@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import os
@@ -50,7 +53,49 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-app = FastAPI(title="Kyalo Football Intelligence API", version=settings.app_version)
+
+LOG = logging.getLogger("kfi.api.live_scores")
+
+
+async def _sportmonks_live_score_loop():
+    """Poll Sportmonks from the existing API process; no separate worker is needed."""
+    from kfi.ingest import sync_live_scores
+
+    interval = max(30, int(os.getenv("KFI_LIVE_POLL_SECONDS", "60")))
+    LOG.info("Sportmonks live-score polling enabled; interval=%s seconds", interval)
+    while True:
+        try:
+            report = await asyncio.to_thread(sync_live_scores)
+            LOG.info(
+                "Sportmonks sync completed: received=%s saved_or_merged=%s",
+                report.get("fixtures_received", 0),
+                report.get("fixtures_saved_or_merged", 0),
+            )
+        except Exception:
+            LOG.exception("Sportmonks live-score sync failed; retrying after interval")
+        await asyncio.sleep(interval)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Start live polling inside the existing API service when a token is configured."""
+    task = None
+    if os.getenv("SPORTMONKS_API_TOKEN", "").strip():
+        task = asyncio.create_task(_sportmonks_live_score_loop())
+    else:
+        LOG.warning("Sportmonks live-score polling is disabled: SPORTMONKS_API_TOKEN is not set")
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+app = FastAPI(title="Kyalo Football Intelligence API", version=settings.app_version, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
