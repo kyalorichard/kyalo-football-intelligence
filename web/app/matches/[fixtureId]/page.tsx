@@ -8,6 +8,7 @@ import { supabaseBrowser } from "@/lib/supabase";
 
 type RecordData = Record<string, unknown>;
 type MatchResponse = { fixture: RecordData; prediction: RecordData | null; historical_intelligence?: RecordData | null; match_statistics?: RecordData[] };
+type MatchAIResponse = { status: string; items: RecordData[]; count: number; note?: string };
 
 const apiBase = () => process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
 const pct = (value: unknown) => {
@@ -34,6 +35,7 @@ export default function MatchDetailPage() {
   const fixtureId = params.fixtureId;
   const [data, setData] = useState<MatchResponse | null>(null);
   const [premiumPrediction, setPremiumPrediction] = useState<RecordData | null>(null);
+  const [matchAI, setMatchAI] = useState<MatchAIResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -47,6 +49,15 @@ export default function MatchDetailPage() {
         const body = await response.json();
         if (!response.ok) throw new Error(body.detail ?? "Match details are unavailable.");
         if (active) setData(body);
+        try {
+          const intelligenceResponse = await fetch(`${base}/v1/matches/${encodeURIComponent(fixtureId)}/intelligence`);
+          if (intelligenceResponse.ok) {
+            const intelligenceBody = await intelligenceResponse.json();
+            if (active) setMatchAI(intelligenceBody);
+          }
+        } catch {
+          // Optional AI evidence must not block the base Match Centre.
+        }
         try {
           const { data: sessionData } = await supabaseBrowser().auth.getSession();
           const token = sessionData.session?.access_token;
@@ -109,6 +120,12 @@ export default function MatchDetailPage() {
     ["Yellow cards Over 3.5", prediction.yellow_over_3_5],
     ["Yellow cards Over 4.5", prediction.yellow_over_4_5],
   ] as [string, unknown][]).filter(([, value]) => typeof value === "number" && Number.isFinite(value)) : [];
+  const teamStrengthEvidence = prediction?.team_strength_evidence &&
+    typeof prediction.team_strength_evidence === "object"
+      ? prediction.team_strength_evidence as RecordData : null;
+  const teamStrengthValues = teamStrengthEvidence?.values &&
+    typeof teamStrengthEvidence.values === "object"
+      ? teamStrengthEvidence.values as RecordData : null;
   const probabilityUncertainty = prediction?.probability_uncertainty &&
     typeof prediction.probability_uncertainty === "object"
       ? prediction.probability_uncertainty as RecordData : null;
@@ -187,6 +204,20 @@ export default function MatchDetailPage() {
           {Array.isArray(historical.data_limitations) && historical.data_limitations.length > 0 ?
             <p className="fine">{(historical.data_limitations as unknown[]).map(String).join(" ")}</p> : null}
         </section> : null}
+        {matchAI && matchAI.items.length > 0 ? <section className="matchPanel">
+          <div className="eyebrow">SOURCE-LINKED TEAM NEWS</div>
+          <h3>Evidence-based match context</h3>
+          <p className="fine">AI-extracted summaries from configured public feeds. These are unverified source reports, not confirmed team news, and do not alter the statistical forecast.</p>
+          <div className="matchAIEvents">
+            {matchAI.items.map((item, index) => <article className="marketProbability" key={String(item.evidence_key ?? index)}>
+              <span>{text(item.event_type, "Team update").replaceAll("_", " ")} · {text(item.team)}</span>
+              <strong>{text(item.person, "No person identified")}</strong>
+              <p>{text(item.evidence)}</p>
+              <small>{item.effective_date ? `Effective date: ${String(item.effective_date)} · ` : ""}{item.published_at_utc ? `Published: ${String(item.published_at_utc)} · ` : item.published_at_source ? `Source publication time: ${String(item.published_at_source)} · ` : "Publication time not supplied · "}{item.retrieved_at_utc ? `Retrieved: ${String(item.retrieved_at_utc)}` : "Retrieval time not recorded"}</small>
+              {typeof item.source_url === "string" && item.source_url.startsWith("https://") ? <p><a className="matchLink" href={item.source_url} target="_blank" rel="noopener noreferrer">Open source evidence ↗</a></p> : <small>Source link unavailable</small>}
+            </article>)}
+          </div>
+        </section> : null}
         {matchStatistics.length > 0 && statisticKeys.length > 0 ? <section className="matchPanel">
           <div className="eyebrow">MATCH STATISTICS</div><h3>Recorded match performance</h3>
           <p className="fine">Statistics are shown only when the provider supplied observed values; missing metrics are not estimated.</p>
@@ -215,6 +246,11 @@ export default function MatchDetailPage() {
                 <span className="distributionAway" style={{width:`${awayWidth}%`}}/>
               </div>
               <div className="distributionLegend"><span><i className="legendHome"/>Home</span><span><i className="legendDraw"/>Draw</span><span><i className="legendAway"/>Away</span></div>
+              {teamStrengthEvidence?.status === "available" && teamStrengthValues ? <div className="modelDataLimits">
+                <div><strong>Point-in-time team strength evidence</strong>
+                  <span>Home Elo: {text(teamStrengthValues.home_elo)} · Away Elo: {text(teamStrengthValues.away_elo)} · Elo difference: {text(teamStrengthValues.elo_difference)}. Recent form (points per match): {text(teamStrengthValues.home_form_points_per_match_last5)} vs {text(teamStrengthValues.away_form_points_per_match_last5)}. Snapshot version {text(teamStrengthEvidence.feature_set_version)} · {text(teamStrengthEvidence.source_count, "0")} source references · cutoff {text(teamStrengthEvidence.as_of)}. These are pre-match inputs, not calibrated feature attributions.</span>
+                </div>
+              </div> : teamStrengthEvidence?.status === "unavailable" ? <p className="fine">Point-in-time team-strength evidence is not available for this forecast.</p> : null}
               {probabilityUncertainty ? <div className="modelDataLimits">
                 <div><strong>Probability distribution uncertainty: {text(probabilityUncertainty.level, "Not recorded")}</strong>
                   <span>Normalized entropy: {typeof probabilityUncertainty.normalized_entropy === "number" ? `${(probabilityUncertainty.normalized_entropy * 100).toFixed(1)}%` : "—"} · Top-outcome probability gap: {typeof probabilityUncertainty.top_two_probability_gap === "number" ? `${(probabilityUncertainty.top_two_probability_gap * 100).toFixed(1)} percentage points` : "—"}. This describes probability dispersion, not a confidence interval or calibrated certainty.</span>

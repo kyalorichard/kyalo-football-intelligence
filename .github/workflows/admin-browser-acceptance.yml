@@ -1,0 +1,73 @@
+name: KFI admin browser acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [development]
+    paths:
+      - "web/app/admin/**"
+      - "web/components/AdminCommercialPanels.tsx"
+      - "web/e2e/admin-workspaces.spec.ts"
+      - "web/playwright.config.ts"
+      - "api/app/main.py"
+      - "api/requirements.txt"
+      - ".github/workflows/admin-browser-acceptance.yml"
+
+jobs:
+  admin-browser:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check development test configuration
+        id: config
+        working-directory: .
+        env:
+          KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+          KFI_STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+          KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
+          KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
+          KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
+        run: |
+          if [ -z "$KFI_DEV_E2E_BASE_URL" ] || [ -z "$KFI_STAGING_API_URL" ] || [ -z "$KFI_DEV_E2E_ADMIN_EMAIL" ] || [ -z "$KFI_DEV_E2E_ADMIN_PASSWORD" ] || [[ "$KFI_DEV_E2E_BASE_URL" == *".vercel.app"* && -z "$KFI_DEV_VERCEL_BYPASS_SECRET" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Development browser tests skipped: configure the development URL, admin credentials and (for Vercel-protected previews) KFI_DEV_VERCEL_BYPASS_SECRET repository secrets."
+          elif [[ "$KFI_DEV_E2E_BASE_URL" == *"football.richardkyalo.com"* ]]; then
+            echo "Production URL is not permitted for development browser acceptance." >&2
+            exit 1
+          elif [[ "$KFI_DEV_E2E_BASE_URL" != https://kyalo-football-intelligence-*.vercel.app ]]; then
+            echo "Use this project's HTTPS Vercel preview origin for development browser acceptance." >&2
+            exit 1
+          elif [[ "$KFI_STAGING_API_URL" != https://*.onrender.com ]] || [[ "$KFI_STAGING_API_URL" == *"kyalo-football-intelligence-1.onrender.com"* ]]; then
+            echo "Use the separate non-production Render staging API hostname." >&2
+            exit 1
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.configured == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.config.outputs.configured == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend dependencies
+        if: steps.config.outputs.configured == 'true'
+        run: npm ci
+      - name: Install Playwright test runner
+        if: steps.config.outputs.configured == 'true'
+        run: npm install --no-save --package-lock=false @playwright/test@1.55.0
+      - name: Install Chromium
+        if: steps.config.outputs.configured == 'true'
+        run: npx playwright install chromium
+      - name: Run administrator browser acceptance
+        if: steps.config.outputs.configured == 'true'
+        env:
+          KFI_DEV_E2E_BASE_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+          KFI_STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+          KFI_DEV_E2E_ADMIN_EMAIL: ${{ secrets.KFI_DEV_E2E_ADMIN_EMAIL }}
+          KFI_DEV_E2E_ADMIN_PASSWORD: ${{ secrets.KFI_DEV_E2E_ADMIN_PASSWORD }}
+          KFI_DEV_VERCEL_BYPASS_SECRET: ${{ secrets.KFI_DEV_VERCEL_BYPASS_SECRET }}
+        run: npx playwright test e2e/admin-workspaces.spec.ts

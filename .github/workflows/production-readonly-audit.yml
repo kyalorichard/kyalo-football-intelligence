@@ -1,0 +1,54 @@
+name: KFI production read-only readiness audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-production-read-only-audit
+  cancel-in-progress: false
+
+jobs:
+  production-read-only-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KFI_ENVIRONMENT: production
+      KFI_AUDIT_ACKNOWLEDGE_READ_ONLY: "true"
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PAYMENTS_ENABLED: "false"
+    steps:
+      - name: Check out development audit code
+        uses: actions/checkout@v4
+        with:
+          ref: development
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: api/requirements.txt
+      - name: Install database audit dependencies
+        run: pip install -r api/requirements.txt
+      - name: Validate production database secret is configured
+        shell: bash
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::The existing DATABASE_URL Actions secret is not configured."
+            exit 1
+          fi
+      - name: Run production read-only audit
+        shell: bash
+        run: |
+          set -o pipefail
+          PYTHONPATH=api:. python api/scripts/audit_production_readonly.py | tee production-readiness-audit.json
+      - name: Retain aggregate readiness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-production-readiness-audit
+          path: production-readiness-audit.json
+          if-no-files-found: warn
+          retention-days: 14

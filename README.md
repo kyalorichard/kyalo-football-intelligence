@@ -1,13 +1,13 @@
 # Kyalo Football Intelligence
 
-> **Platform status and architecture:** KFI now has two connected application surfaces: the commercial Next.js + FastAPI platform and the retained Streamlit research workspace. The current architecture, route/API inventory, database migrations, release gates and prioritized work backlog are maintained in [the KFI Master Platform Register](docs/KFI_MASTER_PLATFORM_REGISTER.md). Treat that register as the source of truth for integration and release readiness.
+> **Platform status and architecture:** KFI now has two connected application surfaces: the commercial Next.js + FastAPI platform and the retained Streamlit research workspace. The current architecture, route/API inventory, database migrations, release gates and prioritized work backlog are maintained in [the KFI Master Platform Register](docs/KFI_MASTER_PLATFORM_REGISTER.md). The integrated WP0–WP5 execution sequence and acceptance criteria are maintained in [the KFI Integrated Implementation Roadmap](docs/KFI_INTEGRATED_IMPLEMENTATION_ROADMAP.md). Treat that register as the source of truth for integration and release readiness. The consolidated [five-priority local and staging acceptance plan](docs/KFI_FIVE_PRIORITY_LOCAL_ACCEPTANCE.md) provides the final verification sequence.
 
 ## Current commercial platform architecture
 
 - **Web:** Next.js application in `web/` (Vercel root directory: `web`).
 - **API:** FastAPI application in `api/` (Render root directory: `api`).
 - **Shared intelligence:** provider ingestion, model and prediction services in `src/kfi/`.
-- **Database:** PostgreSQL/Supabase migrations in `database/migrations/`; migrations 001–015 are present in the repository, but their application state must be verified in each environment.
+- **Database:** PostgreSQL/Supabase migrations in `database/migrations/`; migrations 001–028 are present in the repository, but their application state must be verified in each environment.
 - **Background operations:** GitHub Actions workflows and API worker scripts.
 - **Research UI:** Streamlit application in `app/streamlit_app.py`, retained separately from the commercial web deployment.
 
@@ -18,7 +18,7 @@ The commercial platform includes public and premium prediction feeds, match and 
 - `development` is the sole active development branch and the branch used by the staging instructions.
 - `main` is the release branch.
 - Existing feature branches and pull requests must be reconciled before they are closed or deleted. Do not merge into `main` without a release decision.
-- Apply and verify all database migrations `001–015` in order. The API `/ready` probe checks the required schema, including customer watchlists, alert delivery state and saved-prediction history.
+- Apply and verify all database migrations `001–028` in order. The API `/ready` probe checks the core application schema and authentication configuration. The read-only staging audit additionally requires persistent coverage operations alerts (migration 026) and worker execution telemetry (migration 027).
 
 ---
 
@@ -40,13 +40,13 @@ Global football data analysis and probabilistic forecasting workspace. This repo
 - Calibration experiments split strictly between distinct kickoff timestamps, keeping simultaneous fixtures together and preventing timestamp overlap between calibration and later holdout samples.
 - Data quality: missingness, duplicates, completeness and locally represented competitions.
 - Multi-provider fixture/result ingestion through OpenFootball, football-data.org and the retained opt-in API-Football adapter.
-- Corners/cards count distributions using Poisson or moment-matched Negative Binomial only when at least 20 fixture-level observations are available. These are global descriptive baselines, not yet team-specific or calibrated.
+- Corners/cards count distributions using Poisson or moment-matched Negative Binomial only when at least 20 fixture-level observations are available. The specialist walk-forward evaluator now scores total corners, yellow cards and red cards from strictly prior same-competition observations where complete event labels exist, reporting MAE, RMSE and count-distribution log loss. These remain pooled descriptive baselines, not team-specific or calibrated market models.
 
 ## Multi-provider football data layer
 
 KFI now supports a provider-independent ingestion layer:
 
-- **OpenFootball** is the default no-token source. The API catalogue importer requests the five configured seasons `2022-23` through `2026-27` by default, using the competition files defined for each season. Set `OPENFOOTBALL_SEASONS` to change the season list. If `OPENFOOTBALL_DATASETS` is set, that explicit JSON URL array overrides the season-based defaults; check this variable if the admin panel reports fewer seasons or datasets than expected. Set `REFRESH_FULL_CATALOGUE=true` to enable full-catalogue refreshes in the API worker. The Streamlit interactive import remains bounded separately. Competition availability varies by season, so this is not a claim of complete league or worldwide coverage. The football.json datasets are published under CC0 and contain fixtures/results for selected competitions. Dataset update cadence varies; the JSON mirror documents daily generation for current-season files.
+- **OpenFootball** is the default no-token source. The API catalogue importer requests the five configured seasons `2022-23` through `2026-27` by default, using the competition files defined for each season. Set `OPENFOOTBALL_SEASONS` to change the season list. If `OPENFOOTBALL_DATASETS` is set, that explicit JSON URL array overrides the season-based defaults; check this variable if the admin panel reports fewer seasons or datasets than expected. Full historical imports require both `REFRESH_FULL_CATALOGUE=true` and the explicit `KFI_ALLOW_HISTORICAL_BACKFILL=true` authorization; the latter defaults to false in GitHub Actions and must only be enabled after verifying that `DATABASE_URL` targets staging. The Streamlit interactive import remains bounded separately. Competition availability varies by season, so this is not a claim of complete league or worldwide coverage. The football.json datasets are published under CC0 and contain fixtures/results for selected competitions. Dataset update cadence varies; the JSON mirror documents daily generation for current-season files.
 - **football-data.org v4** is optional. Register for a token and add `FOOTBALL_DATA_TOKEN` to Streamlit Secrets. Its Free tier currently lists 12 competitions, basic fixtures/results/tables and 10 calls per minute; verify current limits before production use.
 - **API-Football** remains an opt-in adapter, but is not called by default. Set `KFI_DATA_PROVIDERS` explicitly to include it only when account access is valid.
 

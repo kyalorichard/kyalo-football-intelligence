@@ -5,7 +5,7 @@ from app.main import app, readiness, settings
 
 
 REQUIRED_TABLES = {
-    "kfi_fixtures", "kfi_prediction_ledger",
+    "kfi_fixtures", "kfi_prediction_ledger", "kfi_fixture_adjudications",
     "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
     "kfi_payment_reconciliations", "kfi_api_keys",
     "kfi_subscription_cancellation_requests", "kfi_refund_requests",
@@ -20,6 +20,10 @@ REQUIRED_TABLES = {
     "kfi_fixture_alert_state", "kfi_user_prediction_alert_state",
     "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
     "kfi_user_saved_predictions", "kfi_referral_redemptions",
+    "kfi_data_provenance", "kfi_feature_snapshots", "kfi_model_experiments",
+    "kfi_model_registry", "kfi_model_registry_audit", "kfi_model_comparisons",
+    "kfi_model_artifacts", "kfi_model_serving_audit", "kfi_model_serving_pointers",
+    "kfi_ai_team_aliases",
 }
 
 
@@ -76,3 +80,36 @@ def test_readiness_fails_when_saved_prediction_migration_is_missing():
 
 def test_readiness_route_is_registered():
     assert any(route.path == "/ready" for route in app.routes)
+
+
+def test_readiness_fails_when_model_artifact_migration_is_missing():
+    incomplete = REQUIRED_TABLES - {"kfi_model_artifacts"}
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection(incomplete))
+    assert exc.value.status_code == 503
+    assert "kfi_model_artifacts" in exc.value.detail["missing_tables"]
+
+
+def test_readiness_fails_when_model_serving_pointer_migration_is_missing():
+    incomplete = REQUIRED_TABLES - {"kfi_model_serving_pointers"}
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection(incomplete))
+    assert exc.value.status_code == 503
+    assert "kfi_model_serving_pointers" in exc.value.detail["missing_tables"]
+
+
+def test_readiness_fails_when_ai_team_alias_migration_is_missing():
+    incomplete = REQUIRED_TABLES - {"kfi_ai_team_aliases"}
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection(incomplete))
+    assert exc.value.status_code == 503
+    assert exc.value.detail["missing_tables"] == ["kfi_ai_team_aliases"]
+
+
+def test_readiness_fails_when_supabase_authentication_is_not_configured(monkeypatch):
+    monkeypatch.setattr(settings, "supabase_url", "")
+    monkeypatch.setattr(settings, "supabase_anon_key", "")
+    with pytest.raises(HTTPException) as exc:
+        readiness(ReadyConnection())
+    assert exc.value.status_code == 503
+    assert "Authentication is not configured" in exc.value.detail

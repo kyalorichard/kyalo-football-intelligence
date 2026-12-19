@@ -14,10 +14,17 @@ import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
 import psycopg
 from psycopg.rows import dict_row
+
+SHARED_SRC = str(Path(__file__).resolve().parents[2] / "src")
+if SHARED_SRC not in sys.path:
+    sys.path.insert(0, SHARED_SRC)
+
+from kfi.operations import tracked_operation
 
 MAX_ATTEMPTS = 5
 
@@ -49,6 +56,7 @@ def _html(subject: str, payload: dict, *, marketing: bool = False) -> str:
         + footer + unsubscribe_link + '</div>'
     )
 
+@tracked_operation("email_outbox_delivery")
 def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
                   supabase_url: str, service_role_key: str, limit: int = 25) -> dict:
     rows = conn.execute(
@@ -101,6 +109,9 @@ def deliver_batch(conn, client: httpx.Client, *, api_key: str, sender: str,
             "prediction_alert": row.get("alert_prediction_updates", True),
             "settlement_update": row.get("alert_settlement_updates", True),
             "settlement_correction": row.get("alert_settlement_updates", True),
+            # Operations/system notices are sent only while the administrator's
+            # explicit email-alert preference remains enabled.
+            "system": row.get("alert_email_enabled", False),
         }
         if row.get("template_key") in alert_preferences and (
             not row.get("alert_email_enabled", False)

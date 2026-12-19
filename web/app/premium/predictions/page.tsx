@@ -182,6 +182,13 @@ export default function PremiumPredictionsPage() {
       filtered.length === 0 ? <div className="empty"><h3>{matchingFixtures.length === 0 ? "No fixtures match this search" : market === "all" ? "No forecasts are available" : "This market is unavailable for the selected fixtures"}</h3><p>{matchingFixtures.length === 0 ? "Try a different team or competition search." : market === "all" ? "There are no forecast records available for these fixtures yet." : "The model has not generated this market for the matching fixtures, usually because the required historical statistics are insufficient. Choose another market or clear the search to view other available forecasts."}</p></div> :
       <div className="premiumPredictionList">{filtered.map((p, i) => {
         const values = marketValues(p).filter((x) => market === "all" || x.group === market);
+        const availability = p.market_availability && typeof p.market_availability === "object"
+          ? p.market_availability as Record<string, unknown> : {};
+        const unavailableMarkets = [
+          availability.corners === false ? "Corners unavailable — insufficient validated match-event statistics." : null,
+          availability.yellow_cards === false ? "Yellow-card markets unavailable — insufficient validated event statistics." : null,
+          availability.red_cards === false ? "Red-card markets unavailable — insufficient validated event statistics." : null,
+        ].filter((item): item is string => Boolean(item));
         return <article className="matchPanel" key={String(p.prediction_id ?? p.fixture_id ?? i)}>
           <div className="matchPanelHead"><div><small>{String(p.competition ?? "Football")} · {String(p.fixture_date ?? p.date ?? "Date pending")}</small><h3>{String(p.home_team ?? "Home")} <span className="versus">vs</span> {String(p.away_team ?? "Away")}</h3></div>
             {p.fixture_id != null && <a className="matchLink" href={`/matches/${encodeURIComponent(String(p.fixture_id))}`}>Match centre →</a>}
@@ -193,6 +200,9 @@ export default function PremiumPredictionsPage() {
             </button>
           </div>
           {values.length > 0 && <div className="marketProbabilityGrid">{values.map((x) => <div className="marketProbability" key={x.label}><span>{x.label}</span><strong>{x.value}</strong></div>)}</div>}
+          {market === "all" && unavailableMarkets.length > 0 && <div className="premiumUnavailableMarkets" role="note">
+            {unavailableMarkets.map((message) => <span key={message}>{message}</span>)}
+          </div>}
           {(market === "all" || market === "score") && <div className="premiumExtra">
             {p.top_scores ? <p><b>Top scorelines:</b> {String(p.top_scores)}</p> : null}
             {p.top_score ? <p><b>Most likely score:</b> {String(p.top_score)}</p> : null}

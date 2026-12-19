@@ -24,7 +24,7 @@ export default function PreferencesPage() {
   const [prefs, setPrefs] = useState<Preferences>(defaults);
   const [kind, setKind] = useState<"team" | "competition">("team");
   const [label, setLabel] = useState("");
-  const [key, setKey] = useState("");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
@@ -51,6 +51,24 @@ export default function PreferencesPage() {
       const [watchlist, preferences] = await Promise.all([
         request("/v1/account/watchlist"), request("/v1/account/alert-preferences"),
       ]);
+      const base = api();
+      if (base) {
+        const [fixtureResponse, competitionResponse] = await Promise.all([
+          fetch(`${base}/v1/fixtures?limit=250&offset=0`, { cache: "no-store" }),
+          fetch(`${base}/v1/competitions`, { cache: "no-store" }),
+        ]);
+        const [fixtureData, competitionData] = await Promise.all([
+          fixtureResponse.ok ? fixtureResponse.json() : Promise.resolve({}),
+          competitionResponse.ok ? competitionResponse.json() : Promise.resolve({}),
+        ]);
+        const teams = (Array.isArray(fixtureData.items) ? fixtureData.items : [])
+          .flatMap((fixture: Record<string, unknown>) => [fixture.home_team, fixture.away_team])
+          .filter((value: unknown): value is string => typeof value === "string" && value.trim().length > 0);
+        const competitions = (Array.isArray(competitionData.items) ? competitionData.items : [])
+          .map((item: Record<string, unknown>) => item.competition)
+          .filter((value: unknown): value is string => typeof value === "string" && value.trim().length > 0);
+        setSuggestions(Array.from(new Set([...teams, ...competitions])).sort((a, b) => a.localeCompare(b)));
+      }
       setItems(Array.isArray(watchlist.items) ? watchlist.items : []);
       setPrefs({ ...defaults, ...preferences, quiet_hours_start: preferences.quiet_hours_start || defaults.quiet_hours_start, quiet_hours_end: preferences.quiet_hours_end || defaults.quiet_hours_end });
     } catch (e) { setError(e instanceof Error ? e.message : "Could not load preferences."); }
@@ -61,10 +79,12 @@ export default function PreferencesPage() {
   async function addItem(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setNotice(""); setError("");
     try {
+      const entityLabel = label.trim();
+      if (!entityLabel) throw new Error("Select or enter a team or competition.");
       await request("/v1/account/watchlist", "POST", {
-        entity_type: kind, entity_key: key.trim(), entity_label: label.trim(), metadata: {},
+        entity_type: kind, entity_key: entityLabel, entity_label: entityLabel, metadata: {},
       });
-      setLabel(""); setKey(""); setNotice("Saved to your watchlist."); await load();
+      setLabel(""); setNotice("Saved to your watchlist."); await load();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save item."); }
     finally { setBusy(false); }
   }
@@ -102,16 +122,16 @@ export default function PreferencesPage() {
       {notice && <p role="status" className="fine">{notice}</p>}
       <section className="matchPanel">
         <h3>Your watchlist</h3>
-        <form onSubmit={addItem} className="predictionFilters">
+        <form onSubmit={addItem} className="watchlistForm">
           <select aria-label="Watchlist type" value={kind} onChange={e => setKind(e.target.value as "team" | "competition")}>
             <option value="team">Team</option><option value="competition">Competition</option>
           </select>
-          <input aria-label="Entity name" placeholder="Team or competition name" value={label} onChange={e => setLabel(e.target.value)} required maxLength={160}/>
-          <input aria-label="Stable entity key" placeholder="Stable ID or exact name" value={key} onChange={e => setKey(e.target.value)} required maxLength={160}/>
-          <button className="primary" disabled={busy}>Save</button>
+          <input aria-label="Search teams or competitions" list="kfi-watchlist-options" placeholder={kind === "team" ? "Search or enter a team name" : "Search or enter a competition name"} value={label} onChange={e => setLabel(e.target.value)} required maxLength={160}/>
+          <datalist id="kfi-watchlist-options">{suggestions.map(value => <option key={value} value={value}/>)}</datalist>
+          <button className="primary" disabled={busy || !label.trim()}>{busy ? "Saving…" : "Add to watchlist"}</button>
         </form>
         {items.length === 0 ? <p className="fine">No saved teams or competitions yet.</p> :
-          <div className="marketProbabilityGrid">{items.map(item => <div className="marketProbability" key={item.id}>
+          <div className="watchlistItems">{items.map(item => <div className="marketProbability" key={item.id}>
             <span>{item.entity_type.toUpperCase()}</span><strong>{item.entity_label}</strong>
             <button className="matchLink" disabled={busy} onClick={() => void removeItem(item)}>Remove</button>
           </div>)}</div>}
@@ -132,8 +152,10 @@ export default function PreferencesPage() {
           <label>Quiet hours start<input type="time" value={prefs.quiet_hours_start || "22:00"} onChange={e => setPrefs(p => ({ ...p, quiet_hours_start: e.target.value }))}/></label>
           <label>Quiet hours end<input type="time" value={prefs.quiet_hours_end || "07:00"} onChange={e => setPrefs(p => ({ ...p, quiet_hours_end: e.target.value }))}/></label>
         </div>}
-        <label>Time zone<input value={prefs.timezone} maxLength={80} onChange={e => setPrefs(p => ({ ...p, timezone: e.target.value }))}/></label>
-        <button className="primary" disabled={busy} onClick={() => void savePrefs()}>Save alert preferences</button>
+        <div className="preferenceActions">
+          <label className="timezoneField">Time zone (IANA)<input value={prefs.timezone} maxLength={80} placeholder="e.g. Africa/Addis_Ababa" onChange={e => setPrefs(p => ({ ...p, timezone: e.target.value }))}/></label>
+          <button className="primary" disabled={busy} onClick={() => void savePrefs()}>{busy ? "Saving…" : "Save alert preferences"}</button>
+        </div>
         <p className="fine">These settings are saved to your account. Automated delivery still depends on the scheduled notification worker and configured email provider.</p>
       </section>
     </>}

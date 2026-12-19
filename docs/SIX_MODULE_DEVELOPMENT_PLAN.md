@@ -44,7 +44,7 @@ Develop the six core workspaces as one coherent football intelligence product wh
 
 ## Shared engineering rules
 
-- Work in small, reviewable changes on `feature/kfi-six-module-suite`, based on `main`; do not mix this work into the separate commercial-platform pull request.
+- Work in coordinated, reviewable changes directly on the existing `development` branch; do not create additional feature branches or merge to `main` without a separate release decision.
 - Add unit tests for domain logic and regression tests for UI-facing contracts.
 - Run the repository quality workflow before opening or updating a pull request.
 - Do not enable live paid data providers, payments, automated betting or production migrations as part of module development.

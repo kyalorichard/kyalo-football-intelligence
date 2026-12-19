@@ -91,9 +91,25 @@ class ModelTests(unittest.TestCase):
         self.assertAlmostEqual(result["home_or_draw"], result["home_win"] + result["draw"])
         self.assertAlmostEqual(result["home_or_away"], result["home_win"] + result["away_win"])
 
+    def test_count_distribution_parameters_are_exposed_for_research_evaluation(self):
+        stat_history = pd.DataFrame([
+            {"fixture_id": i, "corners": 6 + (i % 5),
+             "yellow_cards": 2 + (i % 3), "red_cards": 1}
+            for i in range(1, 31)
+        ])
+        result = predict_match(self.fixture, self.history, stat_history)
+        self.assertTrue(result["market_availability"]["corners"])
+        self.assertTrue(result["market_availability"]["yellow_cards"])
+        self.assertTrue(result["market_availability"]["red_cards"])
+        self.assertAlmostEqual(result["expected_corners"], result["corners_distribution"]["mean"])
+        self.assertAlmostEqual(result["expected_yellow_cards"], result["yellow_cards_distribution"]["mean"])
+        self.assertAlmostEqual(result["expected_red_cards"], result["red_cards_distribution"]["mean"])
     def test_count_markets_are_withheld_without_data(self):
         result = predict_match(self.fixture, self.history, pd.DataFrame())
         self.assertIsNone(result["expected_corners"])
+        self.assertIsNone(result["corners_distribution"])
+        self.assertIsNone(result["yellow_cards_distribution"])
+        self.assertIsNone(result["red_cards_distribution"])
         self.assertIsNone(result["yellow_over_3_5"])
 
     def test_elo_ratings_are_created_for_observed_teams(self):
@@ -217,6 +233,25 @@ class ModelTests(unittest.TestCase):
         self.assertIsNotNone(error)
         self.assertTrue(summary.empty)
         self.assertTrue(forecasts.empty)
+
+    def test_walk_forward_windows_keep_simultaneous_kickoff_cohorts_intact(self):
+        frame = self.history.copy()
+        frame.loc[frame.index[-4:], "date"] = frame.loc[frame.index[-1], "date"]
+
+        summary, forecasts, error = walk_forward_model_comparison(
+            frame, max_test=2, minimum_train=30
+        )
+        self.assertIsNone(error)
+        self.assertEqual(forecasts["fixture_id"].nunique(), 4)
+        self.assertTrue((summary["n_test"] == 4).all())
+        self.assertEqual(forecasts.groupby("model")["fixture_id"].nunique().nunique(), 1)
+
+        market_summary, market_forecasts, market_error = walk_forward_market_backtest(
+            frame, max_test=2, minimum_train=30
+        )
+        self.assertIsNone(market_error)
+        self.assertTrue((market_summary["n_test"] == 4).all())
+        self.assertTrue((market_forecasts.groupby("market")["fixture_id"].nunique() == 4).all())
 
     def test_reliability_table_has_one_vs_rest_rows(self):
         _, forecasts, _ = walk_forward_model_comparison(

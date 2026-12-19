@@ -59,6 +59,14 @@ class SchedulerTimezoneTests(unittest.TestCase):
 
 
 class HistoricalCatalogueSchedulerTests(unittest.TestCase):
+
+    def test_historical_backfill_is_blocked_without_explicit_authorization(self):
+        import os
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "false"}):
+            self.assertFalse(scheduler.historical_backfill_enabled())
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "true"}):
+            self.assertTrue(scheduler.historical_backfill_enabled())
+
     def test_full_catalogue_failure_fails_run_even_if_date_sync_succeeds(self):
         import os
         import pandas as pd
@@ -67,7 +75,7 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
         fixtures = pd.DataFrame([{
             "status": "NS", "home_id": 10, "away_id": 20, "date": "2026-12-14",
         }])
-        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "SYNC_DAYS_AHEAD": "0"}), \
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "true", "SYNC_DAYS_AHEAD": "0"}), \
              patch.object(scheduler, "_pipeline_today", return_value=date(2026, 12, 14)), \
              patch.object(scheduler, "sync_fixture_catalog", side_effect=RuntimeError("OpenFootball unavailable")), \
              patch.object(scheduler, "sync_date", return_value=2), \
@@ -95,7 +103,7 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
                 "datasets_missing": 1, "catalogue_fixture_rows": 125,
             }],
         }
-        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "SYNC_DAYS_AHEAD": "0"}), \
+        with patch.dict(os.environ, {"REFRESH_FULL_CATALOGUE": "true", "KFI_ALLOW_HISTORICAL_BACKFILL": "true", "SYNC_DAYS_AHEAD": "0"}), \
              patch.object(scheduler, "_pipeline_today", return_value=date(2026, 12, 14)), \
              patch.object(scheduler, "sync_fixture_catalog", return_value=125), \
              patch.object(scheduler, "get_last_catalog_report", return_value=catalogue), \
@@ -109,4 +117,38 @@ class HistoricalCatalogueSchedulerTests(unittest.TestCase):
         self.assertEqual(result["historical_catalogue"]["status"], "partial")
         self.assertEqual(result["historical_catalogue"]["fixtures_saved_or_merged"], 120)
         self.assertEqual(result["historical_catalogue"]["providers"][0]["datasets_missing"], 1)
+        self.assertEqual(
+            result["historical_catalogue"]["quality_summary"][0],
+            {
+                "provider": "openfootball",
+                "status": "partial",
+                "datasets_requested": 20,
+                "datasets_loaded": 19,
+                "datasets_missing": 1,
+                "datasets_download_failed": 0,
+                "datasets_parse_failed": 0,
+                "datasets_empty": 0,
+                "error_count": 0,
+                "fixtures_rejected": 0,
+                "dataset_representation_pct": 95.0,
+            },
+        )
         self.assertEqual(result["date_sync"]["days_attempted"], 1)
+
+    def test_catalogue_quality_summary_does_not_hide_download_or_parse_failures(self):
+        summary = scheduler.catalogue_quality_summary([{
+            "provider": "openfootball",
+            "status": "partial",
+            "datasets_requested": 10,
+            "datasets_loaded": 7,
+            "datasets_missing": 1,
+            "datasets_download_failed": 1,
+            "datasets_parse_failed": 1,
+            "datasets_empty": 0,
+            "error_count": 2,
+            "fixtures_rejected": 3,
+        }])
+        self.assertEqual(summary[0]["dataset_representation_pct"], 70.0)
+        self.assertEqual(summary[0]["datasets_download_failed"], 1)
+        self.assertEqual(summary[0]["datasets_parse_failed"], 1)
+        self.assertEqual(summary[0]["fixtures_rejected"], 3)

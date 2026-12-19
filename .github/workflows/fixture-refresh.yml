@@ -25,6 +25,7 @@ jobs:
       DEFAULT_TIMEZONE: Africa/Nairobi
       SYNC_DAYS_AHEAD: "3"
       REFRESH_FULL_CATALOGUE: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '15 2 * * *' }}
+      KFI_ALLOW_HISTORICAL_BACKFILL: ${{ github.event_name == 'workflow_dispatch' }}
       HISTORY_LAST_MATCHES: "8"
       MAX_TEAMS_PER_RUN: "20"
     steps:

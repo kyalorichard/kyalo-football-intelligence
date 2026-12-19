@@ -31,6 +31,8 @@ Configure these server-side environment variables:
 | `PESAPAL_IPN_ID` | Registered Pesapal IPN identifier |
 | `KFI_PLAN_PRICES_KES_JSON` | Server-controlled plan prices, for example JSON with starter, professional and vip integer amounts |
 | `KFI_PROVIDER_STALE_AFTER_HOURS` | Provider telemetry freshness threshold in hours; defaults to 36 and controls the Coverage page stale/fresh label |
+| `KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON` | Optional JSON object mapping source keys to freshness SLA hours, e.g. `{"openfootball":24,"football_data_org":12}` |
+| `KFI_SOURCE_QUOTAS_JSON` | Optional JSON object mapping source keys to operator-confirmed quota metadata; do not enter guessed provider limits |
 
 Never commit real credentials or place server secrets in `NEXT_PUBLIC_*` variables.
 
@@ -51,17 +53,22 @@ Configure:
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon/publishable key only |
 
-Set the API's `ALLOWED_ORIGINS` to the exact web origin. Configure Supabase Auth Site URL, redirect URLs and password-recovery redirect URLs to the deployed web domain.
+Set the API's `ALLOWED_ORIGINS` to the exact web origin, with no trailing slash. For the current production frontend use `https://football.richardkyalo.com` (not the API hostname). Configure Supabase Auth Site URL, redirect URLs and password-recovery redirect URLs to the deployed web domain.
+
+For a direct preflight check after redeploying the API:
+
+```bash
+curl -i -X OPTIONS "https://kyalo-football-intelligence-1.onrender.com/v1/account/requests" \
+  -H "Origin: https://football.richardkyalo.com" \
+  -H "Access-Control-Request-Method: GET" \
+  -H "Access-Control-Request-Headers: authorization,content-type"
+```
+
+The response should include `access-control-allow-origin: https://football.richardkyalo.com` and an allowed-methods header. If it does not, correct `ALLOWED_ORIGINS` in the Render API service and redeploy; do not add a wildcard when credentialed requests are enabled.
 
 ## Database migration order
 
-Apply every numbered SQL migration in `database/migrations/` in ascending order to the intended database, including:
-
-- The existing commercial, payment, administrator, marketing and support migrations.
-- `010_referral_reward_fulfilment.sql`.
-- `011_advertising_placements_and_events.sql`.
-
-Back up the database before applying migrations. Review migration output and verify the API `/ready` endpoint after migration. Do not run a migration against production until it has been reviewed and applied successfully in staging.
+Apply all 28 SQL migrations in `database/migrations/` in the exact ascending order listed in `docs/STAGING_DEPLOYMENT.md`. The sequence is now unique: 018–020 cover recovery and adjudication; 021–024 cover model registry governance, comparison evidence, ONNX artifact intake and serving-pointer metadata; 025 adds the approved AI team alias registry; 026 adds persistent coverage operations alert episodes; 027 adds indexed background-worker execution history. Never apply files by alphabetical guesswork or use the former duplicate-numbered filenames. Back up the database before applying migrations. Review migration output and verify the API `/ready` endpoint after migration. Confirm the persistent coverage operations alert table from migration 026 is present before enabling the staging coverage alert worker. Do not run a migration against production until it has been reviewed and applied successfully in staging.
 
 ## Payments release gate
 

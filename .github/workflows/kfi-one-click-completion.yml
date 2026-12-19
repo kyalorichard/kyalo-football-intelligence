@@ -1,0 +1,279 @@
+name: KFI one-click platform completion
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kfi-one-click-completion
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: Code quality, API tests and frontend build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install API test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r api/requirements-dev.txt
+      - name: Compile Python application and workers
+        run: python -m compileall -q api src
+      - name: Run API regression tests
+        env:
+          PYTHONPATH: api
+        run: pytest -q api/tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+      - name: Audit production frontend dependencies
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
+      - name: Lint and type-check frontend
+        working-directory: web
+        run: npm run lint
+      - name: Build frontend
+        working-directory: web
+        run: npm run build
+
+  production_read_only_audit:
+    name: Production read-only database audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KFI_ENVIRONMENT: production
+      KFI_AUDIT_ACKNOWLEDGE_READ_ONLY: "true"
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PAYMENTS_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit dependencies
+        run: pip install -r api/requirements.txt
+      - name: Run aggregate-only production audit
+        shell: bash
+        run: |
+          set -o pipefail
+          test -n "$DATABASE_URL"
+          PYTHONPATH=api:. python api/scripts/audit_production_readonly.py | tee production-readiness-audit.json
+      - name: Retain production readiness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-production-readiness-audit
+          path: production-readiness-audit.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  staging_smoke:
+    name: Deploy and smoke-test stateless staging services
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate non-production endpoints
+        env:
+          STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+          STAGING_DEPLOY_HOOK: ${{ secrets.KFI_STAGING_RENDER_DEPLOY_HOOK_URL }}
+          PREVIEW_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$STAGING_API_URL" == https://*.onrender.com ]] || { echo "Configure KFI_STAGING_API_URL with the staging Render hostname." >&2; exit 1; }
+          [[ "$STAGING_API_URL" != *"kyalo-football-intelligence-1.onrender.com"* ]] || { echo "Production API hostname rejected." >&2; exit 1; }
+          [[ "$STAGING_API_URL" != *"football.richardkyalo.com"* ]] || { echo "Production API hostname rejected." >&2; exit 1; }
+          [[ "$STAGING_DEPLOY_HOOK" == https://api.render.com/deploy/* ]] || { echo "Configure the staging-only Render deploy hook." >&2; exit 1; }
+          [[ "$PREVIEW_URL" == https://kyalo-football-intelligence-*.vercel.app ]] || { echo "Configure this project's non-production Vercel Preview URL." >&2; exit 1; }
+          [[ "$PREVIEW_URL" != *"football.richardkyalo.com"* ]] || { echo "Production frontend hostname rejected." >&2; exit 1; }
+      - name: Trigger staging API deployment
+        env:
+          STAGING_DEPLOY_HOOK: ${{ secrets.KFI_STAGING_RENDER_DEPLOY_HOOK_URL }}
+        run: curl --fail --silent --show-error --request POST "$STAGING_DEPLOY_HOOK"
+      - name: Verify staging API health
+        env:
+          STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 40); do
+            response="$(curl --silent --show-error --fail "$STAGING_API_URL/health" || true)"
+            if [[ -n "$response" ]] && python -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("status") == "ok" else 1)' "$response"; then
+              printf '%s\n' "$response" > staging-api-health.json
+              exit 0
+            fi
+            echo "Waiting for staging API health ($attempt/40)..."
+            sleep 15
+          done
+          echo "Staging API did not become healthy within 10 minutes." >&2
+          exit 1
+      - name: Verify Preview frontend and API CORS
+        env:
+          STAGING_API_URL: ${{ secrets.KFI_STAGING_API_URL }}
+          PREVIEW_URL: ${{ secrets.KFI_DEV_E2E_BASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location "$PREVIEW_URL" --output /dev/null
+          headers="$(curl --silent --show-error --dump-header - --output /dev/null --request OPTIONS "$STAGING_API_URL/health" --header "Origin: $PREVIEW_URL" --header "Access-Control-Request-Method: GET")"
+          printf '%s\n' "$headers"
+          printf '%s\n' "$headers" | grep -i -F "access-control-allow-origin: $PREVIEW_URL" >/dev/null
+      - name: Retain staging smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-staging-smoke-evidence
+          path: staging-api-health.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  worker_configuration:
+    name: Production worker configuration inventory (no execution)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      KFI_SUPABASE_URL: ${{ secrets.KFI_SUPABASE_URL }}
+      KFI_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.KFI_SUPABASE_SERVICE_ROLE_KEY }}
+      KFI_RESEND_API_KEY: ${{ secrets.KFI_RESEND_API_KEY }}
+      KFI_EMAIL_FROM: ${{ secrets.KFI_EMAIL_FROM }}
+      KFI_WEB_BASE_URL: ${{ vars.KFI_WEB_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile worker entry points
+        run: python -m compileall -q api/scripts
+      - name: Record worker configuration without exposing secrets
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          required = ["DATABASE_URL", "KFI_SUPABASE_URL", "KFI_SUPABASE_SERVICE_ROLE_KEY",
+                      "KFI_RESEND_API_KEY", "KFI_EMAIL_FROM", "KFI_WEB_BASE_URL"]
+          missing = [name for name in required if not os.getenv(name, "").strip()]
+          report = {
+              "environment": "production_configuration_inventory",
+              "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+              "status": "complete" if not missing else "attention_required",
+              "missing_configuration_names": missing,
+              "secret_values_exposed": False,
+              "workers_executed": False
+          }
+          with open("kfi-worker-readiness.json", "w", encoding="utf-8") as f:
+              json.dump(report, f, indent=2)
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Retain worker readiness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-worker-readiness
+          path: kfi-worker-readiness.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  final_completion_report:
+    name: Consolidate completion evidence
+    if: always()
+    needs: [quality, production_read_only_audit, staging_smoke, worker_configuration]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+      - name: Download phase evidence
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: completion-artifacts
+      - name: Build consolidated completion summary
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          PRODUCTION_AUDIT: ${{ needs.production_read_only_audit.result }}
+          STAGING_SMOKE: ${{ needs.staging_smoke.result }}
+          WORKERS: ${{ needs.worker_configuration.result }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path("completion-artifacts")
+          def read_report(filename):
+              matches = list(root.rglob(filename)) if root.exists() else []
+              if not matches:
+                  return None
+              try:
+                  return json.loads(matches[0].read_text(encoding="utf-8"))
+              except Exception as exc:
+                  return {"status": "unreadable", "error": str(exc)}
+          production = read_report("production-readiness-audit.json")
+          workers = read_report("kfi-worker-readiness.json")
+          outcomes = {
+              "code_quality_and_frontend": os.environ["QUALITY"],
+              "production_read_only_audit": os.environ["PRODUCTION_AUDIT"],
+              "staging_api_and_preview_smoke": os.environ["STAGING_SMOKE"],
+              "worker_configuration_inventory": os.environ["WORKERS"]
+          }
+          passed = (
+              all(v == "success" for v in outcomes.values())
+              and bool(production)
+              and production.get("overall_status") == "schema_complete_needs_operational_review"
+              and bool(workers)
+              and workers.get("status") == "complete"
+          )
+          report = {
+              "project": "Kyalo Football Intelligence",
+              "pipeline": "KFI one-click platform completion",
+              "architecture": {
+                  "supabase_projects": 1,
+                  "production_database": "existing Supabase project",
+                  "persistent_staging_database": False,
+                  "staging_database_tests": "not performed; use disposable local/CI databases for isolated integration tests",
+                  "staging_api_mode": "stateless health and frontend-preview smoke tests only",
+              },
+              "phase_outcomes": outcomes,
+              "evidence_status": {
+                  "production_database": production.get("overall_status") if production else "report_missing",
+                  "staging_api_preview": "passed" if os.environ["STAGING_SMOKE"] == "success" else "not_passed",
+                  "production_worker_configuration": workers.get("status") if workers else "report_missing",
+              },
+              "overall_status": "automated_checks_passed_pending_human_release_approval" if passed else "attention_required",
+              "production_deployment_performed": False,
+              "production_database_modified": False,
+              "live_payments_activated": False,
+              "production_model_traffic_activated": False,
+              "note": "This pipeline does not apply staging migrations or validate database-backed customer journeys, subscription flows, payment callbacks, or model candidate registration. Run the separate KFI isolated staging database bootstrap and other staging acceptance gates; this workflow is not proof of database acceptance."
+          }
+          with open("kfi-one-click-completion-summary.json", "w", encoding="utf-8") as f:
+              json.dump(report, f, indent=2)
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Retain consolidated completion package
+        uses: actions/upload-artifact@v4
+        with:
+          name: kfi-one-click-completion-package
+          path: |
+            kfi-one-click-completion-summary.json
+            completion-artifacts/
+          if-no-files-found: warn
+          retention-days: 30

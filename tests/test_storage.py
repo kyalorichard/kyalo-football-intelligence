@@ -1,3 +1,4 @@
+import ast
 import sys
 import tempfile
 import unittest
@@ -36,6 +37,70 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
             self.assertIn("football-data.org", saved.iloc[0]["data_sources"])
 
 
+    def test_storage_upgrades_legacy_fixture_key_and_reconciles_provider_refresh(self):
+        from kfi.identity import fixture_identity_key
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            canonical_key = fixture_identity_key(
+                "2026-12-13", "Arsenal", "Chelsea", "England", "Premier League"
+            )
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 101, "match_key": "legacy-date-team-key",
+                    "data_source": "openfootball", "date": "2026-12-13",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Arsenal", "away_team": "Chelsea",
+                    "status": "FT", "home_goals": 2, "away_goals": 1,
+                }])
+                save_fixtures([{
+                    "fixture_id": 202, "match_key": canonical_key,
+                    "identity_version": "kfi-identity-v1",
+                    "data_source": "football-data.org", "date": "2026-12-13T15:00:00Z",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Arsenal", "away_team": "Chelsea",
+                    "status": "NS", "home_goals": None, "away_goals": None,
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(int(saved.iloc[0]["fixture_id"]), 202)
+            self.assertEqual(saved.iloc[0]["match_key"], canonical_key)
+            self.assertEqual(saved.iloc[0]["status"], "FT")
+            self.assertEqual(int(saved.iloc[0]["home_goals"]), 2)
+            self.assertEqual(int(saved.iloc[0]["away_goals"]), 1)
+            self.assertIn("openfootball", saved.iloc[0]["data_sources"])
+            self.assertIn("football-data.org", saved.iloc[0]["data_sources"])
+
+    def test_storage_reconciles_legacy_rows_across_reviewed_team_aliases(self):
+        from kfi.identity import fixture_identity_key
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            canonical_key = fixture_identity_key(
+                "2026-12-13", "Man United", "Chelsea",
+                "England", "Premier League"
+            )
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 301, "match_key": "legacy-alias-key",
+                    "data_source": "openfootball", "date": "2026-12-13",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Manchester United FC", "away_team": "Chelsea FC",
+                    "status": "FT", "home_goals": 1, "away_goals": 0,
+                }])
+                save_fixtures([{
+                    "fixture_id": 302, "match_key": canonical_key,
+                    "identity_version": "kfi-identity-v1",
+                    "data_source": "football-data.org", "date": "2026-12-13T15:00:00Z",
+                    "country": "England", "league": "Premier League",
+                    "home_team": "Man United", "away_team": "Chelsea",
+                    "status": "NS", "home_goals": None, "away_goals": None,
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(int(saved.iloc[0]["fixture_id"]), 302)
+            self.assertEqual(saved.iloc[0]["status"], "FT")
+            self.assertEqual(int(saved.iloc[0]["home_goals"]), 1)
+            self.assertEqual(int(saved.iloc[0]["away_goals"]), 0)
+
     def test_empty_fixture_import_does_not_write(self):
         with patch("kfi.storage._write_table") as writer:
             self.assertEqual(save_fixtures([]), 0)
@@ -49,6 +114,40 @@ class FixtureStorageReconciliationTests(unittest.TestCase):
              patch('kfi.storage.time.sleep'):
             self.assertEqual(_save_fixture_rows_postgres(incoming), 1)
         self.assertEqual(writer.call_count, 2)
+
+    def test_storage_merge_preserves_source_provenance_from_both_providers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fixtures.csv"
+            with patch("kfi.storage.FIXTURES", target):
+                save_fixtures([{
+                    "fixture_id": 101, "match_key": "same-provenance",
+                    "data_source": "openfootball", "kickoff_precision": "date",
+                    "date": "2026-12-13", "home_team": "Home", "away_team": "Away",
+                    "_kfi_source_provenance": [{
+                        "provider_id": "openfootball", "source_id": "of-1",
+                        "source_payload_hash": "hash-a",
+                    }],
+                }])
+                save_fixtures([{
+                    "fixture_id": 202, "match_key": "same-provenance",
+                    "data_source": "football-data.org", "kickoff_precision": "datetime",
+                    "date": "2026-12-13T15:00:00Z", "home_team": "Home", "away_team": "Away",
+                    "_kfi_source_provenance": [{
+                        "provider_id": "football-data.org", "source_id": "fd-2",
+                        "source_payload_hash": "hash-b",
+                    }],
+                }])
+                saved = pd.read_csv(target)
+            self.assertEqual(len(saved), 1)
+            provenance = ast.literal_eval(saved.iloc[0]["_kfi_source_provenance"])
+            self.assertEqual(
+                {item["provider_id"] for item in provenance},
+                {"openfootball", "football-data.org"},
+            )
+            self.assertEqual(
+                {item["source_payload_hash"] for item in provenance},
+                {"hash-a", "hash-b"},
+            )
 
     def test_storage_merge_preserves_country_and_season_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -10,10 +10,17 @@ import json
 import os
 import sys
 from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 from psycopg.rows import dict_row
+
+SHARED_SRC = str(Path(__file__).resolve().parents[2] / "src")
+if SHARED_SRC not in sys.path:
+    sys.path.insert(0, SHARED_SRC)
+
+from kfi.operations import tracked_operation
 
 
 def _entity_keys(fixture: dict) -> tuple[set[str], set[str]]:
@@ -374,6 +381,19 @@ def process_pending_alerts(conn) -> int:
     return delivered
 
 
+@tracked_operation("match_alert_dispatch")
+def run_alert_cycle(conn) -> dict:
+    results = {
+        "pending_alerts_delivered": process_pending_alerts(conn),
+        "kickoff_reminders": process_kickoff_reminders(conn),
+        "match_status_notifications": process_match_statuses(conn),
+        "prediction_notifications": process_prediction_updates(conn),
+        "settlement_correction_notifications": process_settlement_corrections(conn),
+    }
+    results["records_processed"] = sum(results.values())
+    return results
+
+
 def main() -> int:
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
@@ -391,18 +411,8 @@ def main() -> int:
         if not schema or not all(schema.values()):
             print("Customer alert migrations are not fully applied; skipping this scheduled run.")
             return 0
-        pending_count = process_pending_alerts(conn)
-        kickoff_count = process_kickoff_reminders(conn)
-        status_count = process_match_statuses(conn)
-        prediction_count = process_prediction_updates(conn)
-        correction_count = process_settlement_corrections(conn)
-    print({
-        "pending_alerts_delivered": pending_count,
-        "kickoff_reminders": kickoff_count,
-        "match_status_notifications": status_count,
-        "prediction_notifications": prediction_count,
-        "settlement_correction_notifications": correction_count,
-    })
+        result = run_alert_cycle(conn)
+    print(result)
     return 0
 
 

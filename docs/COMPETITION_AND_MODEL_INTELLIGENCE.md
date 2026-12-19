@@ -41,3 +41,24 @@ This reduces bias from variants being evaluated on different fixture samples. It
 
 ## Walk-forward backtesting boundary
 Historical forecasts are reconstructed one fixture at a time using only completed matches from the same competition that pass the kickoff-precision-aware prior-fixture cutoff. Date-only and timezone-unknown same-day records are excluded from the training set for a target fixture. This is an expanding-window replay over the currently stored completed fixture catalogue, not a complete historical archive or evidence of performance outside that stored sample. Model variants are compared on the same eligible test fixtures.
+
+
+## Persisted champion/challenger and rolling monitoring
+
+KFI now stores each champion/challenger comparison in `kfi_model_comparisons` (migration 019). The comparison endpoint accepts two completed experiment IDs and verifies that market, holdout start/end, sample size, data snapshot hash and feature snapshot hash match. It then applies the shared Brier, log-loss and minimum-sample gates and stores the evidence and actor. A comparison is evidence only: it cannot approve or activate a model.
+
+The administrator model registry now exposes per-version lifecycle audit history. Approval and production transitions require a persisted passing comparison linked to the candidate experiment; a comparison from a different cohort is rejected.
+
+The rolling model monitor compares settled 1X2 forecasts in the latest window with the immediately preceding equal-length window, grouped by model version and competition. It reports accuracy, multiclass Brier score and mean maximum predicted probability, and raises descriptive review signals for large deterioration or shifts. Cohorts below the minimum sample threshold remain insufficient-sample. These signals do not establish statistical significance, trigger retraining, or change production forecasts.
+
+
+## Controlled registry rollback
+
+The super-admin rollback endpoint moves the current production registry version to retired and an approved target version to production in one database transaction. It requires a passing persisted matched-cohort comparison of the target against the current production version, a minimum comparison sample of 100, and passed calibration or an audited waiver. Both lifecycle changes receive registry audit records and one administrator audit event. If either transition fails, the transaction is not committed.
+
+This operation changes registry state only. It explicitly returns `serving_traffic_changed: false`; the live prediction engine and deployed artifacts are not switched by this endpoint. Serving rollback requires a separate artifact activation and deployment integration.
+
+
+## Immutable model artifact intake
+
+The API now supports super-admin staging of ONNX model artifacts against a completed, persisted experiment and the exact matching candidate/approved registry version. Uploads are limited to 20 MiB, SHA-256 is recomputed from the uploaded bytes, and the ONNX graph is checked server-side before the artifact and validation report are stored in PostgreSQL. Artifact listing exposes metadata and validation evidence without returning model bytes. Artifact rows are immutable at the database layer. The administrator Model Governance screen supports selecting and staging ONNX files and reviewing their integrity metadata. Staging writes an administrator and serving audit record, but **does not activate serving or alter forecast generation**. The current forecast engine remains the fallback while the ONNX feature/market adapter and explicit serving-pointer activation/rollback are implemented and tested.

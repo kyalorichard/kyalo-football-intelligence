@@ -1,11 +1,19 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import os
+import base64
 import hashlib
+import importlib.util
 import json
+import math
+import re
+import unicodedata
 import secrets
 import sys
 import uuid
@@ -13,7 +21,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,11 +53,56 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-app = FastAPI(title="Kyalo Football Intelligence API", version=settings.app_version)
+
+LOG = logging.getLogger("kfi.api.live_scores")
+
+
+async def _sportmonks_live_score_loop():
+    """Poll Sportmonks from the existing API process; no separate worker is needed."""
+    from kfi.ingest import sync_live_scores
+
+    interval = max(30, int(os.getenv("KFI_LIVE_POLL_SECONDS", "60")))
+    LOG.info("Sportmonks live-score polling enabled; interval=%s seconds", interval)
+    while True:
+        try:
+            report = await asyncio.to_thread(sync_live_scores)
+            LOG.info(
+                "Sportmonks sync completed: received=%s saved_or_merged=%s",
+                report.get("fixtures_received", 0),
+                report.get("fixtures_saved_or_merged", 0),
+            )
+        except Exception:
+            LOG.exception("Sportmonks live-score sync failed; retrying after interval")
+        await asyncio.sleep(interval)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Start live polling inside the existing API service when a token is configured."""
+    task = None
+    if os.getenv("SPORTMONKS_API_TOKEN", "").strip():
+        task = asyncio.create_task(_sportmonks_live_score_loop())
+    else:
+        LOG.warning("Sportmonks live-score polling is disabled: SPORTMONKS_API_TOKEN is not set")
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+app = FastAPI(title="Kyalo Football Intelligence API", version=settings.app_version, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.allowed_origins.split(",") if origin.strip()],
+    # Permit only this project's HTTPS Vercel preview deployments in addition
+    # to the explicitly configured production/local origins.
+    allow_origin_regex=r"^https://kyalo-football-intelligence-[a-z0-9-]+\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "apikey"],
@@ -104,7 +157,7 @@ PUBLIC_MATCH_PREDICTION_FIELDS = (
     "model_status", "model_family", "dixon_coles_rho", "calibration_status",
     "training_cutoff", "history_n", "home_team", "away_team", "competition",
     "fixture_date", "p_home", "p_draw", "p_away", "p_over_2_5", "p_btts_yes",
-    "probability_uncertainty", "prediction_1x2",
+    "probability_uncertainty", "prediction_1x2", "team_strength_evidence",
 )
 
 
@@ -148,7 +201,27 @@ def public_prediction_summary(payload: dict) -> dict:
 
 def public_match_prediction(payload: dict) -> dict:
     """Project a ledger record onto the public match-detail allowlist."""
-    return {key: payload[key] for key in PUBLIC_MATCH_PREDICTION_FIELDS if key in payload}
+    result = {key: payload[key] for key in PUBLIC_MATCH_PREDICTION_FIELDS
+              if key in payload and key != "team_strength_evidence"}
+    quality = payload.get("evidence_quality")
+    snapshot = quality.get("feature_snapshot") if isinstance(quality, dict) else None
+    if isinstance(snapshot, dict):
+        values = snapshot.get("values")
+        if snapshot.get("status") == "available" and isinstance(values, dict):
+            allowed = ("home_elo", "away_elo", "elo_difference",
+                       "home_form_points_per_match_last5", "away_form_points_per_match_last5",
+                       "home_team_matches", "away_team_matches", "home_goals_for_avg",
+                       "home_goals_against_avg", "away_goals_for_avg", "away_goals_against_avg")
+            refs = snapshot.get("source_refs")
+            result["team_strength_evidence"] = {
+                "status": "available", "feature_set_version": snapshot.get("feature_set_version"),
+                "snapshot_hash": snapshot.get("snapshot_hash"), "as_of": snapshot.get("as_of"),
+                "source_count": len(refs) if isinstance(refs, list) else 0,
+                "values": {key: values[key] for key in allowed if key in values},
+            }
+        else:
+            result["team_strength_evidence"] = {"status": "unavailable"}
+    return result
 
 
 def db_connection():
@@ -256,6 +329,7 @@ def fixtures(
     date_to: date | None = Query(default=None),
     competition: str | None = Query(default=None, max_length=120),
     country: str | None = Query(default=None, max_length=100),
+    season: str | None = Query(default=None, max_length=20),
     status: str | None = Query(default=None, max_length=20),
     q: str | None = Query(default=None, max_length=100),
     conn=Depends(db_connection),
@@ -281,14 +355,16 @@ def fixtures(
         AND COALESCE(payload->>'date', payload->>'fixture_date', '') <= %s
         AND (%s::text IS NULL OR COALESCE(payload->>'league', payload->>'competition', '') ILIKE %s)
         AND (%s::text IS NULL OR COALESCE(payload->>'country', '') ILIKE %s)
+        AND (%s::text IS NULL OR COALESCE(payload->>'season', '') ILIKE %s)
         AND (%s::text IS NULL OR UPPER(COALESCE(payload->>'status', '')) = ANY(%s))
         AND (%s::text IS NULL OR
              COALESCE(payload->>'home_team', '') ILIKE %s OR
              COALESCE(payload->>'away_team', '') ILIKE %s)
     """
+    season_pattern = f"%{season.strip()}%" if season and season.strip() else None
     params = (start_date, end_date, competition_pattern, competition_pattern,
-              country_pattern, country_pattern, status_value, status_values,
-              pattern, pattern, pattern)
+              country_pattern, country_pattern, season_pattern, season_pattern,
+              status_value, status_values, pattern, pattern, pattern)
     count_row = conn.execute(f"SELECT COUNT(*) AS total FROM kfi_fixtures WHERE {where}", params).fetchone()
     rows = conn.execute(
         f"""SELECT payload FROM kfi_fixtures WHERE {where}
@@ -314,15 +390,21 @@ def fixtures(
 def competitions(conn=Depends(db_connection)):
     """Return competition and country facets represented in the stored catalogue."""
     rows = conn.execute(
-        """SELECT DISTINCT
+        """SELECT
                COALESCE(NULLIF(payload->>'league', ''), NULLIF(payload->>'competition', '')) AS competition,
-               NULLIF(payload->>'country', '') AS country
+               NULLIF(payload->>'country', '') AS country,
+               ARRAY_AGG(DISTINCT NULLIF(payload->>'season', ''))
+                   FILTER (WHERE NULLIF(payload->>'season', '') IS NOT NULL) AS seasons
            FROM kfi_fixtures
            WHERE COALESCE(payload->>'league', payload->>'competition', '') <> ''
+           GROUP BY 1, 2
            ORDER BY competition, country"""
     ).fetchall()
-    return {"items": [{"competition": row["competition"], "country": row["country"]}
-                      for row in rows]}
+    return {"items": [
+        {"competition": row["competition"], "country": row["country"],
+         "seasons": sorted(row.get("seasons") or [])}
+        for row in rows
+    ]}
 
 
 def _expected_openfootball_catalogue() -> tuple[list[dict], str | None]:
@@ -435,8 +517,7 @@ def coverage(conn=Depends(db_connection)):
                       COUNT(*) FILTER (WHERE status = 'failed') AS failed_runs,
                       MAX(finished_at) AS last_finished_at,
                       (ARRAY_AGG(status ORDER BY finished_at DESC))[1] AS latest_status,
-                      (ARRAY_AGG(error_summary ORDER BY finished_at DESC)
-                         FILTER (WHERE error_summary IS NOT NULL))[1] AS latest_error,
+                      (ARRAY_AGG(error_summary ORDER BY finished_at DESC))[1] AS latest_error,
                       (ARRAY_AGG(details ORDER BY finished_at DESC))[1] AS latest_details
                FROM kfi_provider_runs
                GROUP BY provider ORDER BY provider"""
@@ -484,7 +565,31 @@ def coverage(conn=Depends(db_connection)):
            )) AS source_rows(source)
            GROUP BY source ORDER BY fixtures DESC, source"""
     ).fetchall()
-    stale_after_hours = max(1.0, float(os.getenv("KFI_PROVIDER_STALE_AFTER_HOURS", "36")))
+    reconciliation_quality = conn.execute(
+        """SELECT COUNT(*) AS fixtures,
+                  COUNT(*) FILTER (WHERE payload->>'reconciliation_status' = 'score_conflict') AS score_conflicts,
+                  COUNT(*) FILTER (WHERE payload->>'reconciliation_status' = 'reconciled') AS reconciled_multi_source,
+                  COUNT(*) FILTER (WHERE cardinality(string_to_array(
+                    COALESCE(NULLIF(payload->>'data_sources', ''),
+                             NULLIF(payload->>'data_source', ''), ''), ';'
+                  )) > 1) AS multi_source_fixtures
+           FROM kfi_fixtures"""
+    ).fetchone()
+    try:
+        stale_after_hours = float(os.getenv("KFI_PROVIDER_STALE_AFTER_HOURS", "36"))
+        if not math.isfinite(stale_after_hours) or stale_after_hours <= 0:
+            stale_after_hours = 36.0
+    except (TypeError, ValueError, OverflowError):
+        stale_after_hours = 36.0
+    try:
+        from kfi.ai_intelligence import source_registry
+        source_slas = {
+            str(item.get("key", "")).strip().lower(): item.get("freshness_sla_hours")
+            for item in source_registry()
+            if item.get("freshness_sla_hours") is not None
+        }
+    except Exception:
+        source_slas = {}
     now_utc = datetime.now(timezone.utc)
     provider_health = []
     for row in provider_rows:
@@ -492,16 +597,51 @@ def coverage(conn=Depends(db_connection)):
         if last_finished and last_finished.tzinfo is None:
             last_finished = last_finished.replace(tzinfo=timezone.utc)
         age_hours = ((now_utc - last_finished).total_seconds() / 3600) if last_finished else None
+        provider_key = str(row["provider"] or "").strip().lower()
+        provider_key = {
+            "football-data.org": "football_data_org",
+            "api-football": "api_football",
+        }.get(provider_key, provider_key.replace("-", "_").replace(".", "_"))
+        provider_sla = source_slas.get(provider_key, stale_after_hours)
+        try:
+            provider_sla = float(provider_sla)
+            if not math.isfinite(provider_sla) or provider_sla <= 0:
+                provider_sla = stale_after_hours
+        except (TypeError, ValueError, OverflowError):
+            provider_sla = stale_after_hours
+        latest_status = row["latest_status"]
+        freshness_status = (
+            "unknown" if age_hours is None
+            else "stale" if age_hours > provider_sla
+            else "fresh"
+        )
+        alert_reasons = []
+        if latest_status == "failed":
+            alert_reasons.append("latest_run_failed")
+        elif latest_status == "partial":
+            alert_reasons.append("latest_run_partial")
+        if freshness_status == "stale":
+            alert_reasons.append("provider_data_stale")
+        alert_status = (
+            "critical" if "latest_run_failed" in alert_reasons
+            else "warning" if alert_reasons
+            else "healthy" if freshness_status == "fresh" and latest_status == "success"
+            else "unknown"
+        )
         provider_health.append({
             "provider": row["provider"], "runs": int(row["runs"]),
             "successful_runs": int(row["successful_runs"]),
             "partial_runs": int(row["partial_runs"]), "failed_runs": int(row["failed_runs"]),
             "last_finished_at": last_finished.isoformat() if last_finished else None,
-            "latest_status": row["latest_status"], "latest_error": row["latest_error"],
+            "latest_status": latest_status, "latest_error": row["latest_error"],
             "age_hours": round(age_hours, 1) if age_hours is not None else None,
-            "freshness_status": ("unknown" if age_hours is None else
-                                 "stale" if age_hours > stale_after_hours else "fresh"),
+            "freshness_sla_hours": provider_sla,
+            "freshness_status": freshness_status,
+            "alert_status": alert_status,
+            "alert_reasons": alert_reasons,
         })
+    from kfi.completeness import build_historical_completeness
+    historical_completeness = build_historical_completeness(catalogue_coverage)
     return {
         "summary": {
             "fixtures": int(summary["fixtures"] or 0),
@@ -535,6 +675,17 @@ def coverage(conn=Depends(db_connection)):
         "catalogue_configuration_status": "invalid" if catalogue_configuration_error else "valid",
         "catalogue_configuration_error": catalogue_configuration_error,
         "catalogue_coverage": catalogue_coverage,
+        "historical_completeness": historical_completeness,
+        "reconciliation_quality": {
+            "fixtures": int(reconciliation_quality["fixtures"] or 0),
+            "multi_source_fixtures": int(reconciliation_quality["multi_source_fixtures"] or 0),
+            "reconciled_multi_source": int(reconciliation_quality["reconciled_multi_source"] or 0),
+            "score_conflicts": int(reconciliation_quality["score_conflicts"] or 0),
+            "conflict_rate_pct": round(
+                100 * int(reconciliation_quality["score_conflicts"] or 0)
+                / int(reconciliation_quality["multi_source_fixtures"] or 1), 2
+            ) if int(reconciliation_quality["multi_source_fixtures"] or 0) else None,
+        },
         "catalogue_status_counts": {
             status: sum(1 for item in catalogue_coverage if item["status"] == status)
             for status in ("loaded", "missing", "empty", "download_failed", "parse_failed",
@@ -1049,10 +1200,10 @@ def prediction_backtest(
         evaluation = getattr(evaluation, "default", "walk_forward")
     if not isinstance(holdout_season, (str, type(None))):
         holdout_season = getattr(holdout_season, "default", None)
-    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward"}:
+    if evaluation not in {"walk_forward", "season_holdout", "market_walk_forward", "market_specialist_walk_forward", "market_expanding", "market_season_holdout", "market_calibrated_holdout"}:
         raise HTTPException(
             status_code=422,
-            detail="evaluation must be walk_forward, season_holdout or market_walk_forward."
+            detail="evaluation must be walk_forward, season_holdout, market_walk_forward, market_specialist_walk_forward, market_expanding, market_season_holdout or market_calibrated_holdout."
         )
     rows = conn.execute(
         """SELECT payload FROM kfi_fixtures
@@ -1096,10 +1247,107 @@ def prediction_backtest(
             paired_model_comparison, walk_forward_model_comparison,
             season_holdout_backtest, walk_forward_market_backtest,
         )
+        from src.kfi.ai_intelligence import (
+            evaluate_market_walk_forward, evaluate_market_season_holdout,
+            evaluate_market_three_way_calibration,
+        )
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="Backtesting engine dependencies are not installed.") from exc
 
     frame = pd.DataFrame(usable)
+    if evaluation == "market_calibrated_holdout":
+        research = evaluate_market_three_way_calibration(
+            frame,
+            minimum_train_rows=max(20, minimum_train),
+            minimum_calibration_rows=max(20, minimum_train),
+            minimum_test_rows=max(2, min(max_test, 40)),
+        )
+        return {
+            **research,
+            "available": research.get("status") == "research_only",
+            "evaluation": evaluation,
+            "research_evaluation": research.get("evaluation"),
+            "message": research.get("note") or research.get("reason") or research.get("status", "No eligible calibration evaluation."),
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+        }
+
+    if evaluation in {"market_expanding", "market_season_holdout"}:
+        if evaluation == "market_expanding":
+            research = evaluate_market_walk_forward(
+                frame,
+                minimum_train_rows=max(20, minimum_train),
+                test_window=max(2, max_test),
+                step_size=max(1, max_test),
+                max_folds=3,
+            )
+        else:
+            research = evaluate_market_season_holdout(
+                frame,
+                minimum_train_rows=max(20, minimum_train),
+                minimum_test_rows=max(2, min(max_test, 20)),
+            )
+        valid_folds = [
+            fold for fold in research.get("folds", [])
+            if fold.get("status") == "research_only"
+        ]
+        return {
+            "available": bool(valid_folds),
+            "evaluation": evaluation,
+            "message": research.get("note") or research.get("status", "No eligible research folds."),
+            "status": research.get("status"),
+            "promotion_eligible": False,
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+            "fold_count": len(valid_folds),
+            "folds": research.get("folds", []),
+        }
+
+    if evaluation == "market_specialist_walk_forward":
+        from src.kfi.market_evaluation import walk_forward_specialist_market_backtest
+        market_summary, market_forecasts, message = walk_forward_specialist_market_backtest(
+            frame, max_test=max_test, minimum_train=minimum_train,
+            minimum_evaluation_n=100,
+        )
+        if market_summary.empty or market_forecasts.empty:
+            return {
+                "available": False, "evaluation": evaluation,
+                "message": message or "No specialist market forecasts had sufficient prior same-competition history.",
+                "completed_catalogue_rows": len(completed),
+                "usable_completed_fixtures": len(usable),
+                "competition_filter": competition, "max_test": max_test,
+                "minimum_train": minimum_train, "specialist_markets": [], "sample_forecasts": [],
+            }
+        sample = market_forecasts.head(60).copy()
+        sample["date"] = sample["date"].astype(str)
+        # Mixed market types have intentionally sparse columns; replace NaN
+        # with JSON null before the FastAPI response encoder sees the records.
+        market_summary_records = (
+            market_summary.astype(object).where(pd.notna(market_summary), None)
+            .to_dict(orient="records")
+        )
+        sample_forecast_records = (
+            sample.astype(object).where(pd.notna(sample), None)
+            .to_dict(orient="records")
+        )
+        return {
+            "available": True, "evaluation": evaluation,
+            "message": (
+                "Research-only specialist market evaluation. Each forecast uses only earlier "
+                "completed matches in the same competition. The 100-observation gate is an "
+                "evidence threshold, not a calibration or production approval."
+            ),
+            "completed_catalogue_rows": len(completed),
+            "usable_completed_fixtures": len(usable),
+            "competition_filter": competition,
+            "minimum_train": minimum_train, "max_test": max_test,
+            "specialist_markets": market_summary_records,
+            "sample_forecasts": sample_forecast_records,
+            "promotion_eligible": False,
+        }
+
     if evaluation == "market_walk_forward":
         market_summary, market_forecasts, message = walk_forward_market_backtest(
             frame, max_test=max_test, minimum_train=minimum_train
@@ -1224,6 +1472,18 @@ def prediction_backtest(
         "comparison_note": "Paired model metrics use only the exact intersection of fixtures evaluated by every compared model. Results are descriptive and are not a significance test.",
     }
 
+
+
+class FixtureAdjudicationRequest(BaseModel):
+    fixture_id: str
+    result_status: str = "FT"
+    home_goals: int
+    away_goals: int
+    rationale: str
+
+
+class FixtureAdjudicationWithdrawal(BaseModel):
+    rationale: str
 
 
 class AdminSubscriptionUpdate(BaseModel):
@@ -1687,7 +1947,8 @@ def admin_summary(admin: UserContext = Depends(require_admin), conn=Depends(db_c
              (SELECT COUNT(*) FROM kfi_subscriptions) AS subscription_records,
              (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'paid') AS paid_orders,
              (SELECT COALESCE(SUM(amount_minor), 0) FROM kfi_payment_orders
-                WHERE status = 'paid' AND paid_at >= date_trunc('month', NOW())) AS paid_revenue_month_minor,
+                WHERE status = 'paid' AND currency = 'KES'
+                  AND paid_at >= date_trunc('month', NOW())) AS paid_revenue_month_minor,
              (SELECT COUNT(*) FROM kfi_payment_orders WHERE status = 'pending') AS pending_payments,
              (SELECT COUNT(*) FROM kfi_ad_campaigns WHERE status = 'active'
                 AND (starts_at IS NULL OR starts_at <= NOW())
@@ -1762,6 +2023,607 @@ def admin_football_integrity(
     return checks
 
 
+
+
+@app.get("/v1/matches/{fixture_id}/intelligence")
+def public_match_intelligence(fixture_id: str, conn=Depends(db_connection)):
+    """Return stored, source-linked AI context for the named fixture.
+
+    This endpoint never calls an LLM at request time. It exposes only events
+    already extracted from explicitly allowlisted feeds, and only when the
+    extracted team matches one of the fixture participants.
+    """
+    from urllib.parse import urlparse
+
+    fixture_row = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id'=%s
+           ORDER BY updated_at DESC LIMIT 1""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture_row:
+        raise HTTPException(status_code=404, detail="Fixture not found.")
+    fixture = fixture_row["payload"]
+    team_names = {
+        str(fixture.get("home_team") or "").strip().casefold(),
+        str(fixture.get("away_team") or "").strip().casefold(),
+    } - {""}
+    table = conn.execute(
+        "SELECT to_regclass('public.kfi_ai_events') IS NOT NULL AS available"
+    ).fetchone()
+    if not table or not table["available"]:
+        return {
+            "fixture_id": fixture_id, "status": "not_configured",
+            "items": [], "count": 0,
+            "note": "No persisted source-linked AI event store is available.",
+        }
+    rows = conn.execute(
+        """SELECT payload FROM kfi_ai_events
+           ORDER BY updated_at DESC LIMIT 300"""
+    ).fetchall()
+    items = []
+    for row in rows:
+        event = row["payload"] or {}
+        if event.get("entity_resolution_status") not in {None, "exact_name_match"}:
+            continue
+        team = str(event.get("team") or "").strip()
+        if not team or team.casefold() not in team_names:
+            continue
+        source_url = str(event.get("source_url") or "").strip()
+        parsed = urlsplit(source_url)
+        try:
+            safe_port = parsed.port in (None, 443)
+        except ValueError:
+            safe_port = False
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or not safe_port:
+            source_url = None
+        evidence = str(event.get("evidence") or "").strip()
+        if not evidence:
+            continue
+        items.append({
+            "event_type": event.get("event_type"),
+            "team": team,
+            "person": event.get("person"),
+            "effective_date": event.get("effective_date"),
+            "evidence": evidence[:600],
+            "source_url": source_url,
+            "confidence": event.get("confidence"),
+            "published_at_source": event.get("published_at_source"),
+            "published_at_utc": event.get("published_at_utc"),
+            "retrieved_at_utc": event.get("retrieved_at_utc"),
+            "extracted_at_utc": event.get("extracted_at_utc"),
+            "evidence_key": event.get("evidence_key"),
+            "status": "source_linked_extracted_context",
+        })
+        if len(items) >= 10:
+            break
+    return {
+        "fixture_id": fixture_id,
+        "status": "available" if items else "no_matching_evidence",
+        "items": items, "count": len(items),
+        "note": "Extracted context is not an independently verified injury or team-news report and is not used to generate the statistical forecast.",
+    }
+
+
+@app.get("/v1/admin/ai-intelligence")
+def admin_ai_intelligence(
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Read-only AI configuration, source registry and persisted research diagnostics."""
+    from kfi.ai_intelligence import GPT_PROMPT_VERSION, source_registry
+    sources = source_registry()
+    table_names = ("kfi_ai_news_evidence", "kfi_ai_events", "kfi_ml_experiment_runs")
+    table_state = {}
+    for table in table_names:
+        exists = conn.execute("SELECT to_regclass(%s) IS NOT NULL AS available", (f"public.{table}",)).fetchone()
+        table_state[table] = bool(exists["available"])
+    counts = {}
+    for table, key in (
+        ("kfi_ai_news_evidence", "news_evidence_records"),
+        ("kfi_ai_events", "news_event_records"),
+        ("kfi_ml_experiment_runs", "model_experiment_runs"),
+    ):
+        counts[key] = int(conn.execute(
+            f"SELECT COUNT(*) AS total FROM {table}"
+        ).fetchone()["total"]) if table_state[table] else 0
+    latest_model_run = None
+    if table_state["kfi_ml_experiment_runs"]:
+        row = conn.execute(
+            "SELECT payload FROM kfi_ml_experiment_runs ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        latest_model_run = row["payload"] if row else None
+
+    news_observability = {
+        "extraction_succeeded": 0, "extraction_failed": 0,
+        "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+        "average_latency_ms": None, "events_total": 0,
+        "events_with_source_evidence": 0, "source_link_coverage_pct": None,
+        "exact_entity_matches": 0, "ambiguous_entities": 0, "entities_needing_review": 0,
+    }
+    if table_state["kfi_ai_news_evidence"]:
+        usage_row = conn.execute(
+            """SELECT
+                 COUNT(*) FILTER (WHERE payload->>'extraction_status' = 'ok') AS extraction_succeeded,
+                 COUNT(*) FILTER (WHERE payload->>'extraction_status' IN ('unavailable','invalid_response')) AS extraction_failed,
+                 COALESCE(SUM(CASE WHEN jsonb_typeof(payload->'extraction_usage'->'input_tokens') = 'number'
+                                   THEN (payload->'extraction_usage'->>'input_tokens')::BIGINT ELSE 0 END),0) AS input_tokens,
+                 COALESCE(SUM(CASE WHEN jsonb_typeof(payload->'extraction_usage'->'output_tokens') = 'number'
+                                   THEN (payload->'extraction_usage'->>'output_tokens')::BIGINT ELSE 0 END),0) AS output_tokens,
+                 COALESCE(SUM(CASE WHEN jsonb_typeof(payload->'extraction_usage'->'total_tokens') = 'number'
+                                   THEN (payload->'extraction_usage'->>'total_tokens')::BIGINT ELSE 0 END),0) AS total_tokens,
+                 AVG(CASE WHEN jsonb_typeof(payload->'extraction_latency_ms') = 'number'
+                          THEN (payload->>'extraction_latency_ms')::NUMERIC ELSE NULL END) AS average_latency_ms
+               FROM kfi_ai_news_evidence"""
+        ).fetchone()
+        news_observability.update(dict(usage_row or {}))
+    if table_state["kfi_ai_events"]:
+        event_row = conn.execute(
+            """SELECT COUNT(*) AS events_total,
+                      COUNT(*) FILTER (WHERE payload->>'source_url' LIKE 'https://%'
+                                         AND NULLIF(payload->>'evidence_key','') IS NOT NULL) AS events_with_source_evidence,
+                      COUNT(*) FILTER (WHERE payload->>'entity_resolution_status' = 'exact_name_match') AS exact_entity_matches,
+                      COUNT(*) FILTER (WHERE payload->>'entity_resolution_status' = 'ambiguous') AS ambiguous_entities,
+                      COUNT(*) FILTER (WHERE payload->>'entity_resolution_status' = 'needs_review') AS entities_needing_review
+               FROM kfi_ai_events"""
+        ).fetchone()
+        news_observability.update(dict(event_row or {}))
+        total_events = int(news_observability.get("events_total") or 0)
+        linked_events = int(news_observability.get("events_with_source_evidence") or 0)
+        news_observability["source_link_coverage_pct"] = (
+            round(100 * linked_events / total_events, 1) if total_events else None
+        )
+    try:
+        max_extractions_per_run = int(os.getenv("KFI_GPT_MAX_EXTRACTIONS_PER_RUN", "10"))
+    except (TypeError, ValueError):
+        max_extractions_per_run = 10
+    max_extractions_per_run = min(20, max(1, max_extractions_per_run))
+    return {
+        "status": "configured" if any(item["enabled"] for item in sources) else "not_configured",
+        "openai": {
+            "configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
+            "model": os.getenv("KFI_OPENAI_MODEL", "gpt-4.1-mini"),
+            "prompt_version": GPT_PROMPT_VERSION,
+            "role": "evidence-bounded enrichment; never the statistical prediction engine",
+        },
+        "experimental_models": [
+            {"key": "hist_gradient_1x2", "status": "research_only",
+             "promotion_eligible": False, "features": 10, "validation": "chronological holdout"},
+            {"key": "hist_gradient_markets", "markets": ["1X2", "Over 2.5", "BTTS Yes"],
+             "status": "research_only", "promotion_eligible": False,
+             "validation": "shared chronological 80/20 holdout"},
+        ],
+        "sources": sources,
+        "persistence": {"tables": table_state, **counts},
+        "news_observability": news_observability,
+        "latest_model_run": latest_model_run,
+        "automation": {
+            "news_enrichment_enabled": os.getenv("KFI_NEWS_ENRICHMENT_ENABLED", "").strip().lower() in {"1", "true", "yes"},
+            "ml_research_enabled": os.getenv("KFI_ML_RESEARCH_ENABLED", "").strip().lower() in {"1", "true", "yes"},
+            "feed_urls_configured": bool(os.getenv("KFI_NEWS_FEED_URLS", "").strip()),
+            "allowed_hosts_configured": bool(os.getenv("KFI_NEWS_ALLOWED_HOSTS", "").strip()),
+            "max_extractions_per_run": max_extractions_per_run,
+        },
+        "production_fallback": "kfi-poisson-elo-dc-v2-venue",
+        "note": "Read-only diagnostics. AI jobs run only when explicitly enabled in server-side settings. No model is promoted automatically.",
+    }
+
+def _normalise_ai_team_alias(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return " ".join("".join(char if char.isalnum() else " " for char in normalized).split())
+
+
+@app.get("/v1/admin/ai-intelligence/entities")
+def admin_ai_entity_review(
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Read-only queue of AI-extracted team names that require human identity review."""
+    exists = conn.execute(
+        "SELECT to_regclass(%s) IS NOT NULL AS available", ("public.kfi_ai_events",)
+    ).fetchone()
+    if not exists or not exists["available"]:
+        return {"configured": False, "count": 0, "items": []}
+    rows = conn.execute(
+        """SELECT payload FROM kfi_ai_events
+           WHERE payload->>'entity_resolution_status' IN ('ambiguous','needs_review')
+           ORDER BY created_at DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    items = []
+    for row in rows:
+        event = row["payload"] or {}
+        source_url = event.get("source_url")
+        parsed = urlsplit(str(source_url or ""))
+        try:
+            safe_port = parsed.port in (None, 443)
+        except ValueError:
+            safe_port = False
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+                or parsed.password or not safe_port):
+            source_url = None
+        items.append({
+            "event_type": event.get("event_type"),
+            "team": event.get("team"),
+            "person": event.get("person"),
+            "entity_resolution_status": event.get("entity_resolution_status"),
+            "evidence": event.get("evidence"),
+            "source_url": source_url,
+            "evidence_key": event.get("evidence_key"),
+            "published_at_utc": event.get("published_at_utc"),
+            "retrieved_at_utc": event.get("retrieved_at_utc"),
+            "extracted_at_utc": event.get("extracted_at_utc"),
+        })
+    canonical_rows = conn.execute(
+        """SELECT DISTINCT team_name, identity_key FROM (
+             SELECT payload->>'home_team' AS team_name,
+                    NULLIF(payload->>'home_identity_key','') AS identity_key
+             FROM kfi_fixtures
+             UNION ALL
+             SELECT payload->>'away_team' AS team_name,
+                    NULLIF(payload->>'away_identity_key','') AS identity_key
+             FROM kfi_fixtures
+           ) teams
+           WHERE NULLIF(team_name,'') IS NOT NULL AND identity_key IS NOT NULL
+           ORDER BY team_name LIMIT 1000"""
+    ).fetchall()
+    canonical_teams = [
+        {"team_name": row["team_name"], "team_identity_key": row["identity_key"]}
+        for row in canonical_rows
+    ]
+    return {"configured": True, "count": len(items), "items": items,
+            "canonical_teams": canonical_teams}
+
+
+@app.post("/v1/admin/ai-intelligence/team-aliases", status_code=201)
+def admin_create_ai_team_alias(
+    request: AITeamAliasCreate,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Create an audited alias mapping and resolve existing matching evidence rows."""
+    alias_name = request.alias_name.strip()
+    identity_key = request.team_identity_key.strip()
+    alias_key = _normalise_ai_team_alias(alias_name)
+    if not alias_key or len(alias_name) > 120 or not identity_key or len(identity_key) > 160:
+        raise HTTPException(status_code=422, detail="Alias and canonical identity key are required and must be within their length limits.")
+    registry = conn.execute(
+        "SELECT to_regclass(%s) IS NOT NULL AS available", ("public.kfi_ai_team_aliases",)
+    ).fetchone()
+    if not registry or not registry["available"]:
+        raise HTTPException(status_code=503, detail="Apply database migration 025 before creating AI team aliases.")
+
+    canonical_rows = conn.execute(
+        """SELECT DISTINCT team_name FROM (
+             SELECT payload->>'home_team' AS team_name,
+                    NULLIF(payload->>'home_identity_key','') AS identity_key
+             FROM kfi_fixtures
+             UNION ALL
+             SELECT payload->>'away_team' AS team_name,
+                    NULLIF(payload->>'away_identity_key','') AS identity_key
+             FROM kfi_fixtures
+           ) teams
+           WHERE identity_key=%s AND NULLIF(team_name,'') IS NOT NULL""",
+        (identity_key,),
+    ).fetchall()
+    canonical_names = sorted({str(row["team_name"]).strip() for row in canonical_rows if row["team_name"]})
+    if not canonical_names:
+        raise HTTPException(status_code=404, detail="Canonical team identity was not found in the fixture catalogue.")
+    if len(canonical_names) != 1:
+        raise HTTPException(status_code=409, detail="Canonical identity maps to multiple team names; resolve the fixture identity conflict first.")
+    canonical_name = canonical_names[0]
+    canonical_key = _normalise_ai_team_alias(canonical_name)
+    if alias_key == canonical_key:
+        raise HTTPException(status_code=422, detail="Alias already matches the canonical team name.")
+
+    all_team_rows = conn.execute(
+        """SELECT DISTINCT team_name, identity_key FROM (
+             SELECT payload->>'home_team' AS team_name,
+                    NULLIF(payload->>'home_identity_key','') AS identity_key
+             FROM kfi_fixtures
+             UNION ALL
+             SELECT payload->>'away_team' AS team_name,
+                    NULLIF(payload->>'away_identity_key','') AS identity_key
+             FROM kfi_fixtures
+           ) teams
+           WHERE NULLIF(team_name,'') IS NOT NULL AND identity_key IS NOT NULL"""
+    ).fetchall()
+    conflicts = [
+        row for row in all_team_rows
+        if _normalise_ai_team_alias(str(row["team_name"])) == alias_key
+        and str(row["identity_key"]) != identity_key
+    ]
+    if conflicts:
+        raise HTTPException(status_code=409, detail="This alias is already a canonical name for another team.")
+
+    existing = conn.execute(
+        "SELECT team_identity_key FROM kfi_ai_team_aliases WHERE alias_key=%s FOR UPDATE",
+        (alias_key,),
+    ).fetchone()
+    if existing:
+        if existing["team_identity_key"] == identity_key:
+            return {"alias_key": alias_key, "canonical_team_name": canonical_name,
+                    "team_identity_key": identity_key, "events_resolved": 0, "idempotent": True}
+        raise HTTPException(status_code=409, detail="This alias is already mapped to a different canonical team.")
+
+    conn.execute(
+        """INSERT INTO kfi_ai_team_aliases
+           (alias_key,alias_name,canonical_team_name,team_identity_key,created_by)
+           VALUES (%s,%s,%s,%s,%s)""",
+        (alias_key, alias_name, canonical_name, identity_key, admin.id),
+    )
+    event_table = conn.execute(
+        "SELECT to_regclass(%s) IS NOT NULL AS available", ("public.kfi_ai_events",)
+    ).fetchone()
+    resolved = []
+    if event_table and event_table["available"]:
+        unresolved_rows = conn.execute(
+            """SELECT record_key, payload FROM kfi_ai_events
+               WHERE payload->>'entity_resolution_status' IN ('ambiguous','needs_review')"""
+        ).fetchall()
+        for event_row in unresolved_rows:
+            event_payload = event_row["payload"] or {}
+            if _normalise_ai_team_alias(str(event_payload.get("team") or "")) != alias_key:
+                continue
+            updated = conn.execute(
+                """UPDATE kfi_ai_events
+                   SET payload = jsonb_set(
+                       jsonb_set(
+                         jsonb_set(
+                           jsonb_set(payload, '{team}', to_jsonb(%s::text), true),
+                           '{canonical_team_name}', to_jsonb(%s::text), true),
+                         '{canonical_team_identity_key}', to_jsonb(%s::text), true),
+                       '{entity_resolution_status}', to_jsonb('exact_name_match'::text), true),
+                       updated_at=NOW()
+                   WHERE record_key=%s RETURNING record_key""",
+                (canonical_name, canonical_name, identity_key, event_row["record_key"]),
+            ).fetchone()
+            if updated:
+                resolved.append(updated)
+    _admin_audit(
+        conn, admin, "ai.team_alias_created", "ai_team_alias", alias_key,
+        {"canonical_team_name": canonical_name, "team_identity_key": identity_key,
+         "events_resolved": len(resolved)},
+    )
+    conn.commit()
+    return {"alias_key": alias_key, "canonical_team_name": canonical_name,
+            "team_identity_key": identity_key, "events_resolved": len(resolved),
+            "idempotent": False}
+
+
+@app.get("/v1/admin/identity-review")
+def admin_identity_review(
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Read-only review queue for fixture identity, duplicate and provider conflicts.
+
+    Candidate groups are exact normalized date/competition/home/away matches.
+    No fixture rows are merged, deleted or rewritten by this endpoint.
+    """
+    row = conn.execute(
+        """WITH fixture_rows AS (
+             SELECT payload,
+                    COALESCE(payload->>'date', payload->>'fixture_date', '') AS fixture_date,
+                    COALESCE(payload->>'home_team', '') AS home_team,
+                    COALESCE(payload->>'away_team', '') AS away_team,
+                    COALESCE(payload->>'league', payload->>'competition', '') AS competition,
+                    COALESCE(payload->>'country', '') AS country,
+                    UPPER(COALESCE(payload->>'status', '')) AS status,
+                    payload->>'home_goals' AS home_goals,
+                    payload->>'away_goals' AS away_goals,
+                    COALESCE(payload->>'data_sources', payload->>'data_source', 'unknown') AS sources,
+                    COALESCE(NULLIF(payload->>'competition_identity_key',''),
+                             lower(regexp_replace(COALESCE(payload->>'league', payload->>'competition',''), '[^a-zA-Z0-9]+', ' ', 'g'))) AS competition_key,
+                    COALESCE(NULLIF(payload->>'home_identity_key',''),
+                             lower(regexp_replace(COALESCE(payload->>'home_team',''), '[^a-zA-Z0-9]+', ' ', 'g'))) AS home_key,
+                    COALESCE(NULLIF(payload->>'away_identity_key',''),
+                             lower(regexp_replace(COALESCE(payload->>'away_team',''), '[^a-zA-Z0-9]+', ' ', 'g'))) AS away_key
+             FROM kfi_fixtures
+           ), keyed AS (
+             SELECT *, concat_ws('|', left(fixture_date,10), competition_key, home_key, away_key) AS identity_key
+             FROM fixture_rows
+             WHERE left(fixture_date,10) <> '' AND competition_key <> '' AND home_key <> '' AND away_key <> ''
+           ), duplicate_groups AS (
+             SELECT identity_key, MIN(fixture_date) AS fixture_date,
+                    MIN(competition) AS competition, MIN(country) AS country,
+                    MIN(home_team) AS home_team, MIN(away_team) AS away_team,
+                    COUNT(*) AS record_count,
+                    array_agg(DISTINCT sources) AS providers,
+                    array_agg(DISTINCT payload->>'fixture_id') AS fixture_ids
+             FROM keyed GROUP BY identity_key HAVING COUNT(*) > 1
+           ), conflict_groups AS (
+             SELECT identity_key,
+                    COUNT(DISTINCT concat_ws('|', status, COALESCE(home_goals,''), COALESCE(away_goals,''))) AS variants,
+                    array_agg(DISTINCT concat_ws(' ', status,
+                      COALESCE(home_goals,'?') || '-' || COALESCE(away_goals,'?'))) AS observed_results
+             FROM keyed GROUP BY identity_key
+             HAVING COUNT(DISTINCT concat_ws('|', status, COALESCE(home_goals,''), COALESCE(away_goals,''))) > 1
+           ), unresolved AS (
+             SELECT payload FROM fixture_rows
+             WHERE home_team = '' OR away_team = '' OR competition = ''
+                OR (COALESCE(payload->>'home_id','') = '' AND COALESCE(payload->>'home_identity_key','') = '')
+                OR (COALESCE(payload->>'away_id','') = '' AND COALESCE(payload->>'away_identity_key','') = '')
+                OR (COALESCE(payload->>'league_id','') = '' AND COALESCE(payload->>'competition_identity_key','') = '')
+           )
+           SELECT
+             (SELECT COUNT(*) FROM duplicate_groups) AS duplicate_group_count,
+             (SELECT COUNT(*) FROM conflict_groups) AS provider_conflict_count,
+             (SELECT COUNT(*) FROM unresolved) AS unresolved_record_count,
+             (SELECT COUNT(*) FROM fixture_rows
+                WHERE payload->>'reconciliation_status' = 'score_conflict') AS score_conflict_record_count,
+             COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                         'fixture_id', payload->>'fixture_id',
+                         'date', fixture_date,
+                         'competition', competition,
+                         'country', country,
+                         'home_team', home_team,
+                         'away_team', away_team,
+                         'conflicts', payload->'reconciliation_conflicts',
+                         'evidence', (SELECT jsonb_agg(jsonb_build_object(
+                           'provider', e->>'provider',
+                           'source_id', e->>'source_id',
+                           'source_payload_hash', e->>'source_payload_hash',
+                           'status', e->>'status',
+                           'home_goals', e->'home_goals',
+                           'away_goals', e->'away_goals',
+                           'kickoff_precision', e->>'kickoff_precision'))
+                           FROM jsonb_array_elements(
+                             CASE WHEN jsonb_typeof(payload->'_kfi_reconciliation_evidence') = 'array'
+                                  THEN payload->'_kfi_reconciliation_evidence' ELSE '[]'::jsonb END
+                           ) AS e)
+                       ) ORDER BY fixture_date DESC)
+                       FROM (SELECT * FROM fixture_rows
+                             WHERE payload->>'reconciliation_status' = 'score_conflict'
+                             ORDER BY fixture_date DESC LIMIT 40) c), '[]'::jsonb) AS score_conflict_samples,
+             (SELECT COUNT(*) FROM fixture_rows
+                WHERE home_team = '' OR away_team = '') AS unresolved_team_count,
+             (SELECT COUNT(*) FROM fixture_rows
+                WHERE competition = '') AS unresolved_competition_count,
+             COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.record_count DESC)
+                       FROM (SELECT * FROM duplicate_groups ORDER BY record_count DESC LIMIT 40) d), '[]'::jsonb) AS duplicate_groups,
+             COALESCE((SELECT jsonb_agg(to_jsonb(c))
+                       FROM (SELECT * FROM conflict_groups LIMIT 40) c), '[]'::jsonb) AS provider_conflicts,
+             COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                         'fixture_id', payload->>'fixture_id',
+                         'date', COALESCE(payload->>'date', payload->>'fixture_date'),
+                         'home_team', payload->>'home_team',
+                         'away_team', payload->>'away_team',
+                         'competition', COALESCE(payload->>'league', payload->>'competition'),
+                         'country', payload->>'country',
+                         'reason', 'Missing team or competition identity fields'))
+                       FROM (SELECT payload FROM unresolved LIMIT 40) u), '[]'::jsonb) AS unresolved_samples"""
+    ).fetchone()
+    counts = {
+        "duplicate_group_count": int(row["duplicate_group_count"] or 0),
+        "provider_conflict_count": int(row["provider_conflict_count"] or 0),
+        "unresolved_record_count": int(row["unresolved_record_count"] or 0),
+        "score_conflict_record_count": int(row.get("score_conflict_record_count") or 0),
+        "unresolved_team_count": int(row["unresolved_team_count"] or 0),
+        "unresolved_competition_count": int(row["unresolved_competition_count"] or 0),
+    }
+    counts["status"] = "attention_required" if any(counts.values()) else "ok"
+    counts["duplicate_groups"] = row["duplicate_groups"] or []
+    counts["provider_conflicts"] = row["provider_conflicts"] or []
+    counts["unresolved_samples"] = row["unresolved_samples"] or []
+    counts["score_conflict_samples"] = row.get("score_conflict_samples") or []
+    counts["sample_limit"] = 40
+    counts["note"] = (
+        "Read-only diagnostics. Duplicate candidates use exact normalized date, competition and team names; "
+        "provider conflicts require differing status or score values. Review provenance before any manual correction. "
+        "No records are automatically merged or changed."
+    )
+    return counts
+
+
+@app.get("/v1/admin/fixture-adjudications")
+def list_fixture_adjudications(
+    limit: int = Query(default=100, ge=1, le=300),
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT id, fixture_id, result_status, home_goals, away_goals,
+                  rationale, evidence_snapshot, is_current, created_by, created_at,
+                  withdrawn_at, withdrawn_reason
+           FROM kfi_fixture_adjudications
+           ORDER BY created_at DESC LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "limit": limit}
+
+
+@app.post("/v1/admin/fixture-adjudications", status_code=201)
+def create_fixture_adjudication(
+    request: FixtureAdjudicationRequest,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    fixture_id = request.fixture_id.strip()
+    rationale = request.rationale.strip()
+    if not fixture_id or len(fixture_id) > 180:
+        raise HTTPException(status_code=422, detail="A fixture identifier of 1 to 180 characters is required.")
+    if request.result_status not in {"FT", "AET", "PEN"}:
+        raise HTTPException(status_code=422, detail="Result status must be FT, AET or PEN.")
+    if not (0 <= request.home_goals <= 30 and 0 <= request.away_goals <= 30):
+        raise HTTPException(status_code=422, detail="Goals must be integers between 0 and 30.")
+    if not rationale or len(rationale) > 2000:
+        raise HTTPException(status_code=422, detail="A documented rationale of 1 to 2,000 characters is required.")
+
+    fixture = conn.execute(
+        """SELECT payload FROM kfi_fixtures
+           WHERE payload->>'fixture_id'=%s FOR UPDATE""",
+        (fixture_id,),
+    ).fetchone()
+    if not fixture:
+        raise HTTPException(status_code=404, detail="Fixture not found.")
+    payload = fixture["payload"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    if payload.get("reconciliation_status") != "score_conflict":
+        raise HTTPException(status_code=409, detail="Only fixtures with a retained completed-score conflict can be adjudicated.")
+    existing = conn.execute(
+        """SELECT id FROM kfi_fixture_adjudications
+           WHERE fixture_id=%s AND is_current=TRUE FOR UPDATE""",
+        (fixture_id,),
+    ).fetchone()
+    if existing:
+        raise HTTPException(status_code=409, detail="This fixture already has a current adjudication. Withdraw it with a documented reason before recording a replacement.")
+
+    evidence = payload.get("_kfi_reconciliation_evidence") or []
+    evidence_snapshot = [
+        {key: item.get(key) for key in (
+            "provider", "source_id", "source_payload_hash", "status",
+            "home_goals", "away_goals", "kickoff_precision", "date"
+        )}
+        for item in evidence if isinstance(item, dict)
+    ]
+    row = conn.execute(
+        """INSERT INTO kfi_fixture_adjudications
+           (fixture_id, result_status, home_goals, away_goals, rationale,
+            evidence_snapshot, created_by)
+           VALUES (%s,%s,%s,%s,%s,%s::jsonb,%s)
+           RETURNING id, fixture_id, result_status, home_goals, away_goals,
+                     rationale, evidence_snapshot, is_current, created_by, created_at""",
+        (fixture_id, request.result_status, request.home_goals, request.away_goals,
+         rationale, json.dumps(evidence_snapshot, default=str), admin.id),
+    ).fetchone()
+    _admin_audit(conn, admin, "fixture.result_adjudicated", "fixture", fixture_id,
+                 {"adjudication_id": str(row["id"]), "result_status": request.result_status,
+                  "home_goals": request.home_goals, "away_goals": request.away_goals,
+                  "rationale": rationale, "evidence_items": len(evidence_snapshot),
+                  "source_fixture_modified": False})
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/admin/fixture-adjudications/{adjudication_id}/withdraw")
+def withdraw_fixture_adjudication(
+    adjudication_id: uuid.UUID,
+    request: FixtureAdjudicationWithdrawal,
+    admin: UserContext = Depends(require_admin_roles("operations_admin")),
+    conn=Depends(db_connection),
+):
+    rationale = request.rationale.strip()
+    if not rationale or len(rationale) > 2000:
+        raise HTTPException(status_code=422, detail="A withdrawal rationale of 1 to 2,000 characters is required.")
+    row = conn.execute(
+        """UPDATE kfi_fixture_adjudications
+           SET is_current=FALSE, withdrawn_at=NOW(), withdrawn_reason=%s
+           WHERE id=%s AND is_current=TRUE
+           RETURNING id, fixture_id, result_status, home_goals, away_goals""",
+        (rationale, adjudication_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Current adjudication not found.")
+    _admin_audit(conn, admin, "fixture.adjudication_withdrawn", "fixture",
+                 str(row["fixture_id"]),
+                 {"adjudication_id": str(row["id"]), "rationale": rationale})
+    conn.commit()
+    return {"withdrawn": True, **dict(row)}
+
+
 @app.get("/v1/admin/capabilities")
 def admin_capabilities(admin: UserContext = Depends(require_admin)):
     """Return the signed-in administrator's effective section permissions."""
@@ -1795,6 +2657,134 @@ def _data_freshness(last_updated, checked_at, threshold_hours: float = 8.0):
         "threshold_hours": threshold_hours,
     }
 
+
+
+
+@app.get("/v1/admin/model-monitoring")
+def admin_model_monitoring(
+    window_days: int = Query(default=30, ge=7, le=180),
+    minimum_sample: int = Query(default=30, ge=10, le=1000),
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Compare rolling settled-forecast quality; signals are descriptive only."""
+    rows = conn.execute(
+        """WITH base AS (
+             SELECT COALESCE(NULLIF(payload->>'model_version',''),'unknown') AS model_version,
+                    COALESCE(NULLIF(payload->>'competition',''),'Unspecified') AS competition,
+                    payload->>'actual_1x2' AS actual,
+                    (payload->>'p_home')::float8 AS ph,
+                    (payload->>'p_draw')::float8 AS pd,
+                    (payload->>'p_away')::float8 AS pa,
+                    COALESCE(NULLIF(payload->>'settled_at_utc','')::timestamptz,
+                             NULLIF(payload->>'fixture_date','')::timestamptz) AS settled_at
+             FROM kfi_prediction_ledger
+             WHERE payload->>'settlement_status' IN ('settled','corrected')
+               AND payload->>'actual_1x2' IN ('Home','Draw','Away')
+               AND NULLIF(payload->>'p_home','') IS NOT NULL
+               AND NULLIF(payload->>'p_draw','') IS NOT NULL
+               AND NULLIF(payload->>'p_away','') IS NOT NULL
+           ), scored AS (
+             SELECT model_version, competition, settled_at,
+                    CASE WHEN (actual='Home' AND ph>=GREATEST(pd,pa))
+                               OR (actual='Draw' AND pd>=GREATEST(ph,pa))
+                               OR (actual='Away' AND pa>=GREATEST(ph,pd))
+                         THEN 1.0 ELSE 0.0 END AS accuracy,
+                    POWER(ph-CASE WHEN actual='Home' THEN 1 ELSE 0 END,2)
+                    + POWER(pd-CASE WHEN actual='Draw' THEN 1 ELSE 0 END,2)
+                    + POWER(pa-CASE WHEN actual='Away' THEN 1 ELSE 0 END,2) AS brier,
+                    GREATEST(ph,pd,pa) AS confidence,
+                    CASE WHEN settled_at >= NOW()-(%s*INTERVAL '1 day') THEN 'current'
+                         ELSE 'previous' END AS period
+             FROM base WHERE settled_at >= NOW()-(2*%s*INTERVAL '1 day')
+           )
+           SELECT model_version,competition,period,COUNT(*) AS n,
+                  AVG(accuracy) AS accuracy,AVG(brier) AS brier,
+                  AVG(confidence) AS confidence,MIN(settled_at) AS start_at,
+                  MAX(settled_at) AS end_at
+           FROM scored GROUP BY model_version,competition,period
+           ORDER BY model_version,competition,period""",
+        (window_days, window_days),
+    ).fetchall()
+    shadow_rows = conn.execute(
+        """SELECT market.key AS market,
+                  COUNT(*) AS attempts,
+                  COUNT(*) FILTER (WHERE market.value->>'status' = 'success') AS successful,
+                  COUNT(*) FILTER (WHERE market.value->>'status' = 'unavailable') AS unavailable,
+                  COUNT(*) FILTER (WHERE market.value->>'traffic_routed' = 'true') AS routed_attempts,
+                  MAX(p.payload->>'generated_at_utc') AS latest_forecast_at,
+                  percentile_cont(0.95) WITHIN GROUP (
+                      ORDER BY NULLIF(market.value->'prediction'->>'inference_latency_ms','')::double precision
+                  ) FILTER (
+                      WHERE market.value->>'status'='success'
+                        AND NULLIF(market.value->'prediction'->>'inference_latency_ms','') IS NOT NULL
+                  ) AS p95_latency_ms,
+                  COALESCE(BOOL_OR(sp.traffic_enabled), FALSE) AS traffic_enabled,
+                  COALESCE(BOOL_OR(sr.state='production'), FALSE) AS registry_production
+           FROM kfi_prediction_ledger p
+           CROSS JOIN LATERAL jsonb_each(
+               CASE
+                   WHEN jsonb_typeof(
+                       p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                   ) = 'object'
+                   THEN p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                   ELSE '{}'::jsonb
+               END
+           ) AS market
+           LEFT JOIN kfi_model_serving_pointers sp
+             ON sp.market=market.key AND BTRIM(sp.artifact_sha256)=market.value->>'artifact_sha256'
+           LEFT JOIN kfi_model_registry sr
+             ON sr.model_name=sp.model_name AND sr.model_version=sp.model_version
+            AND sr.market=sp.market
+           WHERE NULLIF(p.payload->>'generated_at_utc','')::timestamptz >= NOW() - INTERVAL '30 days'
+             AND (
+                 NOT EXISTS (SELECT 1 FROM kfi_model_serving_pointers current_pointer
+                             WHERE current_pointer.market=market.key)
+                 OR sp.artifact_id IS NOT NULL
+             )
+           GROUP BY market.key ORDER BY market.key"""
+    ).fetchall()
+    shadow_inference = {
+        row["market"]: {
+            "attempts": int(row["attempts"] or 0),
+            "successful": int(row["successful"] or 0),
+            "unavailable": int(row["unavailable"] or 0),
+            "latest_forecast_at": row["latest_forecast_at"],
+            "p95_latency_ms": float(row["p95_latency_ms"]) if row["p95_latency_ms"] is not None else None,
+            "traffic_enabled": bool(row["traffic_enabled"] and row["registry_production"]),
+            "routed_attempts": int(row["routed_attempts"] or 0),
+            "traffic_routed": int(row["routed_attempts"] or 0) > 0,
+        }
+        for row in shadow_rows
+    }
+    grouped = {}
+    for row in rows:
+        grouped.setdefault((row["model_version"],row["competition"]),{})[row["period"]] = dict(row)
+    items = []
+    for (model, competition), periods in grouped.items():
+        current, previous = periods.get("current"), periods.get("previous")
+        alerts, status = [], "insufficient_window_coverage"
+        deltas = None
+        if current and previous:
+            if min(int(current["n"]),int(previous["n"])) < minimum_sample:
+                status = "insufficient_sample"
+            else:
+                deltas = {
+                    "accuracy": float(current["accuracy"])-float(previous["accuracy"]),
+                    "brier": float(current["brier"])-float(previous["brier"]),
+                    "confidence": float(current["confidence"])-float(previous["confidence"]),
+                }
+                if deltas["brier"] >= 0.05: alerts.append("brier_deterioration")
+                if deltas["accuracy"] <= -0.10: alerts.append("accuracy_decline")
+                if abs(deltas["confidence"]) >= 0.10: alerts.append("confidence_shift")
+                status = "drift_review" if alerts else "within_descriptive_thresholds"
+        items.append({"model_version":model,"competition":competition,"status":status,
+                      "alerts":alerts,"current":current,"previous":previous,"deltas":deltas})
+    return {"window_days":window_days,"minimum_sample":minimum_sample,"items":items,
+            "drift_alerts":sum(x["status"]=="drift_review" for x in items),
+            "shadow_inference":shadow_inference,
+            "research_only":True,"automatic_retraining":False,"promotion_automatic":False,
+            "note":"Descriptive rolling signals only; shadow ONNX results are not routed to users. Investigate sample mix, coverage and result corrections before acting."}
 
 @app.get("/v1/admin/model-intelligence")
 def admin_model_intelligence(
@@ -1899,7 +2889,8 @@ def admin_model_intelligence(
                 ).split(",") if item.strip()
             ],
             "custom_dataset_urls_configured": bool(os.getenv("OPENFOOTBALL_DATASETS", "").strip()),
-            "full_catalogue_refresh_enabled": os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"},
+            "full_catalogue_refresh_enabled": (os.getenv("REFRESH_FULL_CATALOGUE", "false").strip().lower() in {"1", "true", "yes"}) and (os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"}),
+            "historical_backfill_authorized": os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"},
         },
         "model_diagnostics": diagnostics,
         "model_diagnostics_status": diagnostics_status,
@@ -2049,8 +3040,66 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                 "message": f"No update timestamp is available for the {label.lower()}.",
                 "detail": "Confirm that the ingestion and prediction workers have completed at least one successful run.",
             })
+    coverage_alert_table = conn.execute(
+        "SELECT to_regclass('public.kfi_coverage_alert_state') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    coverage_operations_alerts = []
+    if coverage_alert_table:
+        coverage_operations_alerts = conn.execute(
+            """SELECT alert_key, fingerprint, severity, title, message, href,
+                      first_seen_at, last_seen_at, last_notified_at, resolved_at
+               FROM kfi_coverage_alert_state
+               ORDER BY (resolved_at IS NULL) DESC, last_seen_at DESC
+               LIMIT 100"""
+        ).fetchall()
+    active_coverage_alerts = sum(1 for item in coverage_operations_alerts if item["resolved_at"] is None)
+
+    health_checks = [
+        {"key": "database", "label": "Database connection", "status": "healthy",
+         "detail": f"PostgreSQL {db['postgres_version']} responded to the operational query."},
+        {"key": "fixture_catalogue", "label": "Fixture catalogue freshness",
+         "status": "healthy" if fixture_freshness["status"] == "fresh" else ("warning" if fixture_freshness["status"] == "stale" else "unknown"),
+         "detail": f"{fixtures['total']} fixtures; freshness {fixture_freshness['status']}."},
+        {"key": "prediction_ledger", "label": "Prediction ledger freshness",
+         "status": "healthy" if prediction_freshness["status"] == "fresh" else ("warning" if prediction_freshness["status"] == "stale" else "unknown"),
+         "detail": f"{predictions['total']} records; freshness {prediction_freshness['status']}."},
+        {"key": "provider_telemetry", "label": "Provider ingestion telemetry",
+         "status": "healthy" if provider_telemetry_available and latest_provider_runs else "unknown",
+         "detail": "Latest provider attempts are recorded." if latest_provider_runs else ("Provider run telemetry exists but no ingestion attempts are recorded yet." if provider_telemetry_available else "Provider run telemetry table is unavailable; provider health cannot be confirmed.")},
+        {"key": "worker_telemetry", "label": "Worker execution telemetry",
+         "status": "healthy" if telemetry_available and latest_runs else "unknown",
+         "detail": f"{len(latest_runs)} latest worker operation records available." if latest_runs else ("Worker run telemetry exists but no worker executions are recorded yet." if telemetry_available else "Worker run telemetry table is unavailable; scheduled execution cannot be confirmed.")},
+        {"key": "coverage_alerts", "label": "Persistent coverage alert queue",
+         "status": "healthy" if coverage_alert_table else "unknown",
+         "detail": f"{active_coverage_alerts} active alert episodes." if coverage_alert_table else "Migration 026 is not applied or the alert-state table is unavailable."},
+        {"key": "authentication", "label": "Supabase authentication configuration",
+         "status": "healthy" if settings.supabase_url and settings.supabase_anon_key else "critical",
+         "detail": "Supabase URL and anon key are configured." if settings.supabase_url and settings.supabase_anon_key else "Required authentication configuration is missing."},
+        {"key": "payments", "label": "Payment processing",
+         "status": "disabled" if not settings.payments_enabled else ("healthy" if settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id else "warning"),
+         "detail": "Payment processing is intentionally disabled." if not settings.payments_enabled else ("Pesapal credentials are configured." if settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id else "Payments are enabled but Pesapal credentials are incomplete.")},
+    ]
+    health_counts = {
+        "critical": sum(1 for item in health_checks if item["status"] == "critical"),
+        "warning": sum(1 for item in health_checks if item["status"] == "warning"),
+        "unknown": sum(1 for item in health_checks if item["status"] == "unknown"),
+        "healthy": sum(1 for item in health_checks if item["status"] == "healthy"),
+        "disabled": sum(1 for item in health_checks if item["status"] == "disabled"),
+    }
+    overall_health = "critical" if health_counts["critical"] else (
+        "warning" if health_counts["warning"] else (
+            "unknown" if health_counts["unknown"] else "healthy"
+        )
+    )
+
     return {
         "checked_at": db["checked_at"].isoformat(),
+        "system_health": {
+            "status": overall_health,
+            "counts": health_counts,
+            "checks": health_checks,
+            "note": "Read-only operational indicators. Unknown means telemetry or evidence is unavailable; disabled payments are informational and do not imply a fault. This is not a production release acceptance decision.",
+        },
         "freshness": {
             "threshold_hours": 8,
             "fixtures": fixture_freshness,
@@ -2091,6 +3140,21 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
             "alerts": quality_alerts,
         },
         "provider_alerts": provider_alerts,
+        "coverage_operations": {
+            "available": bool(coverage_alert_table),
+            "active_alerts": active_coverage_alerts,
+            "items": [
+                {
+                    **dict(item),
+                    "first_seen_at": item["first_seen_at"].isoformat() if item["first_seen_at"] else None,
+                    "last_seen_at": item["last_seen_at"].isoformat() if item["last_seen_at"] else None,
+                    "last_notified_at": item["last_notified_at"].isoformat() if item["last_notified_at"] else None,
+                    "resolved_at": item["resolved_at"].isoformat() if item["resolved_at"] else None,
+                }
+                for item in coverage_operations_alerts
+            ],
+            "note": "Persistent provider and historical dataset alerts are populated by the coverage operations worker. An unavailable table means migration 026 has not been applied.",
+        },
         "provider_health": {
             "telemetry": "instrumented" if provider_telemetry_available else "awaiting_first_run",
             "latest_runs": [
@@ -2114,7 +3178,7 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
         },
         "automation": {
             "scheduler": "instrumented" if telemetry_available else "awaiting_first_run",
-            "worker": "not_instrumented",
+            "worker": "instrumented" if telemetry_available else "awaiting_first_run",
             "latest_runs": [
                 {
                     "operation": row["operation"],
@@ -2127,7 +3191,7 @@ def admin_operations(admin: UserContext = Depends(require_admin), conn=Depends(d
                     "error_summary": row["error_summary"],
                 } for row in latest_runs
             ],
-            "note": "Fixture refresh and prediction cycles are persisted after their next execution. Commercial workers are not yet instrumented.",
+            "note": "Application worker executions are persisted for fixture refresh, AI intelligence, coverage operations, customer match alerts, email outbox delivery and subscription lifecycle reminders. A first successful run is required before telemetry appears; backup restoration and external provider delivery remain separate acceptance gates.",
         },
         "integrations": {
             "authentication": "configured" if settings.supabase_url and settings.supabase_anon_key else "not_configured",
@@ -2753,8 +3817,8 @@ def record_payment_reconciliation(
     admin: UserContext = Depends(require_admin_roles("finance_admin")),
     conn=Depends(db_connection),
 ):
-    if request.statement_amount_minor < 0 or len(request.statement_currency.strip()) != 3:
-        raise HTTPException(status_code=422, detail="Provide a non-negative amount and a three-letter currency.")
+    if request.statement_amount_minor < 0 or not re.fullmatch(r"[A-Za-z]{3}", request.statement_currency.strip()):
+        raise HTTPException(status_code=422, detail="Provide a non-negative amount and a valid three-letter currency code.")
     order = conn.execute(
         "SELECT id,status,amount_minor,currency FROM kfi_payment_orders WHERE id=%s",
         (request.payment_order_id,),
@@ -2762,9 +3826,10 @@ def record_payment_reconciliation(
     if not order:
         raise HTTPException(status_code=404, detail="Payment order not found.")
     currency = request.statement_currency.strip().upper()
-    result = ("order_not_paid" if order["status"] != "paid" else
-              "currency_mismatch" if currency != order["currency"] else
-              "amount_mismatch" if request.statement_amount_minor != order["amount_minor"] else "matched")
+    result = _payment_reconciliation_result(
+        order["status"], order["amount_minor"], order["currency"],
+        request.statement_amount_minor, currency,
+    )
     row = conn.execute(
         """INSERT INTO kfi_payment_reconciliations
            (payment_order_id,provider_statement_reference,statement_amount_minor,
@@ -2795,15 +3860,241 @@ def admin_commercial_analytics(
         """SELECT plan,status,COUNT(*) AS total FROM kfi_subscriptions
            GROUP BY plan,status ORDER BY plan,status"""
     ).fetchall()
+    monthly_revenue = conn.execute(
+        """WITH months AS (
+               SELECT generate_series(
+                   date_trunc('month',NOW()) - INTERVAL '11 months',
+                   date_trunc('month',NOW()), INTERVAL '1 month'
+               )::date AS month
+           ), currencies AS (
+               SELECT DISTINCT currency FROM kfi_payment_orders
+               WHERE status='paid' AND paid_at >= date_trunc('month',NOW()) - INTERVAL '11 months'
+           ), totals AS (
+               SELECT date_trunc('month',paid_at)::date AS month,currency,
+                      COUNT(*) AS paid_orders,SUM(amount_minor) AS revenue_minor
+               FROM kfi_payment_orders
+               WHERE status='paid' AND paid_at >= date_trunc('month',NOW()) - INTERVAL '11 months'
+               GROUP BY 1,2
+           )
+           SELECT months.month,currencies.currency,
+                  COALESCE(totals.paid_orders,0) AS paid_orders,
+                  COALESCE(totals.revenue_minor,0) AS revenue_minor
+           FROM months CROSS JOIN currencies
+           LEFT JOIN totals ON totals.month=months.month AND totals.currency=currencies.currency
+           ORDER BY months.month,currencies.currency"""
+    ).fetchall()
     campaigns = conn.execute(
         """SELECT id,name,advertiser,status,placement,impressions,clicks,
                   CASE WHEN impressions>0 THEN ROUND(clicks::numeric/impressions*100,2) ELSE 0 END AS ctr_percent,
                   budget_minor,currency
            FROM kfi_ad_campaigns ORDER BY impressions DESC LIMIT 100"""
     ).fetchall()
-    return {"days":days,"revenue":[dict(row) for row in revenue],
-            "subscriptions":[dict(row) for row in subscriptions],
-            "campaigns":[dict(row) for row in campaigns]}
+
+    payment_outcomes = conn.execute(
+        """SELECT COUNT(*) AS total_orders,
+                  COUNT(*) FILTER (WHERE status='paid') AS successful,
+                  COUNT(*) FILTER (WHERE status='failed') AS failed,
+                  COUNT(*) FILTER (WHERE status='pending') AS pending,
+                  COUNT(*) FILTER (WHERE status NOT IN ('paid','failed','pending')) AS other
+           FROM kfi_payment_orders
+           WHERE created_at >= NOW() - INTERVAL '30 days'"""
+    ).fetchone()
+    payment_total = int(payment_outcomes["total_orders"] or 0)
+    payment_successful = int(payment_outcomes["successful"] or 0)
+    payment_failed = int(payment_outcomes["failed"] or 0)
+    payment_resolved = payment_successful + payment_failed
+
+    support = conn.execute(
+        """SELECT COUNT(*) FILTER (WHERE status IN ('open','in_progress','waiting_customer')) AS outstanding,
+                  COUNT(*) FILTER (WHERE status='open') AS open,
+                  COUNT(*) FILTER (WHERE status='in_progress') AS in_progress,
+                  COUNT(*) FILTER (WHERE status='waiting_customer') AS waiting_customer,
+                  COUNT(*) FILTER (WHERE priority IN ('high','urgent')
+                                      AND status IN ('open','in_progress','waiting_customer')) AS high_priority
+           FROM kfi_support_tickets"""
+    ).fetchone()
+
+    fixture_state = conn.execute(
+        "SELECT MAX(updated_at) AS last_updated, COUNT(*) AS total FROM kfi_fixtures"
+    ).fetchone()
+    now_row = conn.execute("SELECT NOW() AS checked_at").fetchone()
+    fixture_age_hours = (
+        max(0.0, (now_row["checked_at"] - fixture_state["last_updated"]).total_seconds() / 3600)
+        if fixture_state["last_updated"] else None
+    )
+    try:
+        freshness_threshold = float(os.getenv("KFI_ADMIN_FIXTURE_FRESHNESS_HOURS", "8"))
+        if freshness_threshold <= 0:
+            freshness_threshold = 8.0
+    except (TypeError, ValueError):
+        freshness_threshold = 8.0
+    fixture_freshness = {
+        "status": "unknown" if fixture_age_hours is None else (
+            "fresh" if fixture_age_hours <= freshness_threshold else "stale"
+        ),
+        "last_updated": fixture_state["last_updated"].isoformat() if fixture_state["last_updated"] else None,
+        "age_hours": round(fixture_age_hours, 2) if fixture_age_hours is not None else None,
+        "threshold_hours": freshness_threshold,
+        "fixture_count": int(fixture_state["total"] or 0),
+    }
+
+    provider_table = conn.execute(
+        "SELECT to_regclass('public.kfi_provider_runs') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    provider_runs = []
+    if provider_table:
+        provider_runs = conn.execute(
+            """SELECT DISTINCT ON (provider)
+                      provider,operation,status,started_at,finished_at,
+                      duration_ms,fixtures_returned,error_summary
+               FROM kfi_provider_runs
+               WHERE operation='fixture_catalogue'
+               ORDER BY provider,started_at DESC LIMIT 30"""
+        ).fetchall()
+
+    operation_table = conn.execute(
+        "SELECT to_regclass('public.kfi_operation_runs') IS NOT NULL AS available"
+    ).fetchone()["available"]
+    latest_operations = []
+    if operation_table:
+        latest_operations = conn.execute(
+            """SELECT service,operation,status,started_at,finished_at,
+                      duration_ms,records_processed,error_summary
+               FROM (
+                 SELECT service,operation,status,started_at,finished_at,
+                        duration_ms,records_processed,error_summary,
+                        ROW_NUMBER() OVER (PARTITION BY operation ORDER BY started_at DESC) AS row_number
+                 FROM kfi_operation_runs
+                 WHERE operation ILIKE '%prediction%' OR operation ILIKE '%forecast%' OR operation='daily_pipeline'
+               ) latest
+               WHERE row_number=1
+               ORDER BY started_at DESC LIMIT 20"""
+        ).fetchall()
+
+    model_rows = conn.execute(
+        """SELECT payload->>'calibration_status' AS calibration_status,
+                  COUNT(*) AS total,
+                  COUNT(*) FILTER (WHERE payload->>'settlement_status' IN ('settled','corrected')
+                                    AND payload->>'actual_1x2' IN ('Home','Draw','Away')
+                                    AND NULLIF(payload->>'p_home','') IS NOT NULL
+                                    AND NULLIF(payload->>'p_draw','') IS NOT NULL
+                                    AND NULLIF(payload->>'p_away','') IS NOT NULL) AS scored
+           FROM kfi_prediction_ledger GROUP BY 1 ORDER BY 1"""
+    ).fetchall()
+    scored_metrics = conn.execute(
+        """WITH scored AS (
+             SELECT payload->>'actual_1x2' AS actual,
+                    (payload->>'p_home')::float8 AS ph,
+                    (payload->>'p_draw')::float8 AS pd,
+                    (payload->>'p_away')::float8 AS pa
+             FROM kfi_prediction_ledger
+             WHERE payload->>'settlement_status' IN ('settled','corrected')
+               AND payload->>'actual_1x2' IN ('Home','Draw','Away')
+               AND NULLIF(payload->>'p_home','') IS NOT NULL
+               AND NULLIF(payload->>'p_draw','') IS NOT NULL
+               AND NULLIF(payload->>'p_away','') IS NOT NULL
+           )
+           SELECT COUNT(*) AS sample_size,
+                  AVG(CASE WHEN (actual='Home' AND ph>=GREATEST(pd,pa))
+                                  OR (actual='Draw' AND pd>=GREATEST(ph,pa))
+                                  OR (actual='Away' AND pa>=GREATEST(ph,pd))
+                           THEN 1.0 ELSE 0.0 END) AS accuracy,
+                  AVG(POWER(ph-CASE WHEN actual='Home' THEN 1 ELSE 0 END,2)
+                    + POWER(pd-CASE WHEN actual='Draw' THEN 1 ELSE 0 END,2)
+                    + POWER(pa-CASE WHEN actual='Away' THEN 1 ELSE 0 END,2)) AS brier
+           FROM scored"""
+    ).fetchone()
+
+    member_metrics = {
+        "available": False, "total": None, "active": None, "suspended": None,
+        "new_last_30_days": None, "registrations_daily": [], "registrations_monthly": [],
+        "note": "Supabase Auth user metrics are unavailable to this database role.",
+    }
+    # Supabase Auth is the source of truth for registrations and bans. Use a savepoint
+    # so restricted auth-schema permissions do not abort the surrounding read-only request.
+    conn.execute("SAVEPOINT admin_auth_metrics")
+    try:
+        auth_counts = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      COUNT(*) FILTER (WHERE banned_until IS NULL OR banned_until <= NOW()) AS active,
+                      COUNT(*) FILTER (WHERE banned_until > NOW()) AS suspended,
+                      COUNT(*) FILTER (WHERE created_at >= NOW()-INTERVAL '30 days') AS new_last_30_days
+               FROM auth.users"""
+        ).fetchone()
+        auth_daily = conn.execute(
+            """SELECT created_at::date AS day,COUNT(*) AS registrations
+               FROM auth.users WHERE created_at >= NOW()-(%s*INTERVAL '1 day')
+               GROUP BY 1 ORDER BY 1""", (days,),
+        ).fetchall()
+        auth_monthly = conn.execute(
+            """SELECT date_trunc('month',created_at)::date AS month,COUNT(*) AS registrations
+               FROM auth.users
+               WHERE created_at >= date_trunc('month',NOW())-INTERVAL '11 months'
+               GROUP BY 1 ORDER BY 1"""
+        ).fetchall()
+        member_metrics = {
+            "available": True, "total": int(auth_counts["total"] or 0),
+            "active": int(auth_counts["active"] or 0),
+            "suspended": int(auth_counts["suspended"] or 0),
+            "new_last_30_days": int(auth_counts["new_last_30_days"] or 0),
+            "registrations_daily": [dict(row) for row in auth_daily],
+            "registrations_monthly": [dict(row) for row in auth_monthly],
+            "note": "Counts are based on Supabase Auth users; active means not currently banned.",
+        }
+        conn.execute("RELEASE SAVEPOINT admin_auth_metrics")
+    except Exception:
+        conn.execute("ROLLBACK TO SAVEPOINT admin_auth_metrics")
+        conn.execute("RELEASE SAVEPOINT admin_auth_metrics")
+
+    return {
+        "days": days,
+        "revenue": [dict(row) for row in revenue],
+        "monthly_revenue": [dict(row) for row in monthly_revenue],
+        "subscriptions": [dict(row) for row in subscriptions],
+        "campaigns": [dict(row) for row in campaigns],
+        "members": member_metrics,
+        "payments": {
+            "window_days": 30, "total_orders": payment_total,
+            "successful": payment_successful, "failed": payment_failed,
+            "pending": int(payment_outcomes["pending"] or 0),
+            "other": int(payment_outcomes["other"] or 0),
+            "success_rate_pct": round(payment_successful / payment_resolved * 100, 2) if payment_resolved else None,
+            "failure_rate_pct": round(payment_failed / payment_resolved * 100, 2) if payment_resolved else None,
+            "resolved_orders": payment_resolved,
+            "note": "Success and failure rates use resolved paid/failed orders; pending and other states are excluded from the denominator.",
+        },
+        "fixture_freshness": fixture_freshness,
+        "provider_ingestion": {
+            "available": bool(provider_table),
+            "providers": [
+                {**dict(row), "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+                 "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None}
+                for row in provider_runs
+            ],
+            "note": "Latest recorded fixture-catalogue attempt per provider. Missing telemetry is not treated as healthy.",
+        },
+        "prediction_generation": {
+            "telemetry_available": bool(operation_table),
+            "latest_runs": [
+                {**dict(row), "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+                 "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None}
+                for row in latest_operations
+            ],
+            "latest_prediction_at": conn.execute(
+                """SELECT MAX(NULLIF(payload->>'generated_at_utc','')::timestamptz) AS latest
+                   FROM kfi_prediction_ledger"""
+            ).fetchone()["latest"],
+            "note": "Generation status uses tracked prediction/forecast operations and the latest ledger timestamp.",
+        },
+        "model_performance": {
+            "sample_size": int(scored_metrics["sample_size"] or 0),
+            "accuracy": float(scored_metrics["accuracy"]) if scored_metrics["accuracy"] is not None else None,
+            "brier_score": float(scored_metrics["brier"]) if scored_metrics["brier"] is not None else None,
+            "calibration_status_counts": [dict(row) for row in model_rows],
+            "note": "Performance is computed only from settled 1X2 records. Calibration status labels are model metadata, not proof of empirical calibration.",
+        },
+        "support": {key: int(support[key] or 0) for key in ("outstanding","open","in_progress","waiting_customer","high_priority")},
+    }
 
 
 
@@ -2835,14 +4126,22 @@ def admin_create_announcement(
 @app.get("/v1/admin/audit-log")
 def admin_audit_log(
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    action: str | None = Query(default=None, max_length=120),
+    entity_type: str | None = Query(default=None, max_length=80),
+    actor_user_id: str | None = Query(default=None, max_length=80),
     admin: UserContext = Depends(require_admin_roles("operations_admin", "finance_admin")), conn=Depends(db_connection),
 ):
     rows = conn.execute(
         """SELECT actor_user_id, action, entity_type, entity_id, details, created_at
-           FROM kfi_admin_audit_log ORDER BY created_at DESC LIMIT %s""",
-        (limit,),
+           FROM kfi_admin_audit_log
+           WHERE (%s::text IS NULL OR action = %s)
+             AND (%s::text IS NULL OR entity_type = %s)
+             AND (%s::text IS NULL OR actor_user_id::text = %s)
+           ORDER BY created_at DESC LIMIT %s OFFSET %s""",
+        (action, action, entity_type, entity_type, actor_user_id, actor_user_id, limit, offset),
     ).fetchall()
-    return {"items": [dict(row) for row in rows]}
+    return {"items": [dict(row) for row in rows], "limit": limit, "offset": offset}
 
 
 
@@ -3427,14 +4726,48 @@ def _payment_can_be_confirmed(valid_provider_result: bool, order_status: str) ->
     return valid_provider_result and order_status == "pending"
 
 
-@app.get("/v1/webhooks/pesapal")
+def _payment_reconciliation_result(
+    order_status: str,
+    order_amount_minor: int,
+    order_currency: str,
+    statement_amount_minor: int,
+    statement_currency: str,
+) -> str:
+    """Classify a statement row without allowing currency or amount coercion."""
+    if order_status != "paid":
+        return "order_not_paid"
+    if statement_currency != order_currency:
+        return "currency_mismatch"
+    if statement_amount_minor != order_amount_minor:
+        return "amount_mismatch"
+    return "matched"
+
+
+@app.api_route("/v1/webhooks/pesapal", methods=["GET", "POST"])
 async def pesapal_ipn(
-    order_tracking_id: str = Query(alias="OrderTrackingId"),
-    merchant_reference: str = Query(alias="OrderMerchantReference"),
-    notification_type: str = Query(default="IPNCHANGE", alias="OrderNotificationType"),
+    request: Request,
+    order_tracking_id: str | None = Query(default=None, alias="OrderTrackingId"),
+    merchant_reference: str | None = Query(default=None, alias="OrderMerchantReference"),
+    notification_type: str | None = Query(default=None, alias="OrderNotificationType"),
     conn=Depends(db_connection),
 ):
-    """Pesapal IPN handler: always query Pesapal for authoritative transaction status."""
+    """Accept Pesapal GET or JSON POST IPNs; verify every event against Pesapal."""
+    if request.method == "POST":
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        order_tracking_id = order_tracking_id or payload.get("OrderTrackingId")
+        merchant_reference = merchant_reference or payload.get("OrderMerchantReference")
+        notification_type = notification_type or payload.get("OrderNotificationType")
+    notification_type = notification_type or "IPNCHANGE"
+    if not order_tracking_id or not merchant_reference:
+        raise HTTPException(status_code=422, detail="Pesapal IPN is missing its tracking ID or merchant reference.")
+    order_tracking_id = str(order_tracking_id).strip()
+    merchant_reference = str(merchant_reference).strip()
+    notification_type = str(notification_type).strip()
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             token = await _pesapal_token(client)
@@ -3512,10 +4845,10 @@ async def pesapal_ipn(
         conn.execute(
             """INSERT INTO kfi_subscriptions
                (user_id, provider, provider_customer_id, plan, status, currency, amount_minor,
-                current_period_start, current_period_end, created_at, updated_at)
-               VALUES (%s, 'pesapal', %s, %s, 'active', %s, %s, %s, %s, NOW(), NOW())""",
-            (order["user_id"], None,
-             order["plan"], order["currency"], order["amount_minor"], now, period_end),
+                payment_order_id, current_period_start, current_period_end, created_at, updated_at)
+               VALUES (%s, 'pesapal', %s, %s, 'active', %s, %s, %s, %s, %s, NOW(), NOW())""",
+            (order["user_id"], None, order["plan"], order["currency"],
+             order["amount_minor"], order["id"], now, period_end),
         )
         qualified_referral = conn.execute(
             """UPDATE kfi_referral_redemptions SET status='qualified'
@@ -3536,8 +4869,9 @@ async def pesapal_ipn(
         )
         conn.execute(
             """UPDATE kfi_subscriptions SET status = 'inactive', updated_at = NOW()
-               WHERE user_id = %s AND provider = 'pesapal' AND status = 'active'""",
-            (order["user_id"],),
+               WHERE user_id = %s AND provider = 'pesapal'
+                 AND payment_order_id = %s AND status = 'active'""",
+            (order["user_id"], order["id"]),
         )
         reversed_referral = conn.execute(
             """UPDATE kfi_referral_redemptions SET status='rejected'
@@ -3685,11 +5019,40 @@ def reply_to_my_support_ticket(ticket_id: uuid.UUID, request: SupportMessageCrea
     conn.commit()
     return {"sent":True}
 
+def _support_first_response_sla_status(priority: str, created_at: datetime, first_response_at: datetime | None, now: datetime | None = None) -> tuple[datetime, str]:
+    """Return the first-response deadline and status using the support priority policy."""
+    hours = {"urgent": 1, "high": 4, "normal": 24, "low": 72}.get(priority, 24)
+    due_at = created_at + timedelta(hours=hours)
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    if first_response_at is not None:
+        return due_at, "met" if first_response_at <= due_at else "breached"
+    return due_at, "breached" if due_at < current else "pending"
+
+
 @app.get("/v1/admin/support/tickets")
 def admin_support_tickets(status: str | None = Query(default=None,max_length=30), admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
-    rows=conn.execute("""SELECT id,ticket_number,user_id,subject,category,priority,status,assigned_to,created_at,updated_at FROM kfi_support_tickets
-      WHERE (%s::text IS NULL OR status=%s) ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,updated_at DESC LIMIT 300""",(status,status)).fetchall()
-    return {"items":[dict(r) for r in rows]}
+    rows=conn.execute("""SELECT t.id,t.ticket_number,t.user_id,t.subject,t.category,t.priority,t.status,t.assigned_to,t.created_at,t.updated_at,
+      CASE t.priority WHEN 'urgent' THEN t.created_at + INTERVAL '1 hour'
+        WHEN 'high' THEN t.created_at + INTERVAL '4 hours'
+        WHEN 'normal' THEN t.created_at + INTERVAL '24 hours'
+        ELSE t.created_at + INTERVAL '72 hours' END AS first_response_due_at,
+      (SELECT MIN(m.created_at) FROM kfi_support_messages m
+        WHERE m.ticket_id=t.id AND m.author_role='admin') AS first_response_at
+      FROM kfi_support_tickets t
+      WHERE (%s::text IS NULL OR t.status=%s)
+      ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,t.updated_at DESC LIMIT 300""",(status,status)).fetchall()
+    items=[]
+    for row in rows:
+        item=dict(row)
+        due, sla_status = _support_first_response_sla_status(
+            item["priority"], item["created_at"], item.get("first_response_at")
+        )
+        item["first_response_due_at"] = due
+        item["first_response_sla_status"] = sla_status
+        items.append(item)
+    return {"items":items}
 
 @app.get("/v1/admin/support/tickets/{ticket_id}")
 def admin_get_support_ticket(ticket_id: uuid.UUID, admin: UserContext = Depends(require_admin_roles("support_admin","operations_admin")), conn=Depends(db_connection)):
@@ -3721,6 +5084,13 @@ def admin_update_support_ticket(ticket_id: uuid.UUID, request: SupportTicketUpda
     if not changes: raise HTTPException(status_code=422,detail="Provide ticket fields to update.")
     if changes.get("status") not in {None,"open","in_progress","waiting_customer","resolved","closed"}: raise HTTPException(status_code=422,detail="Unsupported ticket status.")
     if changes.get("priority") not in {None,"low","normal","high","urgent"}: raise HTTPException(status_code=422,detail="Unsupported ticket priority.")
+    if "assigned_to" in changes and changes["assigned_to"] is not None:
+        assignee = conn.execute(
+            "SELECT role FROM kfi_admin_users WHERE user_id=%s AND status='active'",
+            (changes["assigned_to"],),
+        ).fetchone()
+        if not assignee or assignee["role"] not in {"super_admin", "operations_admin", "support_admin"}:
+            raise HTTPException(status_code=422,detail="Assignee must be an active support, operations or super administrator.")
     sets=[f"{k}=%({k})s" for k in changes]
     if changes.get("status") in {"resolved","closed"}: sets.append("resolved_at=COALESCE(resolved_at,NOW())")
     changes["ticket_id"]=ticket_id
@@ -3748,17 +5118,39 @@ def create_advertiser_invoice(request: AdvertInvoiceCreate, admin: UserContext =
     conn.commit()
     return dict(row)
 
+def _advertiser_invoice_transition_allowed(current_status: str, next_status: str) -> bool:
+    """Keep paid and void invoices terminal; enforce the billing lifecycle."""
+    transitions = {
+        "draft": {"draft", "issued", "void"},
+        "issued": {"issued", "paid", "overdue", "void"},
+        "overdue": {"overdue", "paid", "void"},
+        "paid": {"paid"},
+        "void": {"void"},
+    }
+    return next_status in transitions.get(current_status, set())
+
+
 @app.patch("/v1/admin/advertiser-invoices/{invoice_id}")
 def update_advertiser_invoice(invoice_id: uuid.UUID, request: AdvertInvoiceUpdate, admin: UserContext = Depends(require_admin_roles("finance_admin","operations_admin")), conn=Depends(db_connection)):
-    if request.status not in {"draft","issued","paid","void","overdue"}: raise HTTPException(status_code=422,detail="Unsupported invoice status.")
-    if request.status=="paid" and not (request.payment_reference or "").strip(): raise HTTPException(status_code=422,detail="Verified payment reference is required.")
+    if request.status not in {"draft","issued","paid","void","overdue"}:
+        raise HTTPException(status_code=422,detail="Unsupported invoice status.")
+    if request.status=="paid" and not (request.payment_reference or "").strip():
+        raise HTTPException(status_code=422,detail="Verified payment reference is required.")
+    current = conn.execute(
+        "SELECT status FROM kfi_advertiser_invoices WHERE id=%s FOR UPDATE",
+        (invoice_id,),
+    ).fetchone()
+    if not current:
+        raise HTTPException(status_code=404,detail="Advertiser invoice not found.")
+    if not _advertiser_invoice_transition_allowed(current["status"], request.status):
+        raise HTTPException(status_code=409,detail=f"Invoice cannot transition from {current['status']} to {request.status}.")
     row=conn.execute("""UPDATE kfi_advertiser_invoices SET status=%s,
       issued_at=CASE WHEN %s='issued' THEN COALESCE(issued_at,NOW()) ELSE issued_at END,
-      paid_at=CASE WHEN %s='paid' THEN NOW() ELSE paid_at END,
+      paid_at=CASE WHEN %s='paid' THEN COALESCE(paid_at,NOW()) ELSE paid_at END,
       payment_reference=COALESCE(%s,payment_reference),notes=COALESCE(%s,notes),updated_at=NOW()
       WHERE id=%s RETURNING *""",(request.status,request.status,request.status,request.payment_reference,request.notes,invoice_id)).fetchone()
     if not row: raise HTTPException(status_code=404,detail="Advertiser invoice not found.")
-    _admin_audit(conn,admin,"advertiser.invoice_updated","advertiser_invoice",str(invoice_id),{"status":request.status})
+    _admin_audit(conn,admin,"advertiser.invoice_updated","advertiser_invoice",str(invoice_id),{"from_status":current["status"],"status":request.status})
     conn.commit()
     return dict(row)
 
@@ -3830,7 +5222,7 @@ def readiness(conn=Depends(db_connection)):
     conn.execute("SELECT 1").fetchone()
     required_tables = [
         # Core football data and prediction services.
-        "kfi_fixtures", "kfi_prediction_ledger",
+        "kfi_fixtures", "kfi_prediction_ledger", "kfi_fixture_adjudications",
         # Membership, checkout, payment verification and reconciliation.
         "kfi_subscriptions", "kfi_payment_orders", "kfi_payment_events",
         "kfi_payment_reconciliations", "kfi_api_keys",
@@ -3851,6 +5243,12 @@ def readiness(conn=Depends(db_connection)):
         "kfi_pending_alerts", "kfi_user_kickoff_alert_state",
         # Subscriber saved-prediction history.
         "kfi_user_saved_predictions",
+        # Persistent model registry, experiment evidence and governance audit.
+        "kfi_data_provenance", "kfi_feature_snapshots", "kfi_model_experiments",
+        "kfi_model_registry", "kfi_model_registry_audit", "kfi_model_comparisons",
+        "kfi_model_artifacts", "kfi_model_serving_audit", "kfi_model_serving_pointers",
+        # Migration 025: operator-approved GPT team identity aliases.
+        "kfi_ai_team_aliases",
     ]
     rows = conn.execute(
         """SELECT table_name FROM information_schema.tables
@@ -3872,6 +5270,11 @@ def readiness(conn=Depends(db_connection)):
         )
 
     auth_configured = bool(settings.supabase_url and settings.supabase_anon_key)
+    if not auth_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured; set the Supabase URL and anon key before declaring the API ready.",
+        )
     pesapal_configured = bool(
         settings.pesapal_consumer_key and settings.pesapal_consumer_secret and settings.pesapal_ipn_id
     )
@@ -3888,3 +5291,1254 @@ def readiness(conn=Depends(db_connection)):
         "required_tables": len(required_tables),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# Persistent model registry governance. These routes never change the forecast engine.
+class ModelRegistryCreate(BaseModel):
+    model_name: str
+    model_version: str
+    market: str
+    experiment_id: str | None = None
+    calibration_status: str = "not_evaluated"
+
+
+class ModelRegistryTransition(BaseModel):
+    next_state: str
+    reason: str
+    calibration_status: str | None = None
+    evidence_experiment_id: str | None = None
+    comparison_id: str | None = None
+
+
+class ModelComparisonRequest(BaseModel):
+    champion_experiment_id: str
+    challenger_experiment_id: str
+    minimum_test_n: int = 100
+    minimum_brier_improvement: float = 0.0
+    maximum_log_loss_regression: float = 0.0
+
+
+class ModelRollbackRequest(BaseModel):
+    target_model_name: str
+    target_model_version: str
+    comparison_id: str
+    reason: str
+
+
+class AITeamAliasCreate(BaseModel):
+    alias_name: str
+    team_identity_key: str
+
+
+class ModelArtifactCreate(BaseModel):
+    experiment_id: str
+    artifact_format: str = "onnx"
+    artifact_base64: str
+    sha256: str
+    input_schema: dict = {}
+    output_schema: dict = {}
+
+
+class ModelServingActivate(BaseModel):
+    artifact_id: str
+    reason: str
+
+
+class ModelServingTrafficApproval(BaseModel):
+    enabled: bool
+    reason: str
+    comparison_id: str | None = None
+    runtime_parity_passed: bool = False
+    fallback_test_passed: bool = False
+    rollback_test_passed: bool = False
+    staging_release_id: str | None = None
+    evidence_report_sha256: str | None = None
+
+
+
+def validate_onnx_serving_contract(
+    market: str,
+    input_schema: dict,
+    output_schema: dict,
+    graph_inputs: list[str],
+    graph_outputs: list[str],
+) -> None:
+    """Fail closed unless the ONNX graph implements the exact KFI serving contract."""
+    from src.kfi.feature_store import EXPECTED_FEATURES
+
+    labels = {
+        "1x2": ["home", "draw", "away"],
+        "totals": ["over_2_5", "under_2_5"],
+        "btts": ["yes", "no"],
+    }.get(market)
+    if not labels:
+        raise HTTPException(status_code=422, detail="Unsupported ONNX market.")
+    if not isinstance(input_schema, dict) or not isinstance(output_schema, dict):
+        raise HTTPException(status_code=422, detail="Input and output schemas must be objects.")
+    if input_schema.get("feature_set") != "kfi_match_context" or str(
+        input_schema.get("feature_set_version")
+    ) != "1.0.0":
+        raise HTTPException(status_code=422, detail="Unsupported KFI feature-set contract.")
+    features = input_schema.get("features")
+    if features != list(EXPECTED_FEATURES):
+        raise HTTPException(status_code=422, detail="Input features must exactly match the versioned KFI feature contract.")
+    imputation_values = input_schema.get("imputation_values")
+    if not isinstance(imputation_values, dict) or set(imputation_values) != set(EXPECTED_FEATURES):
+        raise HTTPException(status_code=422, detail="A finite, explicit imputation value is required for every feature.")
+    try:
+        if any(not math.isfinite(float(imputation_values[name])) for name in EXPECTED_FEATURES):
+            raise ValueError("non-finite imputation")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Feature imputation values must all be finite numbers.") from exc
+    if input_schema.get("preprocessing") != "median_imputer_standard_scaler_logistic_regression":
+        raise HTTPException(status_code=422, detail="Unsupported ONNX preprocessing contract.")
+    if len(graph_inputs) != 1 or input_schema.get("input_name") not in graph_inputs:
+        raise HTTPException(status_code=422, detail="input_name must identify the ONNX graph's single input tensor.")
+    if output_schema.get("output_name") not in graph_outputs:
+        raise HTTPException(status_code=422, detail="output_name must identify an ONNX graph output tensor.")
+    if output_schema.get("labels") != labels:
+        raise HTTPException(status_code=422, detail="Output labels/order do not match the requested market contract.")
+
+
+@app.post("/v1/admin/models/{model_name}/{model_version}/{market}/artifacts", status_code=201)
+def stage_model_artifact(
+    model_name: str, model_version: str, market: str,
+    request: ModelArtifactCreate,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    """Validate and immutably stage an ONNX artifact; staging never activates serving."""
+    market = market.strip().lower()
+    reason = "Artifact passed SHA-256, ONNX graph and KFI market-contract validation; staged for shadow inference."
+    if request.artifact_format != "onnx":
+        raise HTTPException(status_code=422, detail="Only ONNX artifacts are accepted.")
+    if len(request.sha256) != 64 or any(ch not in "0123456789abcdef" for ch in request.sha256.lower()):
+        raise HTTPException(status_code=422, detail="sha256 must be a 64-character hexadecimal digest.")
+    if not isinstance(request.input_schema, dict) or not isinstance(request.output_schema, dict):
+        raise HTTPException(status_code=422, detail="Input and output schemas must be JSON objects.")
+    try:
+        artifact_bytes = base64.b64decode(request.artifact_base64, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="artifact_base64 is not valid base64.") from exc
+    if not artifact_bytes or len(artifact_bytes) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Artifact must be between 1 byte and 20 MiB.")
+    actual_hash = hashlib.sha256(artifact_bytes).hexdigest()
+    if actual_hash != request.sha256.lower():
+        raise HTTPException(status_code=422, detail="Artifact SHA-256 does not match the uploaded bytes.")
+    try:
+        import onnx
+        model = onnx.load_model_from_string(artifact_bytes)
+        onnx.checker.check_model(model)
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="ONNX validation runtime is not installed on this API instance.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"ONNX graph validation failed: {type(exc).__name__}.") from exc
+
+    graph_inputs = [item.name for item in model.graph.input]
+    graph_outputs = [item.name for item in model.graph.output]
+    validate_onnx_serving_contract(
+        market, request.input_schema, request.output_schema, graph_inputs, graph_outputs
+    )
+
+    registry = conn.execute(
+        """SELECT state, experiment_id FROM kfi_model_registry
+           WHERE model_name=%s AND model_version=%s AND market=%s FOR UPDATE""",
+        (model_name, model_version, market),
+    ).fetchone()
+    if not registry:
+        raise HTTPException(status_code=404, detail="Model registry version was not found.")
+    if registry["state"] not in {"candidate", "approved"}:
+        raise HTTPException(status_code=409, detail="Artifacts may only be staged for candidate or approved registry versions.")
+    if not registry["experiment_id"] or registry["experiment_id"] != request.experiment_id:
+        raise HTTPException(status_code=409, detail="Artifact experiment must match the registry version's linked experiment.")
+    experiment = conn.execute(
+        """SELECT status, market, model_name, model_version
+           FROM kfi_model_experiments WHERE experiment_id=%s""",
+        (request.experiment_id,),
+    ).fetchone()
+    if not experiment or experiment["status"] != "completed":
+        raise HTTPException(status_code=409, detail="Artifact requires a completed persisted experiment.")
+    if (experiment["market"], experiment["model_name"], experiment["model_version"]) != (market, model_name, model_version):
+        raise HTTPException(status_code=409, detail="Artifact identity does not match its experiment.")
+    existing_artifact = conn.execute(
+        """SELECT artifact_id,artifact_sha256,artifact_size_bytes,validation_status,
+                  input_schema,output_schema
+           FROM kfi_model_artifacts
+           WHERE model_name=%s AND model_version=%s AND market=%s AND artifact_sha256=%s""",
+        (model_name, model_version, market, actual_hash),
+    ).fetchone()
+    if existing_artifact:
+        if (existing_artifact["input_schema"] != request.input_schema
+                or existing_artifact["output_schema"] != request.output_schema):
+            raise HTTPException(status_code=409, detail="This artifact digest is already registered with a different serving schema.")
+        if existing_artifact["validation_status"] != "validated":
+            raise HTTPException(status_code=409, detail="This artifact digest was previously revoked.")
+        return {
+            "artifact_id": str(existing_artifact["artifact_id"]),
+            "market": market, "model_name": model_name, "model_version": model_version,
+            "sha256": actual_hash, "size_bytes": int(existing_artifact["artifact_size_bytes"]),
+            "validation_status": "validated", "already_staged": True,
+            "serving_activated": False,
+        }
+
+    artifact_id = str(uuid.uuid4())
+    report = {
+        "sha256_verified": True,
+        "onnx_checker": "passed",
+        "graph_inputs": graph_inputs,
+        "graph_outputs": graph_outputs,
+        "ir_version": int(model.ir_version),
+        "opset_imports": [{"domain": item.domain, "version": int(item.version)} for item in model.opset_import],
+        "serving_activated": False,
+    }
+    try:
+        conn.execute(
+            """INSERT INTO kfi_model_artifacts
+               (artifact_id,model_name,model_version,market,experiment_id,artifact_format,
+                artifact_sha256,artifact_size_bytes,artifact_bytes,input_schema,output_schema,
+                validation_status,validation_report,created_by)
+               VALUES (%s,%s,%s,%s,%s,'onnx',%s,%s,%s,%s::jsonb,%s::jsonb,
+                       'validated',%s::jsonb,%s)""",
+            (artifact_id,model_name,model_version,market,request.experiment_id,actual_hash,
+             len(artifact_bytes),artifact_bytes,json.dumps(request.input_schema),
+             json.dumps(request.output_schema),json.dumps(report),admin.id),
+        )
+    except psycopg.errors.UniqueViolation as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail="This exact artifact digest is already registered for the model version.") from exc
+    conn.execute(
+        """INSERT INTO kfi_model_serving_audit
+           (market,next_artifact_id,action,actor,reason,details)
+           VALUES (%s,%s,'staged',%s,%s,%s::jsonb)""",
+        (market,artifact_id,admin.id,reason,json.dumps(report)),
+    )
+    _admin_audit(conn,admin,"model.artifact_staged","model_artifact",artifact_id,
+                 {"market":market,"model_name":model_name,"model_version":model_version,
+                  "experiment_id":request.experiment_id,"sha256":actual_hash,
+                  "serving_activated":False})
+    conn.commit()
+    return {"artifact_id":artifact_id,"market":market,"model_name":model_name,
+            "model_version":model_version,"sha256":actual_hash,
+            "size_bytes":len(artifact_bytes),"validation_status":"validated",
+            "serving_activated":False,"validation_report":report}
+
+
+@app.get("/v1/admin/models/{model_name}/{model_version}/{market}/artifacts")
+def list_model_artifacts(
+    model_name: str, model_version: str, market: str,
+    admin: UserContext = Depends(require_admin_roles("super_admin","operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT artifact_id,experiment_id,artifact_format,artifact_sha256,
+                  artifact_size_bytes,validation_status,validation_report,created_by,created_at
+           FROM kfi_model_artifacts
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           ORDER BY created_at DESC LIMIT 50""",
+        (model_name,model_version,market.lower()),
+    ).fetchall()
+    return {"items":[dict(row) for row in rows],"serving_activated":False}
+
+
+@app.post("/v1/admin/model-serving/{market}/activate", status_code=200)
+def activate_model_serving_pointer(
+    market: str,
+    request: ModelServingActivate,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    """Select a governed artifact for shadow inference only; never enables production traffic."""
+    market = market.strip().lower()
+    reason = request.reason.strip()
+    if market not in {"1x2", "totals", "btts"}:
+        raise HTTPException(status_code=422, detail="Unsupported model serving market.")
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A concise serving activation reason is required.")
+    try:
+        artifact_id = str(uuid.UUID(request.artifact_id))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail="artifact_id must be a valid UUID.") from exc
+
+    row = conn.execute(
+        """SELECT a.artifact_id, a.model_name, a.model_version, a.market,
+                  a.experiment_id AS artifact_experiment_id, a.artifact_sha256,
+                  a.artifact_bytes, a.input_schema, a.output_schema,
+                  a.validation_status, r.model_name AS registry_model_name,
+                  r.model_version AS registry_model_version,
+                  r.market AS registry_market, r.experiment_id AS registry_experiment_id,
+                  r.state AS registry_state, r.calibration_status,
+                  e.status AS experiment_status
+           FROM kfi_model_artifacts a
+           JOIN kfi_model_registry r
+             ON r.model_name=a.model_name AND r.model_version=a.model_version
+            AND r.market=a.market
+           JOIN kfi_model_experiments e ON e.experiment_id=a.experiment_id
+           WHERE a.artifact_id=%s AND a.market=%s
+           FOR UPDATE OF r""",
+        (artifact_id, market),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Validated model artifact was not found for this market.")
+    pointer = {
+        "pointer_market": market,
+        "pointer_model_name": row["model_name"],
+        "pointer_model_version": row["model_version"],
+        "artifact_id": row["artifact_id"],
+        "artifact_sha256": row["artifact_sha256"],
+        "artifact_bytes": row["artifact_bytes"],
+        "artifact_model_name": row["model_name"],
+        "artifact_model_version": row["model_version"],
+        "artifact_market": row["market"],
+        "artifact_experiment_id": row["artifact_experiment_id"],
+        "validation_status": row["validation_status"],
+        "registry_model_name": row["registry_model_name"],
+        "registry_model_version": row["registry_model_version"],
+        "registry_market": row["registry_market"],
+        "registry_experiment_id": row["registry_experiment_id"],
+        "registry_state": row["registry_state"],
+        "calibration_status": row["calibration_status"],
+        "experiment_status": row["experiment_status"],
+        "input_schema": row["input_schema"],
+        "output_schema": row["output_schema"],
+    }
+    readiness = assess_model_serving_pointer(pointer)
+    if not readiness.get("shadow_inference_ready"):
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Artifact is not ready for shadow inference.", "diagnostics": readiness},
+        )
+
+    try:
+        from src.kfi.onnx_serving import run_onnx_1x2, run_onnx_binary
+        features = row["input_schema"]["imputation_values"]
+        if market == "1x2":
+            smoke = run_onnx_1x2(
+                bytes(row["artifact_bytes"]), row["artifact_sha256"],
+                features, row["input_schema"], row["output_schema"],
+            )
+        else:
+            smoke = run_onnx_binary(
+                market, bytes(row["artifact_bytes"]), row["artifact_sha256"],
+                features, row["input_schema"], row["output_schema"],
+            )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"ONNX CPU smoke inference failed: {type(exc).__name__}.",
+        ) from exc
+
+    existing = conn.execute(
+        "SELECT artifact_id, traffic_enabled FROM kfi_model_serving_pointers WHERE market=%s FOR UPDATE",
+        (market,),
+    ).fetchone()
+    if existing and existing["traffic_enabled"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Disable production traffic explicitly before changing the selected serving artifact.",
+        )
+    conn.execute(
+        """INSERT INTO kfi_model_serving_pointers
+           (market,artifact_id,model_name,model_version,artifact_sha256,activated_by,activated_at,reason,
+            traffic_enabled,traffic_enabled_by,traffic_enabled_at,traffic_disabled_reason)
+           VALUES (%s,%s,%s,%s,%s,%s,NOW(),%s,FALSE,NULL,NULL,NULL)
+           ON CONFLICT (market) DO UPDATE SET
+             artifact_id=EXCLUDED.artifact_id,
+             model_name=EXCLUDED.model_name,
+             model_version=EXCLUDED.model_version,
+             artifact_sha256=EXCLUDED.artifact_sha256,
+             activated_by=EXCLUDED.activated_by,
+             activated_at=NOW(),
+             reason=EXCLUDED.reason,
+             traffic_enabled=FALSE,
+             traffic_enabled_by=NULL,
+             traffic_enabled_at=NULL,
+             traffic_disabled_reason=NULL""",
+        (market, row["artifact_id"], row["model_name"], row["model_version"],
+         row["artifact_sha256"], admin.id, reason),
+    )
+    conn.execute(
+        """INSERT INTO kfi_model_serving_audit
+           (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+           VALUES (%s,%s,%s,'activated',%s,%s,%s::jsonb)""",
+        (market, existing["artifact_id"] if existing else None, row["artifact_id"],
+         admin.id, reason, json.dumps({
+             "mode": "shadow_only", "traffic_enabled": False,
+             "readiness": readiness, "smoke_inference_status": smoke.get("inference_status"),
+             "smoke_inference_latency_ms": smoke.get("inference_latency_ms"),
+         })),
+    )
+    _admin_audit(conn, admin, "model.serving_pointer_activated", "model_serving_pointer",
+                 market, {"artifact_id": str(row["artifact_id"]), "model_name": row["model_name"],
+                          "model_version": row["model_version"], "traffic_enabled": False,
+                          "reason": reason})
+    conn.commit()
+    return {
+        "status": "shadow_pointer_activated", "market": market,
+        "artifact_id": str(row["artifact_id"]), "model_name": row["model_name"],
+        "model_version": row["model_version"], "traffic_enabled": False,
+        "production_traffic_routed": False,
+        "smoke_inference_status": smoke.get("inference_status"),
+    }
+
+
+@app.post("/v1/admin/model-serving/{market}/production-traffic", status_code=200)
+def control_model_production_traffic(
+    market: str,
+    request: ModelServingTrafficApproval,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    """Enable traffic only after persisted shadow evidence and explicit release attestations."""
+    market = market.strip().lower()
+    reason = request.reason.strip()
+    if market not in {"1x2", "totals", "btts"}:
+        raise HTTPException(status_code=422, detail="Unsupported model serving market.")
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A concise traffic-control reason is required.")
+
+    pointer = conn.execute(
+        """SELECT p.market AS pointer_market, p.artifact_id,
+                  p.model_name AS pointer_model_name,
+                  p.model_version AS pointer_model_version,
+                  p.artifact_sha256, p.traffic_enabled,
+                  a.model_name AS artifact_model_name,
+                  a.model_version AS artifact_model_version,
+                  a.market AS artifact_market,
+                  a.experiment_id AS artifact_experiment_id,
+                  a.artifact_bytes, a.input_schema, a.output_schema, a.validation_status,
+                  r.model_name AS registry_model_name, r.model_version AS registry_model_version,
+                  r.market AS registry_market, r.experiment_id AS registry_experiment_id,
+                  r.state AS registry_state, r.calibration_status,
+                  e.status AS experiment_status
+           FROM kfi_model_serving_pointers p
+           JOIN kfi_model_artifacts a ON a.artifact_id=p.artifact_id
+           JOIN kfi_model_registry r
+             ON r.model_name=p.model_name AND r.model_version=p.model_version
+            AND r.market=p.market
+           JOIN kfi_model_experiments e ON e.experiment_id=a.experiment_id
+           WHERE p.market=%s FOR UPDATE OF p,r""",
+        (market,),
+    ).fetchone()
+    if not pointer:
+        raise HTTPException(status_code=404, detail="No selected serving pointer exists for this market.")
+
+    if not request.enabled:
+        conn.execute(
+            """UPDATE kfi_model_serving_pointers
+               SET traffic_enabled=FALSE, traffic_disabled_reason=%s
+               WHERE market=%s""",
+            (reason, market),
+        )
+        conn.execute(
+            """INSERT INTO kfi_model_serving_audit
+               (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+               VALUES (%s,%s,%s,'deactivated',%s,%s,%s::jsonb)""",
+            (market, pointer["artifact_id"], pointer["artifact_id"], admin.id, reason,
+             json.dumps({"traffic_enabled": False, "pointer_retained_for_shadow": True})),
+        )
+        _admin_audit(conn, admin, "model.production_traffic_disabled", "model_serving_pointer",
+                     market, {"artifact_id": str(pointer["artifact_id"]), "reason": reason})
+        conn.commit()
+        return {"status": "production_traffic_disabled", "market": market,
+                "production_traffic_routed": False, "baseline_fallback": True}
+
+    if pointer["registry_state"] != "production":
+        raise HTTPException(status_code=409, detail="The selected model must first pass governance and enter production registry state.")
+    if pointer["calibration_status"] not in {"passed", "waived_with_audit"}:
+        raise HTTPException(status_code=409, detail="Production traffic requires passed calibration or an audited waiver.")
+    if not request.comparison_id or not request.runtime_parity_passed or not request.fallback_test_passed or not request.rollback_test_passed:
+        raise HTTPException(status_code=422, detail="Matched-cohort comparison, runtime parity, fallback and rollback evidence are all required.")
+    if not request.staging_release_id or len(request.staging_release_id.strip()) > 160:
+        raise HTTPException(status_code=422, detail="A verified staging release identifier is required.")
+    evidence_hash = (request.evidence_report_sha256 or "").strip().lower()
+    if len(evidence_hash) != 64 or any(ch not in "0123456789abcdef" for ch in evidence_hash):
+        raise HTTPException(status_code=422, detail="evidence_report_sha256 must be a SHA-256 digest.")
+
+    try:
+        comparison_id = str(uuid.UUID(request.comparison_id))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail="comparison_id must be a valid UUID.") from exc
+    comparison = conn.execute(
+        """SELECT status,evidence FROM kfi_model_comparisons
+           WHERE comparison_id=%s AND challenger_experiment_id=%s AND market=%s""",
+        (comparison_id, pointer["registry_experiment_id"], market),
+    ).fetchone()
+    comparison_evidence = (comparison["evidence"] or {}) if comparison else {}
+    if (not comparison or comparison["status"] != "evidence_passed"
+            or comparison_evidence.get("cohort_match") is not True
+            or int(comparison_evidence.get("n_test") or 0) < 100):
+        raise HTTPException(status_code=409, detail="A passing matched-cohort comparison with at least 100 final-test rows is required.")
+
+    telemetry = conn.execute(
+        """SELECT COUNT(*) AS attempts,
+                  COUNT(*) FILTER (WHERE market.value->>'status'='success') AS successful,
+                  COUNT(*) FILTER (WHERE market.value->>'status'='unavailable') AS unavailable,
+                  percentile_cont(0.95) WITHIN GROUP (
+                      ORDER BY NULLIF(market.value->'prediction'->>'inference_latency_ms','')::double precision
+                  ) FILTER (
+                      WHERE market.value->>'status'='success'
+                        AND NULLIF(market.value->'prediction'->>'inference_latency_ms','') IS NOT NULL
+                  ) AS p95_latency_ms
+           FROM kfi_prediction_ledger p
+           CROSS JOIN LATERAL jsonb_each(
+               CASE
+                   WHEN jsonb_typeof(p.payload->'evidence_quality'->'shadow_model_inference'->'markets')='object'
+                   THEN p.payload->'evidence_quality'->'shadow_model_inference'->'markets'
+                   ELSE '{}'::jsonb
+               END
+           ) AS market
+           WHERE market.key=%s
+             AND market.value->>'artifact_sha256'=BTRIM(%s)
+             AND NULLIF(p.payload->>'generated_at_utc','')::timestamptz >= NOW() - INTERVAL '30 days'""",
+        (market, pointer["artifact_sha256"]),
+    ).fetchone()
+    attempts = int(telemetry["attempts"] or 0)
+    successful = int(telemetry["successful"] or 0)
+    unavailable = int(telemetry["unavailable"] or 0)
+    p95_latency = float(telemetry["p95_latency_ms"]) if telemetry["p95_latency_ms"] is not None else None
+    try:
+        latency_limit = float(os.getenv("KFI_ONNX_MAX_P95_LATENCY_MS", "250"))
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="KFI_ONNX_MAX_P95_LATENCY_MS is invalid.") from exc
+    if latency_limit <= 0 or p95_latency is None or p95_latency > latency_limit:
+        raise HTTPException(status_code=409, detail="Shadow inference p95 latency is missing or exceeds the configured production limit.")
+    if attempts < 100 or successful < 100 or unavailable != 0:
+        raise HTTPException(status_code=409, detail="Require at least 100 successful shadow inferences and zero unavailable results in the last 30 days.")
+
+    readiness = assess_model_serving_pointer(dict(pointer))
+    if not readiness.get("shadow_inference_ready"):
+        raise HTTPException(status_code=409, detail={"message": "Serving pointer is not inference-ready.", "diagnostics": readiness})
+    try:
+        from src.kfi.onnx_serving import run_onnx_1x2, run_onnx_binary
+        features = pointer["input_schema"]["imputation_values"]
+        if market == "1x2":
+            smoke = run_onnx_1x2(bytes(pointer["artifact_bytes"]), pointer["artifact_sha256"],
+                                 features, pointer["input_schema"], pointer["output_schema"])
+        else:
+            smoke = run_onnx_binary(market, bytes(pointer["artifact_bytes"]), pointer["artifact_sha256"],
+                                    features, pointer["input_schema"], pointer["output_schema"])
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"Final ONNX CPU smoke test failed: {type(exc).__name__}.") from exc
+
+    conn.execute(
+        """UPDATE kfi_model_serving_pointers
+           SET traffic_enabled=TRUE, traffic_enabled_by=%s, traffic_enabled_at=NOW(),
+               traffic_disabled_reason=NULL
+           WHERE market=%s""",
+        (admin.id, market),
+    )
+    details = {
+        "traffic_enabled": True,
+        "comparison_id": comparison_id,
+        "cohort_match": True,
+        "n_test": int(comparison_evidence.get("n_test") or 0),
+        "shadow_attempts_30d": attempts,
+        "shadow_successful_30d": successful,
+        "shadow_unavailable_30d": unavailable,
+        "shadow_p95_latency_ms": p95_latency,
+        "configured_p95_latency_limit_ms": latency_limit,
+        "runtime_parity_passed": request.runtime_parity_passed,
+        "fallback_test_passed": request.fallback_test_passed,
+        "rollback_test_passed": request.rollback_test_passed,
+        "staging_release_id": request.staging_release_id,
+        "evidence_report_sha256": evidence_hash,
+        "smoke_inference_status": smoke.get("inference_status"),
+    }
+    conn.execute(
+        """INSERT INTO kfi_model_serving_audit
+           (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+           VALUES (%s,%s,%s,'activated',%s,%s,%s::jsonb)""",
+        (market, pointer["artifact_id"], pointer["artifact_id"], admin.id, reason, json.dumps(details)),
+    )
+    _admin_audit(conn, admin, "model.production_traffic_enabled", "model_serving_pointer",
+                 market, {"artifact_id": str(pointer["artifact_id"]), **details, "reason": reason})
+    conn.commit()
+    return {
+        "status": "production_traffic_enabled",
+        "market": market,
+        "production_traffic_routed": True,
+        "takes_effect_on_next_forecast_generation": True,
+        "shadow_p95_latency_ms": p95_latency,
+        "shadow_successful_30d": successful,
+    }
+
+
+@app.get("/v1/admin/models/{model_name}/{model_version}/{market}/history")
+def model_registry_history(
+    model_name: str, model_version: str, market: str,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    rows = conn.execute(
+        """SELECT audit_id, prior_state, new_state, actor, reason, created_at
+           FROM kfi_model_registry_audit
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           ORDER BY created_at DESC, audit_id DESC LIMIT 200""",
+        (model_name, model_version, market.lower()),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@app.post("/v1/admin/models/compare", status_code=201)
+def compare_registered_model_experiments(
+    request: ModelComparisonRequest,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    if request.minimum_test_n < 1 or request.minimum_test_n > 100000:
+        raise HTTPException(status_code=422, detail="minimum_test_n must be between 1 and 100000.")
+    if not (0 <= request.minimum_brier_improvement <= 2):
+        raise HTTPException(status_code=422, detail="minimum_brier_improvement must be between 0 and 2.")
+    if not (0 <= request.maximum_log_loss_regression <= 20):
+        raise HTTPException(status_code=422, detail="maximum_log_loss_regression must be between 0 and 20.")
+    if request.champion_experiment_id == request.challenger_experiment_id:
+        raise HTTPException(status_code=422, detail="Champion and challenger must be different experiments.")
+    records = conn.execute(
+        """SELECT experiment_id, market, model_name, model_version, holdout_start,
+                  holdout_end, holdout_n, metrics, data_snapshot_hash,
+                  feature_snapshot_hash, status
+           FROM kfi_model_experiments WHERE experiment_id = ANY(%s)""",
+        ([request.champion_experiment_id, request.challenger_experiment_id],),
+    ).fetchall()
+    by_id = {row["experiment_id"]: row for row in records}
+    champion = by_id.get(request.champion_experiment_id)
+    challenger = by_id.get(request.challenger_experiment_id)
+    if not champion or not challenger:
+        raise HTTPException(status_code=404, detail="Both persisted experiments must exist.")
+    if champion["status"] != "completed" or challenger["status"] != "completed":
+        raise HTTPException(status_code=409, detail="Both experiments must be completed.")
+    if champion["market"] != challenger["market"]:
+        raise HTTPException(status_code=409, detail="Experiments from different markets cannot be compared.")
+    def cohort_hash(record):
+        payload = {
+            "market": record["market"],
+            "holdout_start": record["holdout_start"].isoformat(),
+            "holdout_end": record["holdout_end"].isoformat(),
+            "holdout_n": int(record["holdout_n"]),
+            "data_snapshot_hash": record["data_snapshot_hash"],
+            "feature_snapshot_hash": record["feature_snapshot_hash"],
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    champion_metrics, challenger_metrics = champion["metrics"] or {}, challenger["metrics"] or {}
+    from src.kfi.intelligence_contracts import assess_challenger
+    try:
+        evidence = assess_challenger(
+            market=champion["market"],
+            champion={
+                "model_version": champion["model_version"],
+                "brier_score": champion_metrics.get("brier_score"),
+                "log_loss": champion_metrics.get("log_loss"),
+                "n_test": champion["holdout_n"],
+                "evaluation_id": cohort_hash(champion),
+                "evaluation_end": champion["holdout_end"].isoformat(),
+            },
+            challenger={
+                "model_version": challenger["model_version"],
+                "brier_score": challenger_metrics.get("brier_score"),
+                "log_loss": challenger_metrics.get("log_loss"),
+                "n_test": challenger["holdout_n"],
+                "evaluation_id": cohort_hash(challenger),
+                "evaluation_end": challenger["holdout_end"].isoformat(),
+            },
+            minimum_test_n=request.minimum_test_n,
+            minimum_brier_improvement=request.minimum_brier_improvement,
+            maximum_log_loss_regression=request.maximum_log_loss_regression,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Experiment metrics are incomplete or invalid: {exc}") from exc
+    comparison_id = str(uuid.uuid4())
+    cohort_match = cohort_hash(champion) == cohort_hash(challenger)
+    evidence.update({
+        "comparison_id": comparison_id,
+        "champion_experiment_id": champion["experiment_id"],
+        "challenger_experiment_id": challenger["experiment_id"],
+        "cohort_match": cohort_match,
+        "champion_data_snapshot_hash": champion["data_snapshot_hash"],
+        "challenger_data_snapshot_hash": challenger["data_snapshot_hash"],
+        "champion_feature_snapshot_hash": champion["feature_snapshot_hash"],
+        "challenger_feature_snapshot_hash": challenger["feature_snapshot_hash"],
+        "promotion_eligible": False,
+    })
+    conn.execute(
+        """INSERT INTO kfi_model_comparisons
+           (comparison_id, market, champion_experiment_id, challenger_experiment_id,
+            evaluation_cohort_hash, status, evidence, created_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s)""",
+        (comparison_id, champion["market"], champion["experiment_id"],
+         challenger["experiment_id"], cohort_hash(champion), evidence["status"],
+         json.dumps(evidence, default=str), admin.id),
+    )
+    _admin_audit(conn, admin, "model.champion_challenger_compared", "model_comparison",
+                 comparison_id, {"market": champion["market"], "status": evidence["status"],
+                                 "champion_experiment_id": champion["experiment_id"],
+                                 "challenger_experiment_id": challenger["experiment_id"]})
+    conn.commit()
+    return evidence
+
+
+
+@app.post("/v1/admin/models/{market}/rollback")
+def rollback_production_model(
+    market: str,
+    request: ModelRollbackRequest,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    reason = request.reason.strip()
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A documented rollback reason is required.")
+    market = market.lower()
+    incumbent = conn.execute(
+        """SELECT model_name, model_version, market, state, experiment_id,
+                  calibration_status
+           FROM kfi_model_registry
+           WHERE market=%s AND state='production' FOR UPDATE""",
+        (market,),
+    ).fetchone()
+    target = conn.execute(
+        """SELECT model_name, model_version, market, state, experiment_id,
+                  calibration_status
+           FROM kfi_model_registry
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           FOR UPDATE""",
+        (request.target_model_name, request.target_model_version, market),
+    ).fetchone()
+    if not incumbent:
+        raise HTTPException(status_code=409, detail="There is no registered production model to roll back from.")
+    if not target or target["state"] != "approved":
+        raise HTTPException(status_code=409, detail="Rollback target must be an approved model version.")
+    if not target["experiment_id"] or not incumbent["experiment_id"]:
+        raise HTTPException(status_code=409, detail="Both versions must have persisted experiment records.")
+    comparison = conn.execute(
+        """SELECT status, evidence FROM kfi_model_comparisons
+           WHERE comparison_id=%s AND champion_experiment_id=%s
+             AND challenger_experiment_id=%s AND market=%s""",
+        (request.comparison_id, incumbent["experiment_id"], target["experiment_id"], market),
+    ).fetchone()
+    evidence = comparison["evidence"] if comparison else {}
+    if not comparison or comparison["status"] != "evidence_passed" or evidence.get("cohort_match") is not True or int(evidence.get("n_test") or 0) < 100:
+        raise HTTPException(status_code=409, detail="Rollback requires a passing matched-cohort comparison against the current production model.")
+    if target["calibration_status"] not in {"passed", "waived_with_audit"}:
+        raise HTTPException(status_code=409, detail="Rollback target must have passed calibration or an audited waiver.")
+    changed_at = datetime.now(timezone.utc).isoformat()
+    from src.kfi.intelligence_contracts import validate_model_transition
+    try:
+        validate_model_transition(
+            current_state=incumbent["state"], next_state="retired", actor=admin.id,
+            changed_at=changed_at, calibration_status=incumbent["calibration_status"],
+            evidence_status="evidence_passed",
+        )
+        validate_model_transition(
+            current_state=target["state"], next_state="production", actor=admin.id,
+            changed_at=changed_at, calibration_status=target["calibration_status"],
+            evidence_status="evidence_passed",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    conn.execute(
+        """UPDATE kfi_model_registry SET state='retired', updated_at=NOW(),
+                  rollback_target=%s
+           WHERE model_name=%s AND model_version=%s AND market=%s""",
+        (f"{target['model_name']}:{target['model_version']}", incumbent["model_name"],
+         incumbent["model_version"], market),
+    )
+    conn.execute(
+        """UPDATE kfi_model_registry SET state='production', approval_actor=%s,
+                  approval_at=NOW(), updated_at=NOW(), rollback_target=%s
+           WHERE model_name=%s AND model_version=%s AND market=%s""",
+        (admin.id, f"{incumbent['model_name']}:{incumbent['model_version']}",
+         target["model_name"], target["model_version"], market),
+    )
+    prior_pointer = conn.execute(
+        """SELECT artifact_id,traffic_enabled FROM kfi_model_serving_pointers
+           WHERE market=%s FOR UPDATE""",
+        (market,),
+    ).fetchone()
+    target_artifact = conn.execute(
+        """SELECT artifact_id,artifact_sha256 FROM kfi_model_artifacts
+           WHERE model_name=%s AND model_version=%s AND market=%s
+             AND experiment_id=%s AND validation_status='validated'
+           ORDER BY created_at DESC LIMIT 1""",
+        (target["model_name"], target["model_version"], market, target["experiment_id"]),
+    ).fetchone()
+    # Rollback always disables live routing first. A validated target artifact,
+    # if available, is selected for shadow revalidation only.
+    if prior_pointer:
+        conn.execute(
+            """UPDATE kfi_model_serving_pointers
+               SET traffic_enabled=FALSE,
+                   traffic_disabled_reason=%s
+               WHERE market=%s""",
+            (f"Registry rollback requires shadow revalidation: {reason}", market),
+        )
+        conn.execute(
+            """INSERT INTO kfi_model_serving_audit
+               (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+               VALUES (%s,%s,%s,'deactivated',%s,%s,%s::jsonb)""",
+            (market, prior_pointer["artifact_id"], prior_pointer["artifact_id"], admin.id,
+             reason, json.dumps({"traffic_enabled": False, "rollback": True})),
+        )
+    if target_artifact:
+        conn.execute(
+            """INSERT INTO kfi_model_serving_pointers
+               (market,artifact_id,model_name,model_version,artifact_sha256,
+                activated_by,activated_at,reason,traffic_enabled,traffic_enabled_by,
+                traffic_enabled_at,traffic_disabled_reason)
+               VALUES (%s,%s,%s,%s,%s,%s,NOW(),%s,FALSE,NULL,NULL,%s)
+               ON CONFLICT (market) DO UPDATE SET
+                 artifact_id=EXCLUDED.artifact_id,
+                 model_name=EXCLUDED.model_name,
+                 model_version=EXCLUDED.model_version,
+                 artifact_sha256=EXCLUDED.artifact_sha256,
+                 activated_by=EXCLUDED.activated_by,
+                 activated_at=NOW(),
+                 reason=EXCLUDED.reason,
+                 traffic_enabled=FALSE,
+                 traffic_enabled_by=NULL,
+                 traffic_enabled_at=NULL,
+                 traffic_disabled_reason=EXCLUDED.traffic_disabled_reason""",
+            (market, target_artifact["artifact_id"], target["model_name"], target["model_version"],
+             target_artifact["artifact_sha256"], admin.id,
+             f"Rollback target selected for shadow revalidation: {reason}",
+             "Rollback target must pass shadow acceptance before traffic is re-enabled."),
+        )
+        conn.execute(
+            """INSERT INTO kfi_model_serving_audit
+               (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+               VALUES (%s,%s,%s,'activated',%s,%s,%s::jsonb)""",
+            (market, prior_pointer["artifact_id"] if prior_pointer else None,
+             target_artifact["artifact_id"], admin.id, reason,
+             json.dumps({"mode": "shadow_only", "traffic_enabled": False, "rollback_target": True})),
+        )
+    for item, next_state, detail in (
+        (incumbent, "retired", f"Atomic rollback: {reason}"),
+        (target, "production", f"Atomic rollback target activated in registry: {reason}"),
+    ):
+        conn.execute(
+            """INSERT INTO kfi_model_registry_audit
+               (model_name, model_version, market, prior_state, new_state, actor, reason)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+            (item["model_name"], item["model_version"], market, item["state"],
+             next_state, admin.id, detail),
+        )
+    _admin_audit(conn, admin, "model.registry_rollback", "model_registry",
+                 f"{market}:{target['model_name']}:{target['model_version']}",
+                 {"retired_model": f"{incumbent['model_name']}:{incumbent['model_version']}",
+                  "target_model": f"{target['model_name']}:{target['model_version']}",
+                  "comparison_id": request.comparison_id, "serving_traffic_changed": False,
+                  "traffic_disabled_for_shadow_revalidation": True,
+                  "target_artifact_selected": bool(target_artifact),
+                  "reason": reason})
+    conn.commit()
+    return {"status": "registry_rollback_recorded",
+            "retired": f"{incumbent['model_name']}:{incumbent['model_version']}",
+            "target": f"{target['model_name']}:{target['model_version']}",
+            "serving_traffic_changed": False,
+            "production_traffic_enabled": False,
+            "target_artifact_selected_for_shadow": bool(target_artifact)}
+
+
+def assess_model_serving_pointer(pointer: dict | None) -> dict:
+    """Assess control-plane integrity without changing inference traffic."""
+    if not pointer:
+        return {
+            "status": "no_serving_pointer",
+            "control_plane_valid": False,
+            "inference_adapter_enabled": False,
+            "shadow_adapter_integrated": True,
+            "production_traffic_routed": False,
+            "traffic_changed": False,
+            "checks": {"pointer_present": False},
+        }
+
+    artifact_bytes = pointer.get("artifact_bytes")
+    actual_hash = hashlib.sha256(bytes(artifact_bytes)).hexdigest() if artifact_bytes is not None else None
+    expected_hash = str(pointer.get("artifact_sha256") or "").strip().lower()
+    checks = {
+        "pointer_present": True,
+        "artifact_present": artifact_bytes is not None,
+        "artifact_sha256_matches": bool(actual_hash and expected_hash and actual_hash == expected_hash),
+        "artifact_validation_passed": pointer.get("validation_status") == "validated",
+        "registry_identity_matches": (
+            pointer.get("pointer_model_name") == pointer.get("artifact_model_name")
+            == pointer.get("registry_model_name")
+            and pointer.get("pointer_model_version") == pointer.get("artifact_model_version")
+            == pointer.get("registry_model_version")
+            and pointer.get("pointer_market") == pointer.get("artifact_market")
+            == pointer.get("registry_market")
+        ),
+        "registry_state_eligible": pointer.get("registry_state") in {"approved", "production"},
+        "calibration_eligible": pointer.get("calibration_status") in {"passed", "waived_with_audit"},
+        "experiment_completed": pointer.get("experiment_status") == "completed",
+        "registry_experiment_matches": (
+            bool(pointer.get("registry_experiment_id"))
+            and pointer.get("registry_experiment_id") == pointer.get("artifact_experiment_id")
+        ),
+    }
+    control_plane_valid = all(checks.values())
+    market = str(pointer.get("pointer_market") or "").lower()
+    expected_labels = {
+        "1x2": ["home", "draw", "away"],
+        "totals": ["over_2_5", "under_2_5"],
+        "btts": ["yes", "no"],
+    }.get(market)
+    input_schema = pointer.get("input_schema")
+    output_schema = pointer.get("output_schema")
+    feature_names = input_schema.get("features") if isinstance(input_schema, dict) else None
+    imputation_values = input_schema.get("imputation_values") if isinstance(input_schema, dict) else None
+    try:
+        imputation_values_valid = (
+            isinstance(imputation_values, dict)
+            and set(imputation_values) == set(feature_names or [])
+            and all(math.isfinite(float(value)) for value in imputation_values.values())
+        )
+    except (TypeError, ValueError):
+        imputation_values_valid = False
+    adapter_contract_supported = bool(
+        expected_labels
+        and isinstance(feature_names, list)
+        and feature_names
+        and all(isinstance(name, str) and name for name in feature_names)
+        and len(feature_names) == len(set(feature_names))
+        and input_schema.get("feature_set") == "kfi_match_context"
+        and str(input_schema.get("feature_set_version")) == "1.0.0"
+        and input_schema.get("input_name")
+        and input_schema.get("preprocessing") == "median_imputer_standard_scaler_logistic_regression"
+        and imputation_values_valid
+        and isinstance(output_schema, dict)
+        and output_schema.get("output_name")
+        and output_schema.get("labels") == expected_labels
+    )
+    runtime_available = importlib.util.find_spec("onnxruntime") is not None
+    shadow_inference_ready = bool(
+        control_plane_valid and adapter_contract_supported and runtime_available
+    )
+    return {
+        "status": (
+            "production_traffic_enabled"
+            if shadow_inference_ready and pointer.get("traffic_enabled") is True
+                and pointer.get("registry_state") == "production"
+            else "shadow_inference_ready" if shadow_inference_ready else
+            "control_plane_valid_adapter_contract_or_runtime_pending" if control_plane_valid else
+            "control_plane_integrity_failed"
+        ),
+        "control_plane_valid": control_plane_valid,
+        "adapter_contract_supported": adapter_contract_supported,
+        "onnxruntime_available": runtime_available,
+        "shadow_inference_ready": shadow_inference_ready,
+        "inference_adapter_enabled": False,
+        "shadow_adapter_integrated": True,
+        "traffic_enabled": bool(pointer.get("traffic_enabled", False)),
+        "production_traffic_routed": bool(
+            pointer.get("traffic_enabled") is True and pointer.get("registry_state") == "production"
+        ),
+        "traffic_changed": False,
+        "market": pointer.get("pointer_market"),
+        "model_name": pointer.get("pointer_model_name"),
+        "model_version": pointer.get("pointer_model_version"),
+        "artifact_id": str(pointer.get("artifact_id")) if pointer.get("artifact_id") else None,
+        "artifact_sha256": expected_hash or None,
+        "artifact_size_bytes": len(bytes(artifact_bytes)) if artifact_bytes is not None else None,
+        "registry_state": pointer.get("registry_state"),
+        "calibration_status": pointer.get("calibration_status"),
+        "experiment_status": pointer.get("experiment_status"),
+        "checks": checks,
+        "next_gate": (
+            "Run the forecast worker and evaluate shadow outputs against the baseline."
+            if shadow_inference_ready else
+            "Register the exact market feature/output schemas and install ONNX Runtime."
+            if control_plane_valid else
+            "Resolve artifact integrity, registry approval, calibration and experiment gates."
+        ),
+    }
+
+
+@app.get("/v1/admin/model-serving/{market}/diagnostics")
+def model_serving_diagnostics(
+    market: str,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    """Read-only integrity diagnostics for a market serving pointer; never activates serving."""
+    market = market.strip().lower()
+    row = conn.execute(
+        """SELECT
+               p.market AS pointer_market,
+               p.artifact_id,
+               p.model_name AS pointer_model_name,
+               p.model_version AS pointer_model_version,
+               p.artifact_sha256,
+               p.traffic_enabled,
+               a.model_name AS artifact_model_name,
+               a.model_version AS artifact_model_version,
+               a.market AS artifact_market,
+               a.experiment_id AS artifact_experiment_id,
+               a.artifact_bytes,
+               a.artifact_format,
+               a.input_schema,
+               a.output_schema,
+               a.validation_status,
+               r.model_name AS registry_model_name,
+               r.model_version AS registry_model_version,
+               r.market AS registry_market,
+               r.experiment_id AS registry_experiment_id,
+               r.state AS registry_state,
+               r.calibration_status,
+               e.status AS experiment_status
+           FROM kfi_model_serving_pointers p
+           LEFT JOIN kfi_model_artifacts a ON a.artifact_id = p.artifact_id
+           LEFT JOIN kfi_model_registry r
+             ON r.model_name = p.model_name
+            AND r.model_version = p.model_version
+            AND r.market = p.market
+           LEFT JOIN kfi_model_experiments e
+             ON e.experiment_id = a.experiment_id
+           WHERE p.market = %s""",
+        (market,),
+    ).fetchone()
+    return assess_model_serving_pointer(dict(row) if row else None)
+
+
+@app.get("/v1/admin/model-comparisons")
+def list_model_comparisons(
+    market: str | None = Query(default=None, max_length=40),
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    if market:
+        rows = conn.execute(
+            """SELECT comparison_id, market, champion_experiment_id, challenger_experiment_id,
+                      status, evidence, created_by, created_at
+               FROM kfi_model_comparisons WHERE market=%s
+               ORDER BY created_at DESC LIMIT %s""",
+            (market.lower(), limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT comparison_id, market, champion_experiment_id, challenger_experiment_id,
+                      status, evidence, created_by, created_at
+               FROM kfi_model_comparisons ORDER BY created_at DESC LIMIT %s""",
+            (limit,),
+        ).fetchall()
+    return {"items": [dict(row) for row in rows], "promotion_automatic": False}
+
+
+@app.get("/v1/admin/models")
+def list_registered_models(
+    market: str | None = Query(default=None, max_length=40),
+    state: str | None = Query(default=None, max_length=20),
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    filters, params = [], []
+    if market:
+        filters.append("r.market = %s"); params.append(market)
+    if state:
+        if state not in {"candidate", "approved", "production", "retired", "rejected"}:
+            raise HTTPException(status_code=422, detail="Unsupported model state.")
+        filters.append("r.state = %s"); params.append(state)
+    where = (" WHERE " + " AND ".join(filters)) if filters else ""
+    rows = conn.execute(
+        """SELECT r.model_name, r.model_version, r.market, r.state,
+                  r.experiment_id, r.calibration_status, r.approval_actor,
+                  r.approval_at, r.rollback_target, r.created_at, r.updated_at,
+                  e.metrics AS experiment_metrics, e.holdout_n, e.holdout_end
+           FROM kfi_model_registry r
+           LEFT JOIN kfi_model_experiments e ON e.experiment_id = r.experiment_id"""
+        + where + " ORDER BY r.market, r.model_name, r.created_at DESC",
+        tuple(params),
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "promotion_automatic": False}
+
+
+@app.post("/v1/admin/models", status_code=201)
+def register_candidate_model(
+    request: ModelRegistryCreate,
+    admin: UserContext = Depends(require_admin_roles("super_admin", "operations_admin")),
+    conn=Depends(db_connection),
+):
+    name, version, market = (request.model_name.strip(), request.model_version.strip(), request.market.strip().lower())
+    if not name or not version or not market or len(name) > 120 or len(version) > 80 or len(market) > 40:
+        raise HTTPException(status_code=422, detail="Model name, version and market are required and must be within limits.")
+    if request.calibration_status not in {"not_evaluated", "pending", "passed", "failed", "waived_with_audit"}:
+        raise HTTPException(status_code=422, detail="Unsupported calibration status.")
+    if request.experiment_id:
+        experiment = conn.execute(
+            "SELECT experiment_id, market, status FROM kfi_model_experiments WHERE experiment_id = %s",
+            (request.experiment_id,),
+        ).fetchone()
+        if not experiment:
+            raise HTTPException(status_code=422, detail="The referenced experiment does not exist.")
+        if experiment["market"] != market or experiment["status"] != "completed":
+            raise HTTPException(status_code=422, detail="Candidate experiment must be completed and match the market.")
+    row = conn.execute(
+        """INSERT INTO kfi_model_registry
+           (model_name, model_version, market, state, experiment_id, calibration_status)
+           VALUES (%s, %s, %s, 'candidate', %s, %s)
+           ON CONFLICT (model_name, model_version, market) DO NOTHING
+           RETURNING model_name, model_version, market, state, experiment_id, calibration_status, created_at""",
+        (name, version, market, request.experiment_id, request.calibration_status),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=409, detail="This model version is already registered for the market.")
+    conn.execute(
+        """INSERT INTO kfi_model_registry_audit
+           (model_name, model_version, market, prior_state, new_state, actor, reason)
+           VALUES (%s, %s, %s, NULL, 'candidate', %s, 'Candidate registered')""",
+        (name, version, market, admin.id),
+    )
+    _admin_audit(conn, admin, "model.candidate_registered", "model_registry",
+                 f"{name}:{version}:{market}", {"experiment_id": request.experiment_id})
+    conn.commit()
+    return dict(row)
+
+
+@app.post("/v1/admin/models/{model_name}/{model_version}/{market}/transition")
+def transition_registered_model(
+    model_name: str,
+    model_version: str,
+    market: str,
+    request: ModelRegistryTransition,
+    admin: UserContext = Depends(require_admin_roles("super_admin")),
+    conn=Depends(db_connection),
+):
+    from src.kfi.intelligence_contracts import validate_model_transition
+    reason = request.reason.strip()
+    if not reason or len(reason) > 1000:
+        raise HTTPException(status_code=422, detail="A concise governance reason is required.")
+    row = conn.execute(
+        """SELECT model_name, model_version, market, state, experiment_id,
+                  calibration_status, approval_actor, approval_at
+           FROM kfi_model_registry
+           WHERE model_name=%s AND model_version=%s AND market=%s
+           FOR UPDATE""",
+        (model_name, model_version, market.lower()),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Registered model version not found.")
+    evidence_status = "not_evaluated"
+    evidence_id = request.evidence_experiment_id or row["experiment_id"]
+    comparison = None
+    if request.comparison_id and evidence_id:
+        comparison = conn.execute(
+            """SELECT c.comparison_id, c.challenger_experiment_id, c.market,
+                      c.status, c.evidence, ce.model_name AS champion_model_name,
+                      ce.model_version AS champion_model_version
+               FROM kfi_model_comparisons c
+               JOIN kfi_model_experiments ce ON ce.experiment_id=c.champion_experiment_id
+               LEFT JOIN kfi_model_registry cr
+                 ON cr.model_name=ce.model_name AND cr.model_version=ce.model_version
+                AND cr.market=ce.market
+               WHERE c.comparison_id=%s AND c.challenger_experiment_id=%s AND c.market=%s
+                 AND (ce.model_name='KFI_Baseline_Poisson' OR cr.state IN ('approved','production'))""",
+            (request.comparison_id, evidence_id, market.lower()),
+        ).fetchone()
+        if comparison:
+            evidence_status = "evidence_passed" if (
+                comparison["status"] == "evidence_passed"
+                and (comparison["evidence"] or {}).get("cohort_match") is True
+                and int((comparison["evidence"] or {}).get("n_test") or 0) >= 100
+            ) else "evidence_not_passed"
+    calibration = request.calibration_status or row["calibration_status"]
+    if request.next_state == "production":
+        incumbent = conn.execute(
+            """SELECT model_name, model_version FROM kfi_model_registry
+               WHERE market=%s AND state='production'
+                 AND NOT (model_name=%s AND model_version=%s)
+               LIMIT 1""",
+            (market.lower(), model_name, model_version),
+        ).fetchone()
+        if incumbent:
+            raise HTTPException(
+                status_code=409,
+                detail="Another model version is registered as production for this market. Retire it through an audited transition before promoting this version.",
+            )
+    try:
+        decision = validate_model_transition(
+            current_state=row["state"], next_state=request.next_state,
+            actor=admin.id, changed_at=datetime.now(timezone.utc).isoformat(),
+            calibration_status=calibration, evidence_status=evidence_status,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if request.next_state in {"approved", "production"} and evidence_status != "evidence_passed":
+        raise HTTPException(status_code=409, detail="Persisted champion/challenger evidence has not passed the governance gates.")
+    if request.next_state in {"approved", "production"} and calibration not in {"passed", "waived_with_audit"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Model approval requires passed calibration or an audited waiver.",
+        )
+    if request.next_state == "production":
+        serving = conn.execute(
+            """SELECT p.market AS pointer_market, p.artifact_id,
+                      p.model_name AS pointer_model_name, p.model_version AS pointer_model_version,
+                      p.artifact_sha256, p.traffic_enabled,
+                      a.model_name AS artifact_model_name, a.model_version AS artifact_model_version,
+                      a.market AS artifact_market, a.experiment_id AS artifact_experiment_id,
+                      a.artifact_bytes, a.input_schema, a.output_schema, a.validation_status,
+                      r.model_name AS registry_model_name, r.model_version AS registry_model_version,
+                      r.market AS registry_market, r.experiment_id AS registry_experiment_id,
+                      r.state AS registry_state, r.calibration_status, e.status AS experiment_status
+               FROM kfi_model_serving_pointers p
+               JOIN kfi_model_artifacts a ON a.artifact_id=p.artifact_id
+               JOIN kfi_model_registry r
+                 ON r.model_name=p.model_name AND r.model_version=p.model_version
+                AND r.market=p.market
+               JOIN kfi_model_experiments e ON e.experiment_id=a.experiment_id
+               WHERE p.market=%s AND p.model_name=%s AND p.model_version=%s""",
+            (market.lower(), model_name, model_version),
+        ).fetchone()
+        if not serving:
+            raise HTTPException(status_code=409, detail="Select and smoke-test a shadow serving pointer before production registry approval.")
+        readiness = assess_model_serving_pointer(dict(serving))
+        if not readiness.get("shadow_inference_ready"):
+            raise HTTPException(status_code=409, detail={"message": "Serving pointer failed readiness checks.", "diagnostics": readiness})
+    approval_fields = ""
+    if request.next_state in {"approved", "production"}:
+        approval_fields = ", approval_actor=%s, approval_at=NOW()"
+    params = [request.next_state, calibration, model_name, model_version, market.lower()]
+    if approval_fields:
+        params = [request.next_state, calibration, admin.id, model_name, model_version, market.lower()]
+    updated = conn.execute(
+        f"""UPDATE kfi_model_registry
+            SET state=%s, calibration_status=%s, updated_at=NOW(){approval_fields}
+            WHERE model_name=%s AND model_version=%s AND market=%s
+            RETURNING model_name, model_version, market, state, calibration_status, approval_actor, approval_at, updated_at""",
+        tuple(params),
+    ).fetchone()
+    conn.execute(
+        """INSERT INTO kfi_model_registry_audit
+           (model_name, model_version, market, prior_state, new_state, actor, reason)
+           VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+        (model_name, model_version, market.lower(), row["state"], request.next_state, admin.id, reason),
+    )
+    if request.next_state in {"retired", "rejected"}:
+        active_pointer = conn.execute(
+            """SELECT artifact_id FROM kfi_model_serving_pointers
+               WHERE market=%s AND model_name=%s AND model_version=%s
+                 AND traffic_enabled=TRUE FOR UPDATE""",
+            (market.lower(), model_name, model_version),
+        ).fetchone()
+        if active_pointer:
+            conn.execute(
+                """UPDATE kfi_model_serving_pointers
+                   SET traffic_enabled=FALSE, traffic_disabled_reason=%s
+                   WHERE market=%s""",
+                (f"Registry transition to {request.next_state}: {reason}", market.lower()),
+            )
+            conn.execute(
+                """INSERT INTO kfi_model_serving_audit
+                   (market,prior_artifact_id,next_artifact_id,action,actor,reason,details)
+                   VALUES (%s,%s,%s,'deactivated',%s,%s,%s::jsonb)""",
+                (market.lower(), active_pointer["artifact_id"], active_pointer["artifact_id"],
+                 admin.id, reason, json.dumps({"traffic_enabled": False, "registry_state": request.next_state})),
+            )
+    _admin_audit(conn, admin, "model.state_transition", "model_registry",
+                 f"{model_name}:{model_version}:{market.lower()}",
+                 {"from": row["state"], "to": request.next_state, "reason": reason,
+                  "evidence_experiment_id": evidence_id, "evidence_status": evidence_status,
+                  "calibration_status": calibration})
+    conn.commit()
+    return {"model": dict(updated), "decision": decision, "promotion_automatic": False}
+

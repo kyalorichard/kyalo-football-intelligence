@@ -1,4 +1,5 @@
 from pathlib import Path
+import ast
 import json
 import hashlib
 import os
@@ -7,6 +8,8 @@ import threading
 import time
 
 import pandas as pd
+
+from .identity import fixture_identity_key, legacy_fixture_match_keys
 
 
 _LAST_DATABASE_ERROR = None
@@ -36,9 +39,8 @@ def _read_table(path, table):
             import psycopg
             with psycopg.connect(url, connect_timeout=8) as conn:
                 with conn.cursor() as cur:
-                    cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
-                        record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+                    # Runtime roles are intentionally denied CREATE privileges.
+                    # Tables must be provisioned by numbered migrations.
                     cur.execute(f"SELECT payload FROM {table}")
                     rows = [row[0] for row in cur.fetchall()]
             _LAST_DATABASE_ERROR = None
@@ -81,9 +83,8 @@ def _write_table(frame, path, table, key_columns, *, advisory_lock_key=None):
             cur.execute("SET LOCAL idle_in_transaction_session_timeout = '30s'")
             if advisory_lock_key is not None:
                 cur.execute("SELECT pg_advisory_xact_lock(%s)", (advisory_lock_key,))
-            cur.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
-                record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+            # Runtime roles are intentionally denied CREATE privileges.
+            # Tables must be provisioned by numbered migrations.
             for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
                 batch = values[start:start + DB_WRITE_BATCH_SIZE]
                 cur.executemany(
@@ -104,8 +105,32 @@ FIXTURES = DATA / "fixtures.csv"
 STATS = DATA / "team_match_stats.csv"
 
 
+def _canonicalize_fixture_keys(frame):
+    """Upgrade legacy name/date keys to competition-scoped identity keys in memory."""
+    if frame is None or frame.empty:
+        return frame.copy() if frame is not None else pd.DataFrame()
+    data = frame.copy()
+    for index, row in data.iterrows():
+        if not all(pd.notna(row.get(field)) for field in ("date", "home_team", "away_team")):
+            continue
+        current_version = row.get("identity_version")
+        if current_version == "kfi-identity-v1" and pd.notna(row.get("match_key")):
+            continue
+        old_key = row.get("match_key")
+        if old_key is not None and pd.notna(old_key):
+            data.at[index, "legacy_match_key"] = str(old_key)
+        data.at[index, "match_key"] = fixture_identity_key(
+            row.get("date"), row.get("home_team"), row.get("away_team"),
+            row.get("country"), row.get("league"),
+        )
+        data.at[index, "identity_version"] = "kfi-identity-v1"
+    return data
+
+
 def _merge_fixture_frames(old, incoming):
     """Merge only the supplied fixture subset, preserving source provenance."""
+    old = _canonicalize_fixture_keys(old)
+    incoming = _canonicalize_fixture_keys(incoming)
     merged = pd.concat([old, incoming], ignore_index=True)
     if "fixture_id" in merged.columns:
         merged = merged.drop_duplicates("fixture_id", keep="last")
@@ -119,7 +144,7 @@ def _merge_fixture_frames(old, incoming):
         if keyed_mask.any():
             provenance = {}
             for match_key, group in merged.loc[keyed_mask].groupby("match_key", sort=False):
-                sources, urls, retrievals = set(), set(), []
+                sources, urls, retrievals, source_provenance = set(), set(), [], {}
                 for _, row in group.iterrows():
                     for field in ("data_sources", "data_source"):
                         value = row.get(field)
@@ -129,6 +154,18 @@ def _merge_fixture_frames(old, incoming):
                         value = row.get(field)
                         if pd.notna(value):
                             urls.update(part for part in str(value).split(";") if part and part != "nan")
+                    raw_source_provenance = row.get("_kfi_source_provenance", [])
+                    if isinstance(raw_source_provenance, str):
+                        try:
+                            raw_source_provenance = ast.literal_eval(raw_source_provenance)
+                        except (ValueError, SyntaxError):
+                            raw_source_provenance = []
+                    if not isinstance(raw_source_provenance, (list, tuple)):
+                        raw_source_provenance = []
+                    for item in raw_source_provenance:
+                        if isinstance(item, dict):
+                            key = (item.get("provider_id"), item.get("source_id"), item.get("source_payload_hash"))
+                            source_provenance[key] = item
                     retrieved = row.get("retrieved_at_utc")
                     if pd.notna(retrieved):
                         retrievals.append(str(retrieved))
@@ -156,7 +193,8 @@ def _merge_fixture_frames(old, incoming):
                 metadata_fields = (
                     "country", "season", "league", "round", "venue",
                     "kickoff_time_local", "kickoff_timezone", "home_logo",
-                    "away_logo", "league_logo", "country_flag",
+                    "away_logo", "league_logo", "country_flag", "identity_version",
+                    "competition_identity_key", "home_identity_key", "away_identity_key",
                 )
                 for field in metadata_fields:
                     if best.get(field) in (None, ""):
@@ -177,6 +215,17 @@ def _merge_fixture_frames(old, incoming):
                     best["home_goals"] = finished["home_goals"]
                     best["away_goals"] = finished["away_goals"]
                 else:
+                    live_statuses = {"LIVE", "IN_PLAY", "1H", "2H", "HT", "ET", "P"}
+                    scheduled_statuses = {"NS", "TBD", "SCHEDULED", "TIMED", ""}
+                    prior_live = next((
+                        row for row in reversed(records[:-1])
+                        if str(row.get("status") or "").upper() in live_statuses
+                    ), None)
+                    if prior_live is not None and str(best.get("status") or "").upper() in scheduled_statuses:
+                        best["status"] = prior_live["status"]
+                        for field in ("home_goals", "away_goals"):
+                            if prior_live.get(field) is not None:
+                                best[field] = prior_live[field]
                     for field in ("home_goals", "away_goals"):
                         if best.get(field) is None:
                             for candidate in secondary:
@@ -187,6 +236,8 @@ def _merge_fixture_frames(old, incoming):
                 best["data_sources"] = provenance[match_key][0]
                 best["source_urls"] = provenance[match_key][1]
                 best["retrieved_at_utc"] = provenance[match_key][2]
+                if source_provenance:
+                    best["_kfi_source_provenance"] = list(source_provenance.values())
                 merged_rows.append(best)
             keyed = pd.DataFrame(merged_rows)
             merged = pd.concat(
@@ -197,7 +248,13 @@ def _merge_fixture_frames(old, incoming):
 
 
 def _save_fixture_rows_postgres_once(incoming):
-    """Persist a fixture subset in one atomic transaction."""
+    """Merge fixture records outside a transaction, then persist atomically.
+
+    A session-level advisory lock serializes KFI fixture writers while allowing
+    the read transaction to commit before the CPU-intensive pandas merge. This
+    prevents large historical catalogues from sitting idle in an open
+    PostgreSQL transaction long enough to hit idle_in_transaction_session_timeout.
+    """
     import psycopg
 
     incoming_records = incoming.astype(object).where(pd.notna(incoming), None).to_dict(orient="records")
@@ -206,47 +263,77 @@ def _save_fixture_rows_postgres_once(incoming):
         str(row["match_key"]) for row in incoming_records
         if row.get("match_key") not in (None, "", "nan")
     })
+    legacy_match_keys = sorted({
+        key
+        for row in incoming_records
+        if row.get("date") and row.get("home_team") and row.get("away_team")
+        for key in legacy_fixture_match_keys(
+            row.get("date"), row.get("home_team"), row.get("away_team")
+        )
+    })
 
-    with psycopg.connect(_database_url(), connect_timeout=20, application_name="kfi-fixture-ingest") as conn:
+    values = []
+    with psycopg.connect(
+        _database_url(), connect_timeout=20, application_name="kfi-fixture-ingest"
+    ) as conn:
+        # Session-level lock survives commits, protecting the read/merge/write
+        # sequence without holding an open transaction during pandas work.
         with conn.cursor() as cur:
-            cur.execute("SET LOCAL statement_timeout = '300s'")
-            # Wait longer for competing dashboard/refresh transactions before retrying.
-            cur.execute("SET LOCAL lock_timeout = '60s'")
-            cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
-            cur.execute("SELECT pg_advisory_xact_lock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
-            cur.execute("""CREATE TABLE IF NOT EXISTS kfi_fixtures (
-                record_key TEXT PRIMARY KEY, payload JSONB NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
-            cur.execute(
-                """SELECT payload FROM kfi_fixtures
-                   WHERE record_key = ANY(%s)
-                      OR (payload->>'match_key') = ANY(%s)""",
-                (fixture_ids, match_keys),
-            )
-            existing = pd.DataFrame([row[0] for row in cur.fetchall()])
+            cur.execute("SELECT pg_advisory_lock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
+        conn.commit()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '300s'")
+                cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
+                # kfi_fixtures is provisioned by migration 029; the runtime
+                # application role must not attempt schema DDL.
+                cur.execute(
+                    """SELECT record_key, payload FROM kfi_fixtures
+                       WHERE record_key = ANY(%s)
+                          OR (payload->>'match_key') = ANY(%s)
+                          OR (payload->>'match_key') = ANY(%s)""",
+                    (fixture_ids, match_keys, legacy_match_keys),
+                )
+                existing_rows = cur.fetchall()
+            conn.commit()
+
+            # CPU-heavy canonicalization, provenance reconciliation and JSON
+            # serialization happen with no transaction open.
+            existing_record_keys = [row[0] for row in existing_rows]
+            existing = pd.DataFrame([row[1] for row in existing_rows])
             merged = _merge_fixture_frames(existing, incoming)
             records = merged.astype(object).where(pd.notna(merged), None).to_dict(orient="records")
-
-            if match_keys:
-                cur.execute(
-                    "DELETE FROM kfi_fixtures WHERE payload->>'match_key' = ANY(%s)",
-                    (match_keys,),
-                )
-            values = []
             for record in records:
                 if record.get("fixture_id") is None:
                     raise ValueError("kfi_fixtures record missing fixture_id")
                 values.append((str(record["fixture_id"]), json.dumps(record, default=str)))
-            for start in range(0, len(values), DB_WRITE_BATCH_SIZE):
-                cur.executemany(
-                    """INSERT INTO kfi_fixtures (record_key, payload, updated_at)
-                       VALUES (%s, %s::jsonb, NOW())
-                       ON CONFLICT (record_key) DO UPDATE
-                       SET payload = EXCLUDED.payload, updated_at = NOW()""",
-                    values[start:start + DB_WRITE_BATCH_SIZE],
-                )
-    return len(incoming)
 
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '300s'")
+                cur.execute("SET LOCAL lock_timeout = '60s'")
+                cur.execute("SET LOCAL idle_in_transaction_session_timeout = '60s'")
+                if existing_record_keys:
+                    cur.execute(
+                        "DELETE FROM kfi_fixtures WHERE record_key = ANY(%s)",
+                        (existing_record_keys,),
+                    )
+                for batch_start in range(0, len(values), DB_WRITE_BATCH_SIZE):
+                    cur.executemany(
+                        """INSERT INTO kfi_fixtures (record_key, payload, updated_at)
+                           VALUES (%s, %s::jsonb, NOW())
+                           ON CONFLICT (record_key) DO UPDATE
+                           SET payload = EXCLUDED.payload, updated_at = NOW()""",
+                        values[batch_start:batch_start + DB_WRITE_BATCH_SIZE],
+                    )
+            conn.commit()
+        finally:
+            # Recover from any failed transaction before releasing the
+            # session-level lock, otherwise subsequent writers could block.
+            conn.rollback()
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_unlock(%s)", (FIXTURE_ADVISORY_LOCK_KEY,))
+            conn.commit()
+    return len(incoming)
 
 def _save_fixture_rows_postgres(incoming, *, max_attempts=8):
     """Retry the entire atomic fixture transaction when PostgreSQL reports transient contention."""
@@ -556,3 +643,48 @@ def check_database_connection():
             "configured": True, "connected": False,
             "message": f"{type(exc).__name__}: {exc}"
         }
+
+def load_active_serving_artifacts(markets=None):
+    """Load only governed, calibrated per-market ONNX pointers for shadow inference.
+
+    This is intentionally database-only: a missing database or schema never
+    falls back to a local artifact or changes the existing prediction engine.
+    """
+    global _LAST_DATABASE_ERROR
+    url = _database_url()
+    if not url:
+        return {}
+    requested = list(markets or ("1x2", "totals", "btts"))
+    if not requested:
+        return {}
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        with psycopg.connect(url, connect_timeout=8, row_factory=dict_row) as conn:
+            rows = conn.execute(
+                """SELECT p.market, p.model_name, p.model_version, p.artifact_sha256,
+                          p.traffic_enabled, p.traffic_enabled_by, p.traffic_enabled_at,
+                          a.artifact_bytes, a.input_schema, a.output_schema,
+                          a.validation_status, r.state AS registry_state,
+                          r.calibration_status, e.status AS experiment_status,
+                          a.artifact_id
+                   FROM kfi_model_serving_pointers p
+                   JOIN kfi_model_artifacts a ON a.artifact_id = p.artifact_id
+                   JOIN kfi_model_registry r
+                     ON r.model_name = p.model_name
+                    AND r.model_version = p.model_version
+                    AND r.market = p.market
+                   JOIN kfi_model_experiments e ON e.experiment_id = a.experiment_id
+                   WHERE p.market = ANY(%s)
+                     AND a.validation_status = 'validated'
+                     AND r.state IN ('approved', 'production')
+                     AND r.calibration_status IN ('passed', 'waived_with_audit')
+                     AND e.status = 'completed'""",
+                (requested,),
+            ).fetchall()
+        _LAST_DATABASE_ERROR = None
+        return {str(row["market"]).lower(): dict(row) for row in rows}
+    except Exception as exc:
+        _LAST_DATABASE_ERROR = f"{type(exc).__name__}: {exc}"
+        return {}
+

@@ -16,34 +16,50 @@ const links = [
   { href: "/account/preferences", label: "My alerts" },
 ];
 
+const adminRoles = new Set(["super_admin", "operations_admin", "finance_admin", "content_admin", "support_admin"]);
+
 export default function WorkspaceNav() {
   const pathname = usePathname();
   const router = useRouter();
   const [signedIn, setSignedIn] = useState(false);
+  const [isAdministrator, setIsAdministrator] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [authError, setAuthError] = useState("");
 
   useEffect(() => {
     let active = true;
-    let client: ReturnType<typeof supabaseBrowser> | null = null;
-    try {
-      client = supabaseBrowser();
-      client.auth.getSession().then(({ data }) => {
-        if (active) setSignedIn(Boolean(data.session));
-      }).catch(() => {
-        if (active) setSignedIn(false);
-      });
-      const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
-        if (active) setSignedIn(Boolean(session));
-      });
-      return () => {
-        active = false;
-        listener.subscription.unsubscribe();
-      };
-    } catch {
-      setSignedIn(false);
+    const client = supabaseBrowser();
+
+    async function syncSession(session: Awaited<ReturnType<typeof client.auth.getSession>>["data"]["session"]) {
+      if (!active) return;
+      setSignedIn(Boolean(session));
+      setIsAdministrator(false);
+      if (!session?.access_token) return;
+      const base = process.env.NEXT_PUBLIC_KFI_API_URL?.replace(/\/$/, "");
+      if (!base) return;
+      try {
+        const response = await fetch(`${base}/v1/admin/summary`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const summary = await response.json();
+        if (active) setIsAdministrator(adminRoles.has(String(summary.role ?? "")));
+      } catch {
+        // Navigation must remain usable when the optional admin role lookup is unavailable.
+      }
     }
-    return () => { active = false; };
+
+    client.auth.getSession().then(({ data }) => syncSession(data.session)).catch(() => {
+      if (active) { setSignedIn(false); setIsAdministrator(false); }
+    });
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+      void syncSession(session);
+    });
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
   }, []);
 
   async function signOut() {
@@ -54,6 +70,7 @@ export default function WorkspaceNav() {
       const { error } = await supabaseBrowser().auth.signOut();
       if (error) throw error;
       setSignedIn(false);
+      setIsAdministrator(false);
       router.push("/");
       router.refresh();
     } catch (error) {
@@ -63,11 +80,13 @@ export default function WorkspaceNav() {
     }
   }
 
+  const visibleLinks = isAdministrator ? [...links, { href: "/admin", label: "Admin" }] : links;
+
   return (
     <nav className="kfiNav" aria-label="Main navigation">
-      <Link className="brand" href="/">KFI<span>●</span></Link>
+      <Link className="brand" href="/" aria-label="Kyalo Football Intelligence home">KFI<span>●</span></Link>
       <div className="kfiNavLinks">
-        {links.map((link) => {
+        {visibleLinks.map((link) => {
           const active = pathname === link.href || (link.href !== "/" && pathname.startsWith(link.href + "/"));
           return <Link href={link.href} key={link.href} aria-current={active ? "page" : undefined} className={active ? "active" : undefined}>{link.label}</Link>;
         })}

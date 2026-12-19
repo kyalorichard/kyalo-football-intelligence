@@ -1,1 +1,1 @@
-web: streamlit run app/streamlit_app.py --server.port $PORT --server.address 0.0.0.0
+web: PYTHONPATH=api uvicorn app.main:app --host 0.0.0.0 --port $PORT

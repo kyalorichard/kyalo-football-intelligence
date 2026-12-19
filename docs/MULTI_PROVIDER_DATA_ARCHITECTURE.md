@@ -72,6 +72,16 @@ A dataset with zero stored records is deliberately not labelled as a confirmed u
 
 The API runtime explicitly installs the shared provider HTTP dependency (`requests`) because the expected catalogue inventory is sourced from the shared provider adapter, not a separately maintained duplicate list.
 
+
+
+### Season-level completeness and cross-provider reconciliation
+
+The Coverage API now returns a season-level completeness matrix aggregated from the configured OpenFootball dataset inventory. For each season it reports expected datasets, represented datasets, stored fixture rows, latest import outcomes (loaded, missing, empty, download failure, parse failure), and a representation percentage. This is an inventory-coverage measure only: one represented dataset does not prove all fixtures or rounds were imported, and the configured OpenFootball catalogue is not a worldwide universe of competitions.
+
+During fixture merging by canonical `match_key`, KFI retains per-provider reconciliation observations (provider, source identifier/hash, observed status, score and kickoff precision). If completed providers disagree on the score, the selected result continues to follow the existing deterministic precedence rule, but the merged record is marked `score_conflict` and both observed scorelines are retained for review. Agreement across multiple providers is marked `reconciled`; no score conflict is silently discarded. The Coverage API reports multi-source fixture counts, reconciled multi-source counts, score conflicts and the observed conflict rate. Historical rows imported before this feature may not carry reconciliation evidence and should not be interpreted as conflict-free.
+
+No migration is required: reconciliation evidence is additive JSON payload metadata. The API quality query uses existing JSONB payload fields. A staging catalogue refresh is needed before the new matrix and conflict counters can reflect this implementation on stored records.
+
 ## Validation
 
 Unit tests cover OpenFootball and football-data.org normalisation, null score handling, stable match keys and provider orchestration. GitHub Actions runs compilation and the full unittest suite on pushes to `main`.
@@ -90,3 +100,64 @@ OpenFootball catalogue runs retain one outcome per requested dataset in the prov
 
 
 The Coverage API also returns aggregate counts for each latest-run outcome. The Coverage page exposes independent search, season, and outcome filters so operators can isolate missing or failed datasets without affecting the competition inventory filters.
+
+
+## Provider freshness SLAs and health alerts
+
+The Coverage API resolves a provider-specific freshness threshold from the optional backend-only `KFI_SOURCE_FRESHNESS_SLA_HOURS_JSON` setting. Provider names are normalized to the source-registry keys (for example, `football-data.org` maps to `football_data_org`). When no valid provider-specific threshold is configured, `KFI_PROVIDER_STALE_AFTER_HOURS` is used (default: 36 hours).
+
+Each provider health row now includes:
+- `freshness_sla_hours` and `freshness_status` (`fresh`, `stale`, or `unknown`).
+- `alert_status`: `critical` for a latest failed run, `warning` for a latest partial run or stale data, `healthy` for a fresh latest successful run, otherwise `unknown`.
+- `alert_reasons` with machine-readable causes.
+
+The latest error field now belongs to the latest provider run. An older failure is not shown as the error for a newer successful run. These are visible operational alerts in the Coverage interface; external email/SMS delivery is not claimed by this change.
+
+
+## Bounded historical recovery planner
+
+Use `python api/scripts/plan_historical_recovery.py` to preview the configured OpenFootball dataset inventory. Optional filters:
+
+```bash
+python api/scripts/plan_historical_recovery.py --seasons 2023-24,2024-25 --competitions en.1,de.1 --max-datasets 40
+```
+
+The default is preview-only and performs no writes. The planner accepts only HTTPS dataset URLs from the OpenFootball raw GitHub catalogue, deduplicates URLs and caps each plan at 250 datasets. It reports the selected season/competition inventory before execution.
+
+Execution is staging-only and requires all of the following:
+- `KFI_ENVIRONMENT=staging`
+- `KFI_ALLOW_HISTORICAL_BACKFILL=true`
+- `REFRESH_FULL_CATALOGUE=true`
+- A staging `DATABASE_URL` (or `SUPABASE_DB_URL`)
+- Explicit `--confirm-staging`
+
+Then add `--execute` to the same command. Execution scopes the process to OpenFootball and the selected URLs, then uses the normal fixture validation, provenance attachment and idempotent storage merge path. A truncated plan is never executed. The script does not verify that a database URL is genuinely staging; the operator must confirm the target before setting the staging marker.
+
+
+## Persistent recovery jobs and resume
+
+Migration `018_historical_recovery_jobs.sql` creates durable recovery campaign and dataset checkpoint tables. Apply migration 018 to the isolated staging database before executing the recovery CLI. Each campaign stores an immutable dataset plan and SHA-256 plan hash; each dataset stores status, attempt count, imported fixture count, timestamps and a bounded error summary. A failed or interrupted campaign can be resumed without reprocessing completed datasets:
+
+```bash
+python api/scripts/plan_historical_recovery.py --execute --seasons 2023-24,2024-25 --competitions en.1,de.1 --max-datasets 40 --confirm-staging
+python api/scripts/plan_historical_recovery.py --resume-job <JOB-UUID> --confirm-staging
+```
+
+Execution still requires `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_HISTORICAL_BACKFILL=true`, `REFRESH_FULL_CATALOGUE=true`, and a staging database URL. The job UUID is printed after the campaign starts. Each dataset is passed separately through the existing `sync_fixture_catalog` ingestion path; fixture validation, provenance attachment and idempotent upserts are not duplicated. Resume verifies the stored plan hash and checkpoint count before continuing. The CLI cannot independently prove that a supplied database URL targets staging; the operator must verify the target and apply migration 018 first.
+\n\n## Versioned pre-match feature snapshots\n\nThe shared package exposes `kfi.feature_store.build_fixture_feature_snapshot(fixture, history)` and `persist_feature_snapshot(conn, snapshot)`. The first feature set is `kfi_match_context` version `1.0.0`; it stores competition-scoped completed-match counts, recent form, goals-for/against averages, Elo ratings and source references. It reuses the model layer's kickoff-precision-aware `prior_fixture_mask`, excludes unfinished records and uses the existing `kfi_feature_snapshots` table from migration 016. Snapshot hashes are deterministic for identical feature inputs and persistence is idempotent. This is an initial pre-match feature contract, not yet a full feature registry, online serving store, or production model promotion.\n\n
+The staging-only batch writer is `api/scripts/build_feature_snapshots.py`. It reads the shared fixture store, refuses to proceed if the database read silently fell back to CSV, and writes snapshots in the existing database contract. It requires `KFI_ENVIRONMENT=staging`, `KFI_ALLOW_FEATURE_SNAPSHOT_WRITES=true`, a verified staging `DATABASE_URL`, and `--confirm-staging`. Example: `python api/scripts/build_feature_snapshots.py --limit 500 --confirm-staging`. The limit is bounded to 5,000 fixtures per run; identical snapshots are idempotent. No production write is authorized by this script.
+
+
+### Structured outcomes in resumable recovery campaigns
+
+Recovery now consumes the exact per-dataset outcome emitted by the OpenFootball adapter instead of treating every non-throwing import as a successful dataset. Checkpoints distinguish loaded, missing, empty, download-failed and parse-failed outcomes. Missing and empty datasets are terminal coverage gaps; download and parse failures remain retryable on resume. The campaign continues across the selected inventory so one failing competition does not prevent later datasets from being assessed. Migration 019 extends the checkpoint status constraint; apply it to staging before using the updated recovery CLI. A dataset with no matching or ambiguous provider outcome is marked failed rather than guessed.
+
+
+### Administrator score-conflict review
+
+The operations administrator's existing identity-review panel now includes a read-only queue of merged fixtures marked `score_conflict`. It exposes fixture identity, conflicting score observations and a redacted evidence subset (provider, source identifier/hash, status, score and kickoff precision). Raw source URLs and raw provider payloads are not returned. The queue is limited to 40 recent samples and does not adjudicate or overwrite results; corrections remain a separately audited manual governance action.
+
+
+### Governed result adjudication (migration 020)
+
+Operations administrators can record a manual result decision only for a fixture currently flagged `score_conflict`. The decision requires a result status, bounded non-negative score and documented rationale. The service snapshots a redacted set of provider observations (provider, source identifier/hash, status, score, date and kickoff precision), writes an append-only row to `kfi_fixture_adjudications`, and records the action in `kfi_admin_audit_log`. It does not rewrite `kfi_fixtures`, prediction-ledger outcomes, or historical evaluation data. A current decision can be withdrawn only with a documented reason; withdrawal retains the original decision and permits a replacement. A partial unique index allows at most one current adjudication per fixture. Apply migration 020 before enabling the administrator controls.

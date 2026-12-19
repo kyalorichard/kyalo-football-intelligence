@@ -11,6 +11,7 @@ import argparse
 import logging
 import os
 import time
+import json
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 
@@ -35,7 +36,47 @@ def _pipeline_today(timezone_name: str, now: datetime | None = None) -> date:
     return instant.astimezone(zone).date()
 
 
-@tracked_operation("prediction_cycle")
+def historical_backfill_enabled() -> bool:
+    """Require separate explicit opt-ins before importing a full historical catalogue."""
+    requested = os.getenv("REFRESH_FULL_CATALOGUE", "false").strip().lower() in {"1", "true", "yes"}
+    authorized = os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"}
+    return requested and authorized
+
+
+def catalogue_quality_summary(provider_reports: list[dict]) -> list[dict]:
+    """Summarize historical dataset completeness without hiding partial imports."""
+    summaries = []
+    for item in provider_reports:
+        requested = int(item.get("datasets_requested") or 0)
+        loaded = int(item.get("datasets_loaded") or 0)
+        summaries.append({
+            "provider": item.get("provider", "unknown"),
+            "status": item.get("status", "unknown"),
+            "datasets_requested": requested,
+            "datasets_loaded": loaded,
+            "datasets_missing": int(item.get("datasets_missing") or 0),
+            "datasets_download_failed": int(item.get("datasets_download_failed") or 0),
+            "datasets_parse_failed": int(item.get("datasets_parse_failed") or 0),
+            "datasets_empty": int(item.get("datasets_empty") or 0),
+            "error_count": int(item.get("error_count") or 0),
+            "fixtures_rejected": int(item.get("fixtures_rejected") or 0),
+            "dataset_representation_pct": round(100 * loaded / requested, 1) if requested else None,
+        })
+    return summaries
+
+
+def run_ai_intelligence_stage():
+    """Run opt-in AI enrichment and market-model research without changing forecasts."""
+    from .ai_pipeline import run_ai_intelligence_cycle
+    return run_ai_intelligence_cycle()
+
+
+@tracked_operation("ai_intelligence_cycle")
+def tracked_ai_intelligence_stage():
+    return run_ai_intelligence_stage()
+
+
+@tracked_operation("prediction_generation")
 def run_prediction_stage():
     """Reconcile completed forecasts and generate eligible upcoming forecasts."""
     report = run_prediction_cycle()
@@ -64,7 +105,13 @@ def daily_pipeline():
     catalogue_error = None
     catalogue_report = {}
     date_sync_succeeded = False
-    refresh_full_catalogue = os.getenv("REFRESH_FULL_CATALOGUE", "true").strip().lower() in {"1", "true", "yes"}
+    # Historical backfills require two independent, explicit opt-ins. This protects
+    # production/staging databases from accidental multi-season imports.
+    refresh_requested = os.getenv("REFRESH_FULL_CATALOGUE", "false").strip().lower() in {"1", "true", "yes"}
+    backfill_authorized = os.getenv("KFI_ALLOW_HISTORICAL_BACKFILL", "false").strip().lower() in {"1", "true", "yes"}
+    refresh_full_catalogue = historical_backfill_enabled()
+    if refresh_requested and not backfill_authorized:
+        LOG.warning("Historical catalogue refresh requested but blocked: set KFI_ALLOW_HISTORICAL_BACKFILL=true only after verifying the target database is staging.")
     if refresh_full_catalogue:
         try:
             count = sync_fixture_catalog()
@@ -83,13 +130,31 @@ def daily_pipeline():
             )
             for item in provider_reports:
                 LOG.info(
-                    "Catalogue provider=%s status=%s seasons=%s datasets=%s/%s missing=%s rows=%s",
+                    "Catalogue provider=%s status=%s seasons=%s datasets_loaded=%s/%s "
+                    "missing=%s download_failed=%s parse_failed=%s empty=%s errors=%s "
+                    "fixtures_rejected=%s record_errors=%s rows=%s",
                     item.get("provider"), item.get("status"),
                     ",".join(item.get("seasons_requested", [])) or "not reported",
                     item.get("datasets_loaded", "—"), item.get("datasets_requested", "—"),
                     item.get("datasets_missing", "—"),
+                    item.get("datasets_download_failed", "—"),
+                    item.get("datasets_parse_failed", "—"),
+                    item.get("datasets_empty", "—"),
+                    item.get("error_count", "—"),
+                    item.get("fixtures_rejected", "—"),
+                    item.get("record_error_count", "—"),
                     item.get("catalogue_fixture_rows", item.get("fixtures_returned", "—")),
                 )
+                for dataset in item.get("dataset_outcomes", []):
+                    if dataset.get("records_skipped"):
+                        LOG.warning(
+                            "Provider record diagnostics: season=%s competition=%s "
+                            "dataset=%s received=%s skipped=%s examples=%s",
+                            dataset.get("season"), dataset.get("competition_code"),
+                            dataset.get("dataset_url"), dataset.get("records_received"),
+                            dataset.get("records_skipped"),
+                            json.dumps(dataset.get("record_errors", [])[:5], default=str),
+                        )
             if failed_providers:
                 catalogue_error = "Catalogue providers failed: " + ", ".join(failed_providers)
             elif not catalogue_succeeded:
@@ -161,6 +226,20 @@ def daily_pipeline():
         LOG.exception("Prediction generation failed after fixture refresh")
         raise RuntimeError("Fixture refresh completed, but prediction generation failed.") from exc
 
+    ai_report = {"status": "disabled"}
+    ai_enabled = any(
+        os.getenv(name, "").strip().lower() in {"1", "true", "yes"}
+        for name in ("KFI_NEWS_ENRICHMENT_ENABLED", "KFI_ML_RESEARCH_ENABLED")
+    )
+    if ai_enabled:
+        try:
+            ai_report = tracked_ai_intelligence_stage()
+            LOG.info("AI intelligence cycle completed: news=%s models=%s",
+                     ai_report.get("news", {}).get("status"),
+                     ai_report.get("models", {}).get("status"))
+        except Exception:
+            LOG.exception("Optional AI intelligence stage failed; production forecasts remain unchanged")
+            ai_report = {"status": "failed", "production_model_unchanged": True}
     LOG.info("Daily pipeline complete; %s date-level fixture rows fetched", total)
     return {
         "records_processed": int(total),
@@ -170,10 +249,12 @@ def daily_pipeline():
             "fixtures_retrieved": catalogue_report.get("fixtures_retrieved", 0),
             "fixtures_saved_or_merged": catalogue_report.get("fixtures_saved_or_merged", 0),
             "providers": catalogue_report.get("providers", []),
+            "quality_summary": catalogue_quality_summary(catalogue_report.get("providers", [])),
             "error": catalogue_error,
         },
         "date_sync": {"fixtures_retrieved": int(total), "days_attempted": days_ahead + 1},
         "prediction_cycle": "completed",
+        "ai_intelligence": ai_report,
     }
 
 

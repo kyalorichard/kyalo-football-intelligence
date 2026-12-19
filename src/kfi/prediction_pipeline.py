@@ -8,9 +8,10 @@ import math
 import pandas as pd
 
 from .models import MODEL_VERSION, predict_match, prior_fixture_mask
+from .feature_store import build_fixture_feature_snapshot
 from .storage import (
     load_fixtures, load_stats, load_prediction_records,
-    save_prediction_records, reconcile_prediction_records,
+    save_prediction_records, reconcile_prediction_records, load_active_serving_artifacts,
 )
 
 COMPLETED_STATUSES = {"FT", "AET", "PEN"}
@@ -85,10 +86,137 @@ def _validate_forecast_probabilities(forecast: dict) -> None:
         raise ValueError("Forecast score matrix must be finite, non-negative and sum to one.")
 
 
+def _prediction_feature_evidence(fixture: dict, history: pd.DataFrame) -> dict:
+    """Attach reproducible, point-in-time strength features without changing serving."""
+    try:
+        snapshot = build_fixture_feature_snapshot(fixture, history)
+        return {
+            "status": "available",
+            "feature_set": snapshot["feature_set"],
+            "feature_set_version": snapshot["feature_set_version"],
+            "snapshot_hash": snapshot["snapshot_hash"],
+            "as_of": snapshot["as_of"],
+            "kickoff_at": snapshot["kickoff_at"],
+            "source_refs": snapshot["source_refs"],
+            "values": snapshot["feature_values"],
+        }
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        # Feature evidence is additive; it must not interrupt the validated
+        # production forecast path while incomplete legacy fixtures are repaired.
+        return {"status": "unavailable", "reason": type(exc).__name__}
+
+
+def _shadow_model_outputs(feature_evidence: dict, serving_artifacts: dict | None) -> dict:
+    """Run governed ONNX artifacts in shadow mode without changing live forecasts."""
+    result = {
+        "mode": "shadow",
+        "traffic_routed": False,
+        "status": "no_eligible_serving_pointer",
+        "markets": {},
+    }
+    if not serving_artifacts:
+        return result
+    if not isinstance(feature_evidence, dict) or feature_evidence.get("status") != "available":
+        result["status"] = "skipped_feature_snapshot_unavailable"
+        return result
+
+    from .onnx_serving import run_onnx_1x2, run_onnx_binary
+
+    features = feature_evidence.get("values") or {}
+    for market, artifact in serving_artifacts.items():
+        if market not in {"1x2", "totals", "btts"} or not isinstance(artifact, dict):
+            continue
+        identity = {
+            "model_name": artifact.get("model_name"),
+            "model_version": artifact.get("model_version"),
+            "artifact_id": str(artifact.get("artifact_id")) if artifact.get("artifact_id") else None,
+            "artifact_sha256": artifact.get("artifact_sha256"),
+            "registry_state": artifact.get("registry_state"),
+            "traffic_enabled": bool(artifact.get("traffic_enabled", False)),
+        }
+        try:
+            payload = bytes(artifact.get("artifact_bytes") or b"")
+            expected_hash = str(artifact.get("artifact_sha256") or "")
+            input_schema = artifact.get("input_schema") or {}
+            output_schema = artifact.get("output_schema") or {}
+            if market == "1x2":
+                prediction = run_onnx_1x2(
+                    payload, expected_hash, features, input_schema, output_schema
+                )
+            else:
+                prediction = run_onnx_binary(
+                    market, payload, expected_hash, features, input_schema, output_schema
+                )
+            result["markets"][market] = {
+                **identity, "status": "success", "prediction": prediction,
+            }
+        except Exception as exc:
+            result["markets"][market] = {
+                **identity, "status": "unavailable",
+                "reason": type(exc).__name__,
+            }
+    result["status"] = (
+        "shadow_inference_completed"
+        if any(item.get("status") == "success" for item in result["markets"].values())
+        else "shadow_inference_unavailable"
+    )
+    return result
+
+
+
+def _apply_approved_model_outputs(forecast: dict, shadow_result: dict) -> dict:
+    """Route only explicitly traffic-enabled production pointers; otherwise retain baseline."""
+    routed = []
+    markets = shadow_result.get("markets") if isinstance(shadow_result, dict) else {}
+    for market, item in (markets or {}).items():
+        if (item.get("status") != "success"
+                or item.get("registry_state") != "production"
+                or item.get("traffic_enabled") is not True):
+            item["traffic_routed"] = False
+            continue
+        prediction = item.get("prediction") or {}
+        if market == "1x2":
+            forecast["home_win"] = float(prediction["home_win"])
+            forecast["draw"] = float(prediction["draw"])
+            forecast["away_win"] = float(prediction["away_win"])
+        elif market == "totals":
+            forecast["over_2_5"] = float(prediction["over_2_5"])
+            forecast["under_2_5"] = float(prediction["under_2_5"])
+        elif market == "btts":
+            forecast["btts_yes"] = float(prediction["yes"])
+            forecast["btts_no"] = float(prediction["no"])
+        else:
+            item["traffic_routed"] = False
+            continue
+        item["traffic_routed"] = True
+        routed.append(f"{market}:{item.get('model_name')}:{item.get('model_version')}")
+
+    shadow_result["traffic_routed"] = bool(routed)
+    shadow_result["mode"] = "production_traffic" if routed else "shadow"
+    if routed:
+        shadow_result["status"] = "production_inference_applied"
+        forecast["model_family"] = "hybrid_baseline_onnx"
+        forecast["model_version"] = "kfi-serving-" + hashlib.sha256(
+            "|".join(sorted(routed)).encode("utf-8")
+        ).hexdigest()[:16]
+        forecast["calibration_status"] = "market_specific_governed"
+    return shadow_result
+
+
+
 def _prediction_record(fixture: dict, history: pd.DataFrame,
-                       stats: pd.DataFrame, generated_at: str) -> dict:
+                       stats: pd.DataFrame, generated_at: str,
+                       serving_artifacts: dict | None = None) -> dict:
     forecast = predict_match(fixture, history, stats)
     _validate_forecast_probabilities(forecast)
+    evidence_quality = forecast.get("evidence_quality", {})
+    evidence_quality = dict(evidence_quality) if isinstance(evidence_quality, dict) else {}
+    feature_evidence = _prediction_feature_evidence(fixture, history)
+    evidence_quality["feature_snapshot"] = feature_evidence
+    shadow_result = _shadow_model_outputs(feature_evidence, serving_artifacts)
+    shadow_result = _apply_approved_model_outputs(forecast, shadow_result)
+    _validate_forecast_probabilities(forecast)
+    evidence_quality["shadow_model_inference"] = shadow_result
     fixture_id = str(fixture["fixture_id"])
     model_version = str(forecast.get("model_version") or MODEL_VERSION)
     prediction_id = hashlib.sha256(
@@ -111,7 +239,7 @@ def _prediction_record(fixture: dict, history: pd.DataFrame,
         "fixture_date": str(fixture.get("date")),
         "kickoff_precision": fixture.get("kickoff_precision"),
         "history_n": int(len(history)),
-        "evidence_quality": forecast.get("evidence_quality", {}),
+        "evidence_quality": evidence_quality,
         "probability_uncertainty": forecast.get("probability_uncertainty", {}),
         "home_xg_model": forecast["home_xg_model"],
         "away_xg_model": forecast["away_xg_model"],
@@ -239,6 +367,7 @@ def generate_fixture_predictions(
 
     generated, skipped_existing, skipped_history, skipped_invalid = [], 0, 0, 0
     generated_at = datetime.now(timezone.utc).isoformat()
+    serving_artifacts = load_active_serving_artifacts()
     for _, row in upcoming.iterrows():
         fixture_id = str(row["fixture_id"])
         if fixture_id in existing_keys:
@@ -264,7 +393,9 @@ def generate_fixture_predictions(
         ) if not stat_frame.empty and "_fixture_key" in stat_frame else pd.DataFrame())
         fixture = row.drop(labels=["_date", "_fixture_key"], errors="ignore").to_dict()
         try:
-            generated.append(_prediction_record(fixture, league_history, league_stats, generated_at))
+            generated.append(_prediction_record(
+                fixture, league_history, league_stats, generated_at, serving_artifacts
+            ))
         except (KeyError, TypeError, ValueError, OverflowError):
             skipped_invalid += 1
 

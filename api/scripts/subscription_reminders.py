@@ -12,13 +12,21 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import sys
+from pathlib import Path
 
 import psycopg
 from psycopg.rows import dict_row
 
+SHARED_SRC = str(Path(__file__).resolve().parents[2] / "src")
+if SHARED_SRC not in sys.path:
+    sys.path.insert(0, SHARED_SRC)
+
+from kfi.operations import tracked_operation
+
 REMINDER_DAYS = (7, 3, 1)
 
 
+@tracked_operation("subscription_lifecycle_reminders")
 def create_expiry_reminders(conn, now: datetime | None = None) -> int:
     """Insert due reminders and return the number newly created.
 

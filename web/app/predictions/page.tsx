@@ -91,7 +91,8 @@ export default function PredictionsPage() {
     <WorkspaceNav />
     <div className="eyebrow">MATCH INTELLIGENCE</div>
     <h2>Latest predictions</h2>
-    <p className="sectionLead">Explore probability-led match forecasts. Filter by team, competition or prediction market.</p>
+    <p className="sectionLead">Explore public probability forecasts. Subscriber members can open the Advanced Prediction Centre for additional goal lines, double chance, correct score, corners and cards where validated data is available.</p>
+    <p><a className="matchLink" href="/premium/predictions">Open Advanced Prediction Centre →</a></p>
     <div className="predictionFilters">
       <input aria-label="Search teams or competitions" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search team or competition…" />
       <select aria-label="Prediction market" value={market} onChange={(e) => setMarket(e.target.value as Market)}>
