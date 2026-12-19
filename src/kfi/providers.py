@@ -571,6 +571,12 @@ def get_configured_providers():
     names = [x.strip().lower() for x in _setting(
         "KFI_DATA_PROVIDERS", "openfootball,football_data,sportmonks"
     ).split(",") if x.strip()]
+    # A configured Sportmonks token enables live scores even when an older
+    # explicit provider list was set before Sportmonks was added.
+    if _setting("SPORTMONKS_API_TOKEN") and not any(
+        name in {"sportmonks", "sport_monks"} for name in names
+    ):
+        names.append("sportmonks")
     providers = []
     for name in names:
         if name in {"openfootball", "open-football"}:
