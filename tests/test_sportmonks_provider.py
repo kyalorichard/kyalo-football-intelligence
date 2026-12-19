@@ -50,6 +50,7 @@ class SportmonksProviderTests(unittest.TestCase):
 
     def test_maps_inplay_state_to_live(self):
         self.assertEqual(SportmonksClient._status({"name": "In Progress"}), "LIVE")
+        self.assertEqual(SportmonksClient._status({"name": "Unexpected provider state"}), "UNK")
 
     def test_live_snapshot_supersedes_scheduled_snapshot(self):
         scheduled = {"fixture_id": 1, "match_key": "same", "kickoff_precision": "datetime",
