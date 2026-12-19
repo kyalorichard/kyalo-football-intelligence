@@ -450,7 +450,7 @@ class SportmonksClient:
         key = re.sub(r"[^a-z0-9]+", " ", str(name or "").casefold()).strip()
         mapping = {
             "not started": "NS", "scheduled": "NS", "to be played": "NS",
-            "inplay": "LIVE", "in play": "LIVE", "live": "LIVE",
+            "inplay": "LIVE", "in play": "LIVE", "in progress": "LIVE", "live": "LIVE",
             "1st half": "1H", "first half": "1H", "2nd half": "2H", "second half": "2H",
             "half time": "HT", "halftime": "HT", "extra time": "ET",
             "after extra time": "AET", "penalty shootout": "PEN", "penalties": "PEN",
@@ -458,7 +458,7 @@ class SportmonksClient:
             "postponed": "PST", "cancelled": "CANC", "canceled": "CANC",
             "suspended": "SUSP", "abandoned": "ABD",
         }
-        return mapping.get(key, "LIVE")
+        return mapping.get(key, "UNK")
 
     @staticmethod
     def _teams(fixture):
