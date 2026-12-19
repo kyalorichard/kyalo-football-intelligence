@@ -1,54 +1,40 @@
-# KFI live-score ingestion
+# KFI live-score integration
 
-KFI uses Sportmonks v3 for live fixture updates. The token is read only by the
-backend and must never be exposed to the browser.
+Sportmonks live-score ingestion runs inside the **existing KFI API service**.
+No additional Render service, worker, database, or hosting component is needed.
 
-## Required environment
+## Existing API environment
 
-Configure these variables on the Render service that runs the live worker:
+The existing API service needs:
 
-- `SPORTMONKS_API_TOKEN`: token created in MySportmonks.
-- `DATABASE_URL`: the same PostgreSQL connection string used by the existing
-  KFI API service. Do not create another database.
-- `KFI_LIVE_POLL_SECONDS`: optional polling interval; defaults to 60 seconds.
-- `KFI_DATA_PROVIDERS`: optional provider list. The default now includes
-  `sportmonks`; if this variable is already explicitly set, include
-  `sportmonks` in its comma-separated value.
+- `SPORTMONKS_API_TOKEN`: stored as a secret environment variable on the existing API service.
+- `DATABASE_URL`: the existing KFI PostgreSQL connection.
+- `KFI_LIVE_POLL_SECONDS`: optional; defaults to 60 seconds (minimum 30).
 
-## Render worker
+The provider is automatically enabled when the token is present, including when
+an older explicit `KFI_DATA_PROVIDERS` value does not yet list Sportmonks.
+The token remains server-side and is never exposed to the browser.
 
-Create a **Background Worker** for this repository and branch. Use:
+## Operation
 
-- Build command: `pip install -r requirements.txt`
-- Start command: `PYTHONPATH=src python -m kfi.live_sync`
+When the existing API starts, its FastAPI lifespan starts a background polling
+task. It fetches Sportmonks' daily livescores feed, normalizes fixture identity,
+scores and match state, and persists updates through KFI's existing storage
+layer. The task retries after transient failures and stops cleanly when the API
+shuts down.
 
-Copy the existing API's database environment variable into the worker's
-environment (prefer a shared Render Environment Group). Add the Sportmonks
-token as a secret environment variable. Do not put the token in source code,
-GitHub, frontend variables, or chat.
+The existing `/v1/fixtures?status=LIVE` endpoint serves persisted live fixtures.
+No database schema changes are required.
 
-The worker polls the Sportmonks daily livescores feed, including participants,
-scores, state, periods and events. It writes through KFI's existing fixture
-storage layer and canonical match key. This feed includes scheduled, in-play
-and recently completed matches, so the backend can transition a match out of
-LIVE when Sportmonks reports a terminal state.
+## Verification
 
-## Manual smoke test
+After the development API deploys, inspect its logs for:
 
-Run once from the repository root:
+- `Sportmonks live-score polling enabled`
+- `Sportmonks sync completed: received=... saved_or_merged=...`
 
-```bash
-PYTHONPATH=src python -m kfi.live_sync --once
-```
+If the token is missing, the API logs that polling is disabled. Authentication,
+plan access, rate-limit and database errors are logged without printing the token.
 
-A successful run logs the number of fixtures received and saved/merged. A
-match-free period is a valid zero-fixture result. Provider authentication,
-plan access, rate-limit and database errors are logged without printing the
-token.
-
-## Scope and coverage
-
-The adapter only returns competitions enabled on the Sportmonks account.
-A valid token does not imply worldwide league coverage. The free account
-currently has a limited competition selection; confirm enabled leagues in
-MySportmonks before treating the feed as global coverage.
+Sportmonks only returns competitions enabled on the account. A valid token does
+not imply worldwide league coverage; confirm the account's competition access.
